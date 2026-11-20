@@ -1,11 +1,19 @@
 """Python version of rdzlaol.f (YREC 7be4133): read the LAOL89 opacity
-table for pure metals (the "pure Z" table)."""
+table for pure metals (the "pure Z" table).
+
+Functions
+---------
+rdzlaol : Read the table into zlaol_mod (plain Python: file I/O; called once at setup).
+_e_records : n reals as FORMAT (1P6E12.5) reads them.
+_skip : Skip records.
+
+"""
 
 from pyrec import iounits_mod
 from pyrec import zlaol_mod
 
 
-def _e_records(unit, n, per=6, w=12):
+def _e_records(unit: int, n: int, per: int = 6, w: int = 12) -> list:
     """Read n reals as FORMAT (1P6E12.5) does: per to a record, so
     ceil(n/per) records. (1P would scale a field without an exponent by
     1/10; the tables' fields have exponents, and it is not applied.)"""
@@ -19,7 +27,8 @@ def _e_records(unit, n, per=6, w=12):
     return out
 
 
-def _skip(unit, nrec):
+def _skip(unit: int, nrec: int) -> None:
+    """Skip nrec records of unit (the records a FORMAT's slashes pass over)."""
     for _ in range(nrec):
         iounits_mod.read(unit)
 
@@ -33,7 +42,10 @@ def rdzlaol(fpurez: str) -> None:
 
     Translates: rdzlaol.f#RDZLAOL (7be4133)
 
-    Arguments: fpurez, the file name. Returns nothing.
+    Parameters
+    ----------
+    fpurez : str
+        The table's file.
 
     """
 

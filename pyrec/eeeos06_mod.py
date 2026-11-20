@@ -3,9 +3,14 @@
 
 Translates: eeeos06_mod.f#EEEOS06_MOD (7be4133)
 
-Routines that USE EEEOS06_MOD import this module and write
-``eeeos06_mod.<name>``. Arrays keep Fortran's index order, with index 0
-unused.
+Routines that USE EEEOS06_MOD import this module and write ``eeeos06_mod.<name>``. Arrays keep Fortran's index
+order, with index 0 unused.
+
+Module variables
+----------------
+epl : One quantity's tables on the stencil (esac06).
+xx : The tables' X, copied from aeos06_mod.xa (seteos06).
+
 """
 
 import numpy as np

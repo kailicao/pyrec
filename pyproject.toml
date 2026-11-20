@@ -1,5 +1,28 @@
-# Lint settings only (ruff). The translation keeps YREC's names (E741: l, I, O) and KC's one-line statements
-# (E701, E702); lines may run to 120 characters, as Fortran's lines run to 132.
+# The package and its dependencies, with lower bounds at the versions the recorded results came from (README,
+# Status), and the lint settings (ruff). The translation keeps YREC's names (E741: l, I, O) and KC's one-line
+# statements (E701, E702); lines may run to 120 characters, as Fortran's lines run to 132.
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pyrec"
+version = "0.0.0"
+description = "YREC, the Yale Rotating Evolution Code, in Python (unvetted AI-generated code; not part of YREC)"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "numpy>=2.5.4",
+    "numba>=0.68.1",
+]
+
+[project.optional-dependencies]
+yaml = ["pyyaml>=6.0.3"]    # pyrec_oop.config's YAML configurations
+test = ["pytest>=9.1.1"]    # the tests also need gfortran and YREC's clone (README, Testing)
+
+[tool.setuptools]
+packages = ["pyrec", "pyrec_oop"]
+
 [tool.ruff]
 line-length = 120
 

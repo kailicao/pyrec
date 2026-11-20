@@ -1,5 +1,11 @@
 """Python version of op95xtab.f (YREC development, 7be4133): the OPAL 1995
-opacity table at a fixed X, from the table at the model's Z."""
+opacity table at a fixed X, from the table at the model's Z.
+
+Functions
+---------
+op95xtab : CAPPAE and XOP95 at the surface X (plain Python; called a few times a run).
+
+"""
 
 import numpy as np
 
@@ -8,9 +14,9 @@ from pyrec import llot95a_mod
 from pyrec import llot95e_mod
 from pyrec.intrp2 import intrp2
 
-NUMT = 70
-NUMD = 19
-NUMX = 10
+NUMT = 70  # The tables' temperatures (PARAMETER).
+NUMD = 19  # Their values of log R.
+NUMX = 10  # Their X values.
 
 # OP95XTAB has SAVE: its locals are kept between calls.
 a = np.zeros(5)
@@ -25,9 +31,14 @@ def op95xtab(x: float) -> None:
 
     Translates: op95xtab.f#OP95XTAB (7be4133)
 
-    Arguments: x, the desired hydrogen abundance.
+    Parameters
+    ----------
+    x : float
+        The desired hydrogen abundance.
 
-    Returns nothing; sets llot95e_mod.cappae and llot95e_mod.xop95.
+    Notes
+    -----
+    Sets llot95e_mod.cappae, shape `(NUMT + 1, NUMD + 1)`, and llot95e_mod.xop95.
 
     """
 

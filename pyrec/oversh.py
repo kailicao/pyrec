@@ -1,7 +1,15 @@
 """Python version of oversh.f (YREC 7be4133): convective overshoot at the
-edges of each convection zone."""
+edges of each convection zone.
+
+Functions
+---------
+_zone_lines : The zones' edges as format 110 writes them (gfortran's format reversion included).
+oversh : The overshoot at each zone's edges (plain Python: it writes text, and runs about once a model).
+
+"""
 
 import math
+
 import numpy as np
 
 from pyrec import constants_mod
@@ -14,12 +22,32 @@ from pyrec.hsubp import hsubp
 def _zone_lines(label: str, mx: np.ndarray, nzone: int) -> str:
     """FORMAT(1X,label,4('[',I4,'-',I4,' ]')): four zones a line; further
     lines restart at the repeated group, without the label (Fortran's
-    format reversion; Fortran lines 170–176)."""
+    format reversion; Fortran lines 170–176).
 
+    Parameters
+    ----------
+    label : str
+        The text after the leading blank.
+    mx : np.ndarray, shape: `(13, 3)`, dtype: ``int``
+        The zones' edges, mx[i, 1..2].
+    nzone : int
+        The number of zones written.
+
+    Returns
+    -------
+    str
+        The lines, joined by newlines (no trailing newline).
+
+    """
     groups = [f"[{mx[i, 1]:4d}-{mx[i, 2]:4d} ]" for i in range(1, nzone + 1)]
     lines = [" " + label + "".join(groups[:4])]
     for n in range(4, len(groups), 4):
         lines.append("".join(groups[n:n + 4]))
+    # When the items run out inside a line, gfortran still writes the
+    # group's '[' before the next I4: a format's processing stops only at a
+    # data edit descriptor.
+    if len(groups) % 4 or not groups:
+        lines[-1] += "["
     return "\n".join(lines)
 
 
@@ -33,12 +61,22 @@ def oversh(hcomp: np.ndarray, hd: np.ndarray, hp: np.ndarray, hr: np.ndarray, hs
 
     Translates: oversh.f#OVERSH (7be4133)
 
-    Arguments: the model hcomp, hd, hp, hr, hs, ht (index 0 unused); m, the
-    number of shells; mxzone[12+1, 2+1], the zones' edges, changed in place;
-    mxzon0, the edges without overshoot; nzone. Returns nothing.
+    Parameters
+    ----------
+    hcomp : np.ndarray, shape: `(16, JSON + 1)`, dtype: ``float64``
+        The composition (index 0 unused).
+    hd, hp, hr, hs, ht : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+        The model: log rho, log P, log r, the mass coordinate, and log T.
+    m : int
+        The number of shells.
+    mxzone : np.ndarray, shape: `(13, 3)`, dtype: ``int``
+        Changed in place: the zones' edges, mxzone[i, 1..2].
+    mxzon0 : np.ndarray, shape: `(13, 3)`, dtype: ``int``
+        The edges without overshoot.
+    nzone : int
+        The number of zones.
 
     """
-
     nml = nmlpar_mod
     cln = constants_mod.cln
     ishort = iounits_mod.ishort

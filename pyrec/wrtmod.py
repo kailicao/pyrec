@@ -40,17 +40,17 @@ def _l1(flag: bool) -> str:
 
 def _e0(x: float, w: int, d: int) -> str:
     """Fortran's 0PEw.d: a mantissa in [0.1, 1), e.g. 0.12345678E+01."""
-
-    if x == 0.0:
-        return f"{'0.' + '0' * d + 'E+00':>{w}}"
-    e = math.floor(math.log10(abs(x))) + 1
-    m = x / 10.0**e
-    if round(abs(m), d) >= 1.0:  # rounding carried into the next decade
-        m /= 10.0
-        e += 1
-    s = f"{abs(m):.{d}f}"[1:]  # drop the leading zero, as Fortran does
-    sign = "-" if x < 0 else ""
-    return f"{sign + '0' + s + f'E{e:+03d}':>{w}}"
+    # The mantissa rounded once, by Python's correctly rounded E format; the leading 0 dropped where
+    # the field is too narrow, the E dropped for an exponent beyond 99, as gfortran does.
+    m, ex = f"{x:.{d - 1}E}".split('E')
+    sign = '-' if m.startswith('-') else ''
+    digits = m.lstrip('-').replace('.', '')
+    ex = 0 if x == 0 else int(ex) + 1
+    exp = f"E{ex:+03d}" if abs(ex) <= 99 else f"{ex:+04d}"
+    text = f"{sign}0.{digits}{exp}"
+    if len(text) > w:
+        text = f"{sign}.{digits}{exp}"
+    return text.rjust(w) if len(text) <= w and abs(ex) <= 999 else '*' * w
 
 
 def _records(values: list, per_line: tuple, w: int, d: int) -> str:

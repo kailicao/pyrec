@@ -6,6 +6,15 @@ Translates: zlaol_mod.f#ZLAOL_MOD (7be4133)
 Module-level names, as in the Fortran module, in lower case. Routines that
 USE ZLAOL_MOD import this module and write ``zlaol_mod.<name>``.
 Read from the file by rdzlaol. Index 0 unused in every dimension.
+
+Variables
+---------
+zolaol : opacity at (density, temperature); 0 = no entry
+zot : temperature grid (zsulaol takes its log10 in place)
+zorho : density grid
+numrhoz : number of densities
+numtz : number of temperatures
+
 """
 
 import numpy as np

@@ -1,11 +1,18 @@
 """Python version of cspline.f (YREC 7be4133): the second derivatives of a
-cubic spline (Numerical Recipes' SPLINE), for the opacity tables."""
+cubic spline (Numerical Recipes' SPLINE), for the opacity tables.
+
+Functions
+---------
+cspline : The spline's second derivatives (plain Python; called at setup, from zsulaol).
+
+"""
 
 import numpy as np
 
 from pyrec import dimensions_mod
 
-JSON = dimensions_mod.json
+JSON = dimensions_mod.json  # The work array's fixed length (dimensions_mod's JSON).
+NATURAL_SLOPE = 0.99e30  # An end slope above this gives a natural spline at that end (0.99D30, lines 29 and 43).
 
 # The work array U (SAVE), of fixed size JSON; N is not checked against it.
 u = np.zeros(JSON + 1)
@@ -18,13 +25,23 @@ def cspline(x: np.ndarray, y: np.ndarray, n: int, yp1: float, ypn: float, y2: np
 
     Translates: cspline.f#CSPLINE (7be4133)
 
-    Arguments: x[1..n] (increasing), y[1..n]; n; yp1, ypn; y2[1..n],
-    filled in place. None is returned.
+    Parameters
+    ----------
+    x : np.ndarray, shape: `(n + 1,)` at least, dtype: ``float64``
+        The nodes x[1..n], increasing (index 0 unused).
+    y : np.ndarray, shape: `(n + 1,)` at least, dtype: ``float64``
+        The values y[1..n].
+    n : int
+        The number of nodes (not checked against JSON, as in the Fortran).
+    yp1, ypn : float
+        The slopes at the two ends; above NATURAL_SLOPE, a natural end.
+    y2 : np.ndarray, shape: `(n + 1,)` at least, dtype: ``float64``
+        Set in place: the second derivatives y2[1..n].
 
     """
 
     # The lower boundary condition (Fortran lines 29–35).
-    if yp1 > 0.99e30:
+    if yp1 > NATURAL_SLOPE:
         y2[1] = 0.0
         u[1] = 0.0
     else:
@@ -41,7 +58,7 @@ def cspline(x: np.ndarray, y: np.ndarray, n: int, yp1: float, ypn: float, y2: np
                 / (x[i + 1] - x[i - 1]) - sig * u[i - 1]) / p
 
     # The upper boundary condition (Fortran lines 43–50).
-    if ypn > 0.99e30:
+    if ypn > NATURAL_SLOPE:
         qn = 0.0
         un = 0.0
     else:

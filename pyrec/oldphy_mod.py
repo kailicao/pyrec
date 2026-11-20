@@ -1,6 +1,33 @@
 """Python version of oldphy_mod.f (YREC 7be4133): the physics of the model
 at the start of the step, formerly COMMON/OLDPHY/.
 
+Variables
+---------
+delo : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+    Actual temperature gradient.
+delao : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+    Adiabatic gradient.
+amuo : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+    Mean molecular weight.
+oo : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+    Opacity.
+cpo : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+    The specific heat c_P.
+qdto : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+    Thermodynamic derivative.
+velo : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+    Convective velocity.
+visco : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+    Viscosity.
+thdifo : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+    Thermal diffusivity.
+esumo : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+    Energy generation.
+delro : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+    Radiative gradient.
+epso : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+    Energy generation plus seg(6), seg(7).
+
 Translates: oldphy_mod.f#OLDPHY_MOD (7be4133)
 
 Routines that USE OLDPHY_MOD import this module and write

@@ -1,6 +1,27 @@
 """Python version of oldrot2_mod.f (YREC 7be4133): the d(theta)/dt terms of
 the Maeder-Zahn treatment of angular momentum, formerly COMMON/OLDROT2/.
 
+Variables
+---------
+tho : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+    The variable theta of the old model (hpoint).
+thn : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+    The d theta / dt term (vcirc).
+thm : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+    The quantity r^4 / (sqrt(m) G) (setupv).
+ddelm : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+    The difference nabla_ad - nabla (hpoint, then setupv).
+festime : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+    The ratio P / (g dnabla rho) (setupv, rescaled by vcirc).
+thp : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+    The variable theta at the start of the substep (getw).
+qwrst : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+    The gradient dOmega/dr of the old model (hpoint).
+wmst : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+    The angular velocity Omega at the start of the substep (getw).
+qwrmst : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+    The gradient dOmega/dr at the start (getw); read nowhere.
+
 Translates: oldrot2_mod.f#OLDROT2_MOD (7be4133)
 
 Routines that USE OLDROT2_MOD import this module and write

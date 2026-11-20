@@ -81,15 +81,16 @@ def wrtlst(iwrite: int, hcomp: np.ndarray, hd: np.ndarray, hl: np.ndarray, hp: n
               compmix, n.pdisk, n.tdisk, n.wmax)
 
     # To unit IOWR (format 360) (Fortran lines 147–149).
-    print(f"{model:6d}  #SHELLS={m:4d}  LogTeff={teffl:8.5f}"
-          f"  Log(L/Lsun)={bl:8.5f}  Age={dage:12.5f}")
+    io = iounits_mod
+    io.write(io.iowr, f"{model:6d}  #SHELLS={m:4d}  LogTeff={teffl:8.5f}"
+             f"  Log(L/Lsun)={bl:8.5f}  Age={dage:12.5f}")
 
-    # To unit ISHORT; unit 11 is ILAST (Fortran lines 150–156).
+    # To unit ISHORT (formats 330, 340) (Fortran lines 150–156).
     if iwrite == 11:
-        print(f" DUMPED MODEL{model:5d}  FILE{iwrite:3d}")          # 330
+        io.write(io.ishort, f" DUMPED MODEL{model:5d}  FILE{iwrite:3d}")
     else:
-        print(f" DUMPED MODEL{model:5d} AGE{dage:13.9f}  FILE{iwrite:3d}")
+        io.write(io.ishort, f" DUMPED MODEL{model:5d} AGE{dage:13.9f}  FILE{iwrite:3d}")
 
-    # Fortran line 157.
-    if iwrite == iounits_mod.ilast:
-        pass  # REWIND ILAST: the unit holds only the latest model.
+    # Fortran line 157: the next model written to ILAST replaces this one.
+    if iwrite == io.ilast:
+        io.rewind(io.ilast)

@@ -1,24 +1,54 @@
 """Python version of getopal95.f (YREC development, 7be4133): the driver for
-the OPAL 1995 opacity tables."""
+the OPAL 1995 opacity tables.
+
+Functions
+---------
+getopal95_stencil : The first of the four grid points around a value, searched from the last call's (Fortran lines
+    113–131 in log T, 143–161 in log R).
+getopal95 : The routine (its Numba kernel when accel.USE_NUMBA and fast_path).
+fast_path : Whether the kernel's paths (2D and 3D) serve a call.
+kernel_args : The module arrays the kernel takes, in its order (the work array last).
+state_in, state_out : The module scalars and SAVE'd locals to and from the kernel's arrays.
+kernel : The kernel's call, the scalars written back.
+_x_stencil : The X stencil and its weights at one Z (written twice in the Fortran).
+_getopal95_nb, _getopal95_stencil_nb, _x_stencil_nb : The kernels; getopac's calls _getopal95_nb directly.
+
+Constants
+---------
+WK_STENCIL, WK_OP95, NWK : The first rows of the kernel's work array for _x_stencil's and op953d's (op952d's)
+    arrays, and its rows (the kernels allocate nothing: they run without reference counting in the chains).
+
+The empty cells of the tables hold 9.9 or more (the literal 9.9D0 of Fortran lines 177–199, kept where written).
+
+"""
 
 import numpy as np
 
+from pyrec import accel
 from pyrec import acdpth_mod
 from pyrec import iounits_mod
 from pyrec import llot95_mod
 from pyrec import llot95a_mod
 from pyrec import llot95e_mod
 from pyrec import op95interp_mod
-from pyrec.interp import interp
-from pyrec.intrp2 import intrp2
-from pyrec.op952d import op952d
-from pyrec.op953d import op953d
+from pyrec.interp import _interp_nb, interp
+from pyrec.intrp2 import _intrp2_nb, intrp2
+from pyrec.op952d import _op952d_nb, op952d
+from pyrec.op953d import _op953d_nb, op953d
 from pyrec.op954d import op954d
 
 NUMT = 70
 NUMD = 19
 NUMX = 10
 NUMZ = 13
+ZTAB_TOL = 1.0e-4  # Relative distance of Z from the table's ZTAB served by the 2D/3D paths (1.0D-4, line 255).
+ZTAB_MIN = 1.0e-6  # The floor of the relative distance's denominator (1.0D-6, line 255).
+XOP95_TOL = 1.0e-4  # Distance of X from the surface table's XOP95 served by the 2D path (1.0D-4, line 256).
+# The kernels' work array: rows 0-2 for A, B, C, rows 3-4 for _x_stencil's A, B, rows 5- for op953d's (or op952d's)
+# local arrays; getalex06's kernel, called before getopal95's by getopac's, uses rows 0-6 (Nov 17, 2026).
+WK_STENCIL = 3
+WK_OP95 = 5
+NWK = WK_OP95 + 5
 
 # GETOPAL95 has SAVE: its locals keep their values between calls. Only
 # LSHIFT is read before it is set (a suspected bug, see the page); the work arrays A, B, C are
@@ -30,13 +60,71 @@ lshift = False
 lchk = False
 
 
-def _x_stencil(k, x, zz):
+# --- Utilities (each routine its own copies) --------------------------------------------------------------------
+
+
+def getopal95_stencil(grid: np.ndarray, n: int, v: float, i0: int) -> int:
+    """The first of the four grid points used around v, searched up or down from the last call's (Fortran lines
+    113–131 for log T, with JT and NUMT; 143–161 for log R, with JD(1) and NUMD).
+
+    Parameters
+    ----------
+    grid : np.ndarray, shape: `(n + 1,)`, dtype: ``float64``
+        The grid, increasing (llot95a_mod's TGR or R0GR; index 0 unused).
+    n : int
+        The grid's length (NUMT or NUMD).
+    v : float
+        The value (log T, or log R).
+    i0 : int
+        The last call's index (op95interp_mod's JT or JD(1)), the search's start.
+
+    Returns
+    -------
+    int
+        The new index: the search up stops at n-1 (I = I0+3, N-1), giving n-3 when it finds nothing.
+
+    """
+    i_st = i0
+    if v >= grid[i_st + 2]:
+        found = False
+        for i in range(i_st + 3, n):
+            if v < grid[i]:
+                i_st = i - 2
+                found = True
+                break  # label 10 (30)
+        if not found:
+            i_st = n - 3
+    else:
+        found = False
+        for i in range(i_st + 1, 1, -1):
+            if v > grid[i]:
+                i_st = i - 1
+                found = True
+                break  # label 20 (40)
+        if not found:
+            i_st = 1
+    return i_st
+
+
+_getopal95_stencil_nb = accel.njit(getopal95_stencil, _nrt=False)
+
+
+def _x_stencil(k: int, x: float, zz: float) -> None:
     """The X stencil JX(K,1..4) and its weights BX(K,1..4) at the Z value zz.
 
     The same block appears twice in the Fortran: for the 3D path (K = 1,
     with ZZ = ZTAB, labels 70 and 80) and for each Z node of the 4D path
     (labels 75 and 85). It is one helper here; the statements are those of
     the Fortran.
+
+    Parameters
+    ----------
+    k : int
+        The Z node (1 on the 3D path, 1-4 on the 4D path).
+    x : float
+        The hydrogen mass fraction.
+    zz : float
+        The Z of the node's tables.
 
     """
 
@@ -125,6 +213,11 @@ def getopal95(dl: float, tl: float, x: float, z: float, o: float, ol: float, qod
     jd = im.jd
     jx = im.jx
 
+    # The Numba kernel (accel.py), for the 2D and 3D paths (the solar run's); the 4D path and the stop for a T
+    # outside the table stay in plain Python, below.
+    if accel.USE_NUMBA and fast_path(tl, z):
+        return kernel(dl, tl, x)
+
     # log R = log rho - 3 (log T - 6), and the check of T (Fortran lines 88–96).
     im.rho_t63l = dl - 3.0 * (tl - 6.0)
     if tl < tgr[1] or tl > tgr[NUMT]:
@@ -139,20 +232,7 @@ def getopal95(dl: float, tl: float, x: float, z: float, o: float, ol: float, qod
     # Stencil in T, starting from the last one (Fortran lines 113–131).
     # Suspected bug (see the page): with the OP tables of the recent
     # mixtures, the stencil reaches empty rows from log T = 7.9 up.
-    if tl >= tgr[im.jt + 2]:
-        for i in range(im.jt + 3, NUMT):
-            if tl < tgr[i]:
-                im.jt = i - 2
-                break                                   # label 10
-        else:
-            im.jt = NUMT - 3
-    else:
-        for i in range(im.jt + 1, 1, -1):
-            if tl > tgr[i]:
-                im.jt = i - 1
-                break                                   # label 20
-        else:
-            im.jt = 1
+    im.jt = getopal95_stencil(tgr, NUMT, tl, im.jt)
     jt = im.jt
 
     # T interpolation factors (Fortran lines 133–141).
@@ -164,20 +244,7 @@ def getopal95(dl: float, tl: float, x: float, z: float, o: float, ol: float, qod
         im.btt[i] = c[i]
 
     # Stencil in R (for the first temperature) (Fortran lines 143–161).
-    if im.rho_t63l >= r0gr[jd[1] + 2]:
-        for i in range(jd[1] + 3, NUMD):
-            if im.rho_t63l < r0gr[i]:
-                jd[1] = i - 2
-                break                                   # label 30
-        else:
-            jd[1] = NUMD - 3
-    else:
-        for i in range(jd[1] + 1, 1, -1):
-            if im.rho_t63l > r0gr[i]:
-                jd[1] = i - 1
-                break                                   # label 40
-        else:
-            jd[1] = 1
+    jd[1] = getopal95_stencil(r0gr, NUMD, im.rho_t63l, jd[1])
 
     # The empty corner (Fortran lines 167–211). At low X and low T the check is
     # postponed (and never made): GOTO 60 skips the reset of LSHIFT and LEXTH.
@@ -247,8 +314,8 @@ def getopal95(dl: float, tl: float, x: float, z: float, o: float, ol: float, qod
     # (Fortran lines 254–326).
     if not (acdpth_mod.ladon and acdpth_mod.lacout):
         ztab = llot95_mod.ztab
-        if abs(z - ztab) / max(ztab, 1.0e-6) <= 1.0e-4:
-            if abs(x - llot95e_mod.xop95) <= 1.0e-4:
+        if abs(z - ztab) / max(ztab, ZTAB_MIN) <= ZTAB_TOL:
+            if abs(x - llot95e_mod.xop95) <= XOP95_TOL:
                 # 2D in the surface table.
                 o, ol, qod, qot = op952d(o, ol, qod, qot)
                 return o, ol, qod, qot
@@ -285,3 +352,228 @@ def getopal95(dl: float, tl: float, x: float, z: float, o: float, ol: float, qod
         _x_stencil(k, x, zzg[im.jz + k - 1])
     o, ol, qod, qot = op954d(o, ol, qod, qot)
     return o, ol, qod, qot
+
+
+# --- The Numba kernel (accel.py) -----------------------------------------------------------------------------------
+#
+# The statements above, for the 2D (OP952D) and 3D (OP953D) paths: op95interp_mod's arrays passed in (changed in
+# place), its scalars and this file's SAVE'd LSHIFT and LCHK in ist (JT, LEXTL, LEXTH, LSHIFT, LCHK) and fst
+# (RHO_T63L, RHO_T63LL), written back by kernel(). getopac's kernel calls _getopal95_nb directly.
+
+def fast_path(tl: float, z: float) -> bool:
+    """True when the kernel's paths serve the call: T within the table, and Z that of the table (no 4D path;
+    Fortran lines 92 and 254–255).
+
+    Parameters
+    ----------
+    tl, z : float
+        log10 T (K) and Z.
+
+    Returns
+    -------
+    bool
+        False for the stop (T outside the table) and the 4D path.
+
+    """
+    tgr = llot95a_mod.tgr
+    ztab = llot95_mod.ztab
+    return (not (tl < tgr[1] or tl > tgr[NUMT]) and not (acdpth_mod.ladon and acdpth_mod.lacout)
+            and abs(z - ztab) / max(ztab, ZTAB_MIN) <= ZTAB_TOL)
+
+
+def kernel_args() -> tuple:
+    """op95interp_mod's and the tables' arrays, as _getopal95_nb takes them after (dl, tl, x), then the kernels' work
+    array (_wk, shape `(NWK, 5)`)."""
+    im = op95interp_mod
+    return (im.jx, im.jd, im.bt, im.btt, im.bd, im.bdd, im.bx, im.rlh, im.lexh, llot95a_mod.tgr, llot95a_mod.r0gr,
+            llot95a_mod.xxg, llot95_mod.cappa, llot95a_mod.cappa2, llot95e_mod.cappae, llot95_mod.ztab,
+            llot95e_mod.xop95, _wk)
+
+
+_ist = np.zeros(5, dtype=np.int64)    # reused at each call (building new arrays costs more than the kernel's work)
+_fst = np.zeros(2)
+_wk = np.zeros((NWK, 5))    # the kernels' work array (kernel_args)
+
+
+def state_in() -> tuple:
+    """The module scalars the kernel reads and sets.
+
+    Returns
+    -------
+    ist : np.ndarray, shape: `(5,)`, dtype: ``int64``
+        JT, LEXTL, LEXTH (op95interp_mod), LSHIFT, LCHK (this file's SAVE'd locals).
+    fst : np.ndarray, shape: `(2,)`, dtype: ``float64``
+        RHO_T63L, RHO_T63LL (op95interp_mod).
+
+    """
+    im = op95interp_mod
+    ist, fst = _ist, _fst
+    ist[0] = im.jt
+    ist[1] = im.lextl
+    ist[2] = im.lexth
+    ist[3] = lshift
+    ist[4] = lchk
+    fst[0] = im.rho_t63l
+    fst[1] = im.rho_t63ll
+    return ist, fst
+
+
+def state_out(ist: np.ndarray, fst: np.ndarray) -> None:
+    """Write the kernel's ist and fst (as state_in's) back to op95interp_mod and this file's LSHIFT, LCHK."""
+    global lshift, lchk
+    im = op95interp_mod
+    jt, lextl, lexth, lsh, lch = ist.tolist()
+    im.jt = jt
+    im.lextl, im.lexth, lshift, lchk = lextl != 0, lexth != 0, lsh != 0, lch != 0
+    im.rho_t63l, im.rho_t63ll = fst.tolist()
+
+
+def kernel(dl: float, tl: float, x: float) -> tuple[float, float, float, float]:
+    """The kernel's call on getopal95's (dl, tl, x), the module scalars written back: (o, ol, qod, qot)."""
+    ist, fst = state_in()
+    r = _getopal95_nb(dl, tl, x, *kernel_args(), ist, fst)
+    state_out(ist, fst)
+    return r
+
+
+@accel.njit(_nrt=False)
+def _x_stencil_nb(k: int, x: float, zz: float, jx: np.ndarray, xxg: np.ndarray, bx: np.ndarray,
+                  wk: np.ndarray) -> None:
+    """_x_stencil's kernel (Fortran lines 263–322), with op95interp_mod's JX, BX and llot95a_mod's XXG passed in; its
+    local A, B are rows 0 and 1 of wk (shape `(2, 5)` or more, ``float64``)."""
+    a = wk[0]
+    b = wk[1]
+    if x > xxg[jx[k, 1] + 2]:
+        found = False
+        for i in range(jx[k, 1] + 3, NUMX):
+            if x < xxg[i]:
+                jx[k, 1] = i - 2
+                found = True
+                break
+        if not found:
+            jx[k, 1] = NUMX - 3
+    else:
+        found = False
+        for i in range(jx[k, 1] + 1, 1, -1):
+            if x >= xxg[i]:
+                jx[k, 1] = i - 1
+                found = True
+                break
+        if not found:
+            jx[k, 1] = 1
+    if zz >= 0.04 and x >= 0.8:
+        if zz < 0.1:
+            jx[k, 4] = NUMX
+            jx[k, 3] = NUMX - 2
+            jx[k, 2] = NUMX - 3
+            jx[k, 1] = NUMX - 4
+        else:
+            jx[k, 4] = NUMX - 2
+            jx[k, 3] = NUMX - 3
+            jx[k, 2] = NUMX - 4
+            jx[k, 1] = NUMX - 5
+    else:
+        jxx = jx[k, 1] - 1
+        for i in range(1, 5):
+            jx[k, i] = jxx + i
+    for i in range(1, 5):
+        a[i] = xxg[jx[k, i]]
+    if jx[k, 4] == NUMX:
+        a[4] = 1.0 - zz
+    _intrp2_nb(a, b, x)
+    for j in range(1, 5):
+        bx[k, j] = b[j]
+
+
+@accel.njit(_nrt=False)
+def _getopal95_nb(dl: float, tl: float, x: float, jx: np.ndarray, jd: np.ndarray, bt: np.ndarray, btt: np.ndarray,
+                  bd: np.ndarray, bdd: np.ndarray, bx: np.ndarray, rlh: np.ndarray, lexh: np.ndarray,
+                  tgr: np.ndarray, r0gr: np.ndarray, xxg: np.ndarray, cappa: np.ndarray, cappa2: np.ndarray,
+                  cappae: np.ndarray, ztab: float, xop95: float, wk: np.ndarray, ist: np.ndarray,
+                  fst: np.ndarray) -> tuple[float, float, float, float]:
+    """getopal95's kernel on the 2D and 3D paths (Fortran lines 88–103, 113–326): the module arrays as kernel_args()
+    gives them (changed in place; wk the work array, shape `(NWK, 5)`), the scalars in ist and fst as state_in()
+    gives them; returns (o, ol, qod, qot)."""
+    a = wk[0]
+    b = wk[1]
+    c = wk[2]
+    jt = ist[0]
+    lexth = ist[2] != 0
+    lshift = ist[3] != 0
+    rho_t63l = dl - 3.0 * (tl - 6.0)
+    rho_t63ll = fst[1]
+    lextl = rho_t63l < r0gr[1]
+    jt = _getopal95_stencil_nb(tgr, NUMT, tl, jt)
+    for i in range(1, 5):
+        a[i] = tgr[jt + i - 1]
+    _interp_nb(a, b, c, tl)
+    for i in range(1, 5):
+        bt[i] = b[i]
+        btt[i] = c[i]
+    jd[1] = _getopal95_stencil_nb(r0gr, NUMD, rho_t63l, jd[1])
+    if x < 0.2 and jt <= 5:
+        lchk = True
+    else:
+        lchk = False
+        lshift = False
+        lexth = False
+        if cappa[jx[1, 1], jt + 3, jd[1] + 3] >= 9.9:
+            lshift = True
+            for k in range(1, 5):
+                if cappa[jx[1, 1], jt + k - 1, jd[1] + 1] >= 9.9:
+                    lexth = True
+                    lexh[k] = True
+                else:
+                    lexh[k] = False
+            ixx = jx[1, 1]
+            idd = jd[1]
+            for i in range(1, 5):
+                itt = jt + i - 1
+                if cappa[ixx, itt, idd + 3] > 9.9:
+                    for j in range(idd + 2, 0, -1):
+                        if cappa2[ixx, itt, j] <= 9.9:
+                            jd[i] = j - 3
+                            idd = j - 3
+                            break
+                else:
+                    jd[i] = idd
+    if not lshift:
+        for i in range(1, 5):
+            a[i] = r0gr[jd[1] + i - 1]
+        if not lextl:
+            _interp_nb(a, b, c, rho_t63l)
+        else:
+            rho_t63ll = r0gr[1]
+            _interp_nb(a, b, c, rho_t63ll)
+        for j in range(1, 5):
+            jd[j] = jd[1]
+            for i in range(1, 5):
+                bd[j, i] = b[i]
+                bdd[j, i] = c[i]
+    else:
+        for j in range(1, 5):
+            for i in range(1, 5):
+                a[i] = r0gr[jd[j] + i - 1]
+            if not lexh[j]:
+                _interp_nb(a, b, c, rho_t63l)
+            else:
+                rr = r0gr[jd[j] + 3]
+                _interp_nb(a, b, c, rr)
+                rlh[j] = rr
+            for i in range(1, 5):
+                bd[j, i] = b[i]
+                bdd[j, i] = c[i]
+    ist[0] = jt
+    ist[1] = lextl
+    ist[2] = lexth
+    ist[3] = lshift
+    ist[4] = lchk
+    fst[0] = rho_t63l
+    fst[1] = rho_t63ll
+    # The 2D or 3D path (the caller checked that Z is the table's).
+    if abs(x - xop95) <= XOP95_TOL:
+        return _op952d_nb(jx, jt, jd, bd, bdd, bt, btt, bx, lextl, lexth, lexh, rho_t63l, rho_t63ll, rlh, cappae,
+                          wk[WK_OP95:])
+    _x_stencil_nb(1, x, ztab, jx, xxg, bx, wk[WK_STENCIL:])
+    return _op953d_nb(jx, jt, jd, bd, bdd, bt, btt, bx, lextl, lexth, lexh, rho_t63l, rho_t63ll, rlh, cappa,
+                      wk[WK_OP95:])

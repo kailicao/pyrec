@@ -3,8 +3,18 @@ equation-of-state tables and grids, formerly COMMON/AEOS06/.
 
 Translates: aeos06_mod.f#AEOS06_MOD (7be4133)
 
-Module-level names, as in the Fortran module, in lower case. Routines that
-USE AEOS06_MOD import this module and write ``aeos06_mod.<name>``.
+Module-level names, as in the Fortran module, in lower case. Routines that USE AEOS06_MOD import this module and
+write ``aeos06_mod.<name>``. Arrays keep Fortran's index order, with index 0 unused.
+
+Module variables
+----------------
+xz : The tables, (X, quantity, T6, rho) (readcoeos06).
+t6list, rho, t6a : The grids: T6 by density (row 1 read), rho, and T6 (readcoeos06).
+esk, esk2 : The values interpolated in X on the stencil (esac06).
+dfsx, dfs, dfsr : The inverse spacings in X, T6, and rho (readcoeos06).
+midx, mf : The X table indices (readcoeos06, esac06).
+xa : The tables' X (DATA).
+
 """
 
 import numpy as np

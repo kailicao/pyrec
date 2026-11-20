@@ -5,6 +5,22 @@ Translates: atmstruct_mod.f#ATMSTRUCT_MOD (7be4133)
 
 Module-level names, as in the Fortran module, in lower case. Routines that
 USE ATMSTRUCT_MOD import this module and write ``atmstruct_mod.<name>``.
+
+Variables
+---------
+atmop : log P
+atmot : log T
+atmod : log rho
+atmor : log r
+adels : the three gradients
+abetas : beta
+agam1 : Gamma_1
+aqdt
+afxions : ionization fractions
+atmoo : opacity
+atmocp : c_P
+numatm : the number of points
+
 """
 
 import numpy as np

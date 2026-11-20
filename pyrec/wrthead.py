@@ -84,9 +84,9 @@ def wrthead(smass: float, cmixl: float, nk: int) -> None:
             iounits_mod.iowr,
             f"\n RUN={nk:2d} {_RUN_KIND[kind]} X={xenv0:8.6f}"
             f" Z={zenv0:8.6f} CMIXL={cmixl:8.6f}"
-            f" NO.MODS={r.nmodls[nk]:5d}")
+            f" NO.MODS={n.nmodls[nk]:5d}")
 
-    if n.ltrack and r.lfirst[nk]:
+    if n.ltrack and n.lfirst[nk]:
         # ITRVER identifies the version of the track file: change it when
         # the track file changes (and WRTOUT with it) (Fortran lines 88–94).
         iounits_mod.write(

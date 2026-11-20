@@ -1,12 +1,22 @@
 """Python version of ovrot.f (YREC 7be4133): convection flags for rotation
-and mixing, overshoot included."""
+and mixing, overshoot included.
+
+Functions
+---------
+ovrot : The mixed and radiative zones with overshoot, and the flags lcz.
+
+Variables
+---------
+mxzon0, jcore, jenv, nzone0 : CONVEC's outputs kept between calls (SAVE).
+
+"""
 
 import numpy as np
 
 from pyrec.convec import convec
 
 # Locals kept between calls (SAVE).
-mxzon0 = np.zeros((13, 3), dtype=int)
+mxzon0 = np.zeros((13, 3), dtype=int)  # MXZON0(12,2), index 0 unused
 jcore = 0
 jenv = 0
 nzone0 = 0
@@ -21,10 +31,29 @@ def ovrot(hcomp: np.ndarray, hd: np.ndarray, hp: np.ndarray, hr: np.ndarray, hs:
 
     Translates: ovrot.f#OVROT (7be4133)
 
-    Arguments: the model hcomp, hd, hp, hr, hs, ht; lc, the Schwarzschild
-    flags; m, the number of shells; lcz, set in place; mrzone[13+1, 2+1],
-    mxzone[12+1, 2+1], the radiative and mixed zones, set in place by
-    CONVEC; nrzone, nzone (set). Returns (nrzone, nzone).
+    Parameters
+    ----------
+    hcomp : np.ndarray, shape: `(16, JSON + 1)`, dtype: ``float64``
+        The composition at each shell.
+    hd, hp, hr, hs, ht : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+        The model: log rho, log P, log r, the mass coordinate, and log T.
+    lc : np.ndarray, shape: `(JSON + 1,)`, dtype: ``bool``
+        The Schwarzschild flags.
+    m : int
+        The number of shells.
+    lcz : np.ndarray, shape: `(JSON + 1,)`, dtype: ``bool``
+        Set in place: convective (mixed) or not, overshoot included.
+    mrzone : np.ndarray, shape: `(14, 3)`, dtype: ``int``
+        Set in place by CONVEC: the radiative zones' first and last shells.
+    mxzone : np.ndarray, shape: `(13, 3)`, dtype: ``int``
+        Set in place by CONVEC: the mixed zones' first and last shells.
+    nrzone, nzone : int
+        Passed in with any value (set by CONVEC).
+
+    Returns
+    -------
+    nrzone, nzone : int
+        The numbers of radiative and mixed zones.
 
     """
 

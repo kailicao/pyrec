@@ -1,5 +1,12 @@
 """Python version of tauintnew.f (YREC 7be4133): the convective overturn
-time by G. Somers' method (3/17)."""
+time by G. Somers' method (3/17).
+
+Functions
+---------
+tauintnew : TAUCZ and the convection zone's base (plain Python; called once a model).
+_psca : The pressure scale height at one shell.
+
+"""
 
 import math
 
@@ -15,7 +22,8 @@ from pyrec.ksplint import ksplint
 
 
 def _psca(hp: np.ndarray, hd: np.ndarray, hg: np.ndarray, k: int) -> float:
-    # The pressure scale height P/(rho g) at shell k.
+    """The pressure scale height P/(rho g) at shell k (cm), from log P, log rho, and g (the Fortran's expression,
+    written at each use)."""
     cln = constants_mod.cln
     return math.exp(cln * (hp[k] - hd[k])) / hg[k]
 
@@ -30,13 +38,31 @@ def tauintnew(hs1: np.ndarray, lcz: np.ndarray, hr: np.ndarray, hp: np.ndarray, 
 
     Translates: tauintnew.f#TAUINTNEW (7be4133)
 
-    Arguments: the profile of m points (mint of them interior shells), index
-    0 unused: hs1 (mass, g), lcz (convective or not), hr, hp, hd (log r, P,
-    rho), hg (gravity), svel (convective velocity), del1, del2 (the two
-    gradients compared to find the zone's edges); rbcz is output only.
+    Parameters
+    ----------
+    hs1 : np.ndarray, shape: `(m + 1,)` at least, dtype: ``float64``
+        The mass (g) at each point (index 0 unused).
+    lcz : np.ndarray, shape: `(m + 1,)` at least, dtype: ``bool``
+        Whether each point is convective.
+    hr, hp, hd : np.ndarray, shape: `(m + 1,)` at least, dtype: ``float64``
+        log r, log P, and log rho.
+    hg : np.ndarray, shape: `(m + 1,)` at least, dtype: ``float64``
+        The gravity.
+    m : int
+        The number of points.
+    mint : int
+        The number of interior shells among them.
+    svel : np.ndarray, shape: `(m + 1,)` at least, dtype: ``float64``
+        The convective velocity.
+    del1, del2 : np.ndarray, shape: `(m + 1,)` at least, dtype: ``float64``
+        The two gradients compared to find the zone's edges.
+    rbcz : float
+        Output only.
 
-    Returns rbcz, the base's radius in solar radii (0 for a radiative
-    envelope).
+    Returns
+    -------
+    float
+        rbcz, the base's radius in solar radii (0 for a radiative envelope).
 
     """
 
@@ -240,7 +266,9 @@ def tauintnew(hs1: np.ndarray, lcz: np.ndarray, hr: np.ndarray, hp: np.ndarray, 
         # A taucz found deep in the interior: search again above (Fortran
         # lines 284–287).
         # Question (see the page): restarts without a limit.
-        if ovrtrn_mod.taucz > 1.0e20:
+        # The Fortran's 1.0E20 is single precision (Fortran line 284):
+        # 1.0000000200408773e20 as a double.
+        if ovrtrn_mod.taucz > float(np.float32(1.0e20)):
             ibeg = imax + 1
             continue  # GOTO 50
         return rbcz

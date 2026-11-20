@@ -5,6 +5,14 @@ Translates: galot06_mod.f#GALOT06_MOD (7be4133)
 
 Routines that USE GALOT06_MOD import this module and write
 ``galot06_mod.<name>``. Arrays have index 0 unused.
+
+Variables
+---------
+tgr06 : the log T grid (DATA)
+xxg06 : the X grid (DATA)
+r0gr06 : the log R grid (DATA)
+zzg06 : the Z grid (DATA)
+
 """
 
 import numpy as np

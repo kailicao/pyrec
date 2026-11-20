@@ -1,5 +1,28 @@
 """Python version of scrtch_mod.f (YREC 7be4133): the interior's local physics at each shell, formerly COMMON/SCRTCH/.
 
+Variables
+---------
+sesum : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+    Nuclear energy generation, EG(1)..EG(5).
+seg : np.ndarray, shape: `(8, JSON + 1)`, dtype: ``float64``
+    1-5: fractions of sesum; 6: neutrinos; 7: gravitational.
+sbeta : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+    Beta, gas over total pressure.
+seta : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+    Degeneracy parameter eta.
+locons : np.ndarray, shape: `(JSON + 1,)`, dtype: ``bool``
+    Conduction dominates (read nowhere).
+so : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+    Opacity.
+sdel : np.ndarray, shape: `(4, JSON + 1)`, dtype: ``float64``
+    1: nabla_rad, 2: nabla, 3: nabla_ad.
+sfxion : np.ndarray, shape: `(4, JSON + 1)`, dtype: ``float64``
+    Ionization fractions.
+svel : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+    Convective velocity, cm/s.
+scp : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+    The specific heat c_P.
+
 Translates: scrtch_mod.f#SCRTCH_MOD (7be4133)
 
 Module-level names, as in the Fortran module, in lower case. Routines that

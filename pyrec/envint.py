@@ -1,11 +1,23 @@
 """Python version of envint.f (YREC development, 7be4133): the atmosphere
-and envelope integrations, from the surface down to the fitting point."""
+and envelope integrations, from the surface down to the fitting point.
+
+Functions
+---------
+envint : The routine; with Numba, each integration loop as one kernel (or step by step where a step writes output).
+
+The loop kernels are `_atm_loop_k` and `_env_loop_k`, driven by `_atm_loop`, `_env_loop`, and `_run_loop`
+(bsstep.Chain); `_store_envelope_point`, `_envelope_pulse_point`, `_fmt260`, `_pulse_lines`, and `_e0p` are the plain
+body's helpers.
+
+"""
 
 import math
 
 import numpy as np
 
+from pyrec import accel
 from pyrec import acdpth_mod
+from pyrec import families
 from pyrec import atmos_mod
 from pyrec import atmprt_mod
 from pyrec import atmstruct_mod
@@ -23,13 +35,15 @@ from pyrec import pulse1_mod
 from pyrec import pulse2_mod
 from pyrec import qenvmix_mod
 from pyrec.alsurfp import alsurfp
-from pyrec.bsstep import bsstep
-from pyrec.eqstat import eqstat
+from pyrec import bsstep as bsstep_mod
+from pyrec import mmid as mmid_mod
+from pyrec import ratext as ratext_mod
+from pyrec.bsstep import STATUS_UNDERFLOW, WHERE_MMID, Chain, _step_k, bsstep
+from pyrec.families import eqstat  # OOP eos: the installed EOS family's plain code
 from pyrec.getopac import getopac
 from pyrec.hra import hra
 from pyrec.kcsurfp import kcsurfp
-from pyrec.qatm import qatm
-from pyrec.qenv import qenv
+from pyrec.qenv import STAGE_DONE, kernel_ok
 from pyrec.surfp import surfp
 from pyrec.taucal import taucal
 
@@ -62,16 +76,46 @@ edel1 = np.zeros(JSON + 1)
 edel2 = np.zeros(JSON + 1)
 
 
+def _e0p(v: float, w: int, d: int) -> str:
+    """Fortran's Ew.d edit descriptor under the default scale factor 0P (the
+    0.ddd form), as gfortran writes it.
+
+    Parameters
+    ----------
+    v : float
+        The value.
+    w, d : int
+        The field's width and the digits after the point.
+
+    Returns
+    -------
+    str
+        The field, right-justified to w characters: the leading 0 dropped
+        where the field is too narrow for it, the E dropped for an exponent
+        beyond 99, and '*' * w if it still does not fit (checked against
+        gfortran 13.3.0 on 48,204 fields, Nov 15, 2026).
+    """
+    m, x = f"{v:.{d - 1}E}".split('E')
+    sign = '-' if m.startswith('-') else ''
+    digits = m.lstrip('-').replace('.', '')
+    x = 0 if v == 0 else int(x) + 1
+    exp = f"E{x:+03d}" if abs(x) <= 99 else f"{x:+04d}"
+    text = f"{sign}0.{digits}{exp}"
+    if len(text) > w:
+        text = f"{sign}.{digits}{exp}"
+    return text.rjust(w) if len(text) <= w and abs(x) <= 999 else '*' * w
+
+
 def _pulse_lines(unit, values, per_line):
     """Write values to a pulsation file, per_line to a line (FORMATs 5001:
     5E16.9 and 6001: 5E23.16, as 5, 5, 5, 4; 6003: 6E23.16, as 6, 6, 6,
-    4). Python's E format prints d.ddd where Fortran's prints 0.ddd."""
+    4), each value in Fortran's 0P form (_e0p)."""
 
     width, digits = (16, 9) if per_line == 0 else (23, 16)
     per_line = per_line or 5
     lines = []
     for k in range(0, len(values), per_line):
-        lines.append("".join(f"{v:{width}.{digits}E}"
+        lines.append("".join(_e0p(v, width, digits)
                              for v in values[k:k + per_line]))
     iounits_mod.write(unit, "\n".join(lines))
 
@@ -84,7 +128,7 @@ def _fmt260(eg, de):
     chrh = 1.0 / q.qqdp
     cht = -chrh * q.qqdt
     cv = q.qqcp - math.exp(constants_mod.cln * (e.ep - e.ed - e.et)) \
-        * cht**2 / chrh
+        * (cht * cht) / chrh
     gam1 = chrh * q.qqcp / cv
     return (f" {eg:10.3E}{e.ep:10.7f}{e.et:10.7f}{de:14.7E}{e.es:14.7E}"
             f"{e.ed:10.7f}{e.eo:10.2E}{e.ebeta:7.3f}{e.edel[1]:9.2E}"
@@ -135,6 +179,9 @@ def envint(b: float, fpl: float, ftl: float, gl: float, hstot: float, ie: int, l
     ystart = np.zeros(4)
     err = np.zeros(4)
     fxion = np.zeros(4)
+
+    # OOP atmosphere: the installed atmosphere family's integrands, from Python (pyrec's qatm and qenv by default).
+    qatm, qenv = families.atmosphere().atmosphere_plain, families.atmosphere().envelope_plain
 
     # QENV is called through BSSTEP with a fixed argument list, so CMIXL
     # reaches it through qenvmix_mod (Fortran line 204).
@@ -208,7 +255,7 @@ def envint(b: float, fpl: float, ftl: float, gl: float, hstot: float, ie: int, l
         while True:                                # label 1998
             t = math.exp(c.cln * tl)
             # P at this T and the chosen starting density.
-            pl = math.log10((c.cgas * atmdx + c.ca3 * t**3) * t)
+            pl = math.log10((c.cgas * atmdx + c.ca3 * ((t * t) * t)) * t)
             # The optical depth (x0 = log tau) where the integration begins.
             (t, p, dl, d, beta, betai, beta14, rmu, amu, emu, eta,
              qdt, qdp, qcp, dela, qdtt, qdtp, qat, qap, qcpt, qcpp,
@@ -227,11 +274,11 @@ def envint(b: float, fpl: float, ftl: float, gl: float, hstot: float, ie: int, l
                              "      TAU         P          T          D"
                              "           O         HII  HEII HEIII   SAHA"
                              "   KATM")                # format 10
-                beta = 1.0 - c.ca3 * (t**2)**2 / p
+                beta = 1.0 - c.ca3 * ((t * t) * (t * t)) / p
                 chrh = 1.0 / qdp
                 cht = -chrh * qdt
                 # Suspected bug (see the page): qcpp where qcp is meant.
-                cv = qcpp - math.exp(c.cln * (pl - dl - tl)) * cht**2 / chrh
+                cv = qcpp - math.exp(c.cln * (pl - dl - tl)) * (cht * cht) / chrh
                 gam1 = chrh * qcpp / cv
                 if not nml.lstch:
                     io.write(io.istor,
@@ -294,115 +341,133 @@ def envint(b: float, fpl: float, ftl: float, gl: float, hstot: float, ie: int, l
         nok = 0
         nbad = 0
 
-        # The integration loop (Fortran lines 382–497).
-        for nstep in range(1, MAXSTP + 1):
-            for i in range(1, nv + 1):
-                yscal[i] = abs(y[i]) + abs(h * dydx[i]) + TINY
-            # Don't pass the end, nor exceed the maximum step.
-            if (x0 - xlim) * (x0 + h - xlim) < 0.0:
-                h = xlim - x0
-            if h > hmax:
-                h = hmax
-            # h is the attempted step, hdid the one taken, hnext the next.
-            x0, hdid, hnext, rl, katm, ksaha = bsstep(
-                y, dydx, nv, x0, h, eps, yscal, 0.0, 0.0, qatm, b, fpl, ftl, gl,
-                latmo, lderiv, locond, lprt, rl, teffl, x, z, katm, ksaha, err)
-            errsum[1] = errsum[1] + err[1]
-            # dP/dtau at the start of the next step.
-            katm, ksaha = qatm(x0, y, dydx, b, fpl, ftl, gl, latmo, lderiv,
-                               locond, lprt, rl, teffl, x, z, katm, ksaha)
-            if lprt and nml.lstatm:
-                beta = 1.0 - c.ca3 * math.exp(c.cln * (4.0 * apr.at - apr.ap))
-                chrh = 1.0 / q.qqdp
-                cht = -chrh * q.qqdt
-                cv = q.qqcp - math.exp(c.cln * (apr.ap - apr.ad - apr.at)) \
-                    * cht**2 / chrh
-                gam1 = chrh * q.qqcp / cv
-                if not nml.lstch:
-                    io.write(io.istor,
-                             f" {apr.taul:11.7f}{apr.ap:11.7f}{apr.at:11.7f}"
-                             f"{apr.ad:11.7f}{apr.ao:14.7E}"
-                             f"{apr.afxion[1]:6.3f}{apr.afxion[2]:6.3f}"
-                             f"{apr.afxion[3]:6.3f}{ksaha:7d}{katm:7d}"
-                             f"{gam1:12.8f}{q.qqdp:12.8f}{q.qqdt:12.8f}"
-                             f"{beta:12.8f}{q.qqcp:12.5E}{cv:12.5E}")  # 20
-                # Save the structure in atmstruct_mod, for the stitched output
-                # (JvS).
-                atm.atmop[nstep] = apr.ap
-                atm.atmot[nstep] = apr.at
-                atm.atmod[nstep] = apr.ad
-                atm.abetas[nstep] = beta
-                atm.agam1[nstep] = gam1
-                atm.aqdt[nstep] = q.qqdt
-                atm.afxions[1, nstep] = apr.afxion[1]
-                atm.afxions[2, nstep] = apr.afxion[2]
-                atm.afxions[3, nstep] = apr.afxion[3]
-                atm.atmoo[nstep] = apr.ao
-                atm.atmocp[nstep] = q.qqcp
-            if hdid == h:
-                nok = nok + 1
-            else:
-                nbad = nbad + 1
-            # Pulsation output: atmosphere values (also for the acoustic depth,
-            # LCLCD, JVS 02/11) (DBG) (Fortran lines 431–476).
-            # Suspected bug (see the page): taup, op, dp are set only with
-            # pulsation output; otherwise they are left from an earlier call.
-            if (lpulpt and lprt) or acd.lclcd or nml.lstch:
-                q.qqed = 0.0
-                qesum = 0.0
-                q.qqet = 0.0
-                q.qfs = 1.0
-                on = q.qo
-                dn = math.exp(c.cln * q.qdl)
-                taun = math.exp(c.cln * apr.taul)
-                # See J.P. Cox, Princ. of Stell. Struc., p. 590.
-                deltr = (taun - taup) / (((dn * on) + (dp * op)) / 2)
-                pelpf = c.cgas * q.qt * q.qd * q.qemu
-                op = on
-                # From the first lines of TPGRAD.
-                delr = q.qo * b * math.exp(c.cln * (q.qpl - hstot
-                                                    - 4.0 * q.qtl + c.clsunl
-                                                    - c.cgl + c.cdelrl)) \
-                    * ftl / fpl
-                del_ = delr if delr - q.qdela <= 1.0e-6 else q.qdela
-                if lpulpt and lprt:
-                    if nml.ipver == 1:
-                        _pulse_lines(io.iopatm,
-                                     [deltr, q.qfs, b, q.qtl, q.qdl, q.qpl,
-                                      qesum, q.qo, q.qqdp, q.qqed, q.qqet,
-                                      q.qqod, q.qqot, del_, q.qdela, q.qqcp,
-                                      q.qrmu, q.qqdt, pelpf], 0)
-                    elif nml.ipver in (2, 3):
-                        _pulse_lines(io.iopatm,
-                                     [deltr, q.qfs, b, q.qtl, q.qdl, q.qpl,
-                                      taun, q.qo, q.qqdp, q.qqed, q.qqet,
-                                      q.qqod, q.qqot, del_, q.qdela, q.qqcp,
-                                      q.qrmu, q.qqdt, pelpf], 5)
-                # Save in atmstruct_mod, for the stitched output (JvS).
-                atm.atmor[nstep] = deltr
-                atm.adels[1, nstep] = delr
-                atm.adels[2, nstep] = del_
-                atm.adels[3, nstep] = q.qdela
-                atm.numatm = nstep
-                taup = taun
-                dp = dn
-            # Is the integration complete? (Fortran lines 479–488.)
-            if abs(x0 - xlim) <= stoler:
-                io.write(io.ishort,
-                         f" ATMOSPHERE INTEGRATION COMPLETE NUMBER OF STEPS "
-                         f"ACCEPTED{nok:5d} REJECTED{nbad:5d}\n"
-                         f"     MAXIMUM RELATIVE ERROR IN P "
-                         f"{errsum[1]:22.13E}")    # format 35
-                break                              # go to 200
-            if hnext < hmin:
-                hnext = hmin
-            h = hnext
+        # The integration loop (Fortran lines 382–497). With Numba, each step
+        # (bsstep and the derivative after it) runs as one kernel (bsstep.Chain).
+        if _loop_ok(lprt and nml.lstatm and not nml.lstch or (lpulpt and lprt)):
+            # With Numba, the whole loop runs as one kernel (_atm_loop_k).
+            x0, rl, katm, ksaha = _atm_loop(y, dydx, yscal, err, x0, h, xlim, stoler, hmax, hmin, eps, b, fpl, ftl, gl,
+                                            latmo, lderiv, lprt, rl, teffl, x, z, katm, ksaha, hstot,
+                                            lprt and nml.lstatm, acd.lclcd or nml.lstch)
         else:
-            msg = ("     ATMOSPHERE INTEGRATION FAILED AFTER MAXSTP "
-                   "INTEGRATIONS.I QUIT.")         # format 50
-            io.write(io.iowr, msg)
-            io.write(io.ishort, msg)
-            raise SystemExit(1)    # STOP 1, the run-time error code
+            chain = Chain(0) if accel.USE_NUMBA and kernel_ok() else None
+            for nstep in range(1, MAXSTP + 1):
+                for i in range(1, nv + 1):
+                    yscal[i] = abs(y[i]) + abs(h * dydx[i]) + TINY
+                # Don't pass the end, nor exceed the maximum step.
+                if (x0 - xlim) * (x0 + h - xlim) < 0.0:
+                    h = xlim - x0
+                if h > hmax:
+                    h = hmax
+                # h is the attempted step, hdid the one taken, hnext the next.
+                if chain is not None:
+                    x0, hdid, hnext, rl, katm, ksaha = chain.step(
+                        y, dydx, nv, x0, h, eps, yscal, err, b, fpl, ftl, gl, latmo,
+                        lderiv, lprt, rl, teffl, x, z, katm, ksaha)
+                    errsum[1] = errsum[1] + err[1]
+                else:
+                    x0, hdid, hnext, rl, katm, ksaha = bsstep(
+                        y, dydx, nv, x0, h, eps, yscal, 0.0, 0.0, qatm, b, fpl, ftl, gl,
+                        latmo, lderiv, locond, lprt, rl, teffl, x, z, katm, ksaha, err)
+                    errsum[1] = errsum[1] + err[1]
+                    # dP/dtau at the start of the next step.
+                    katm, ksaha = qatm(x0, y, dydx, b, fpl, ftl, gl, latmo, lderiv,
+                                       locond, lprt, rl, teffl, x, z, katm, ksaha)
+                if lprt and nml.lstatm:
+                    beta = 1.0 - c.ca3 * math.exp(c.cln * (4.0 * apr.at - apr.ap))
+                    chrh = 1.0 / q.qqdp
+                    cht = -chrh * q.qqdt
+                    cv = q.qqcp - math.exp(c.cln * (apr.ap - apr.ad - apr.at)) \
+                        * (cht * cht) / chrh
+                    gam1 = chrh * q.qqcp / cv
+                    if not nml.lstch:
+                        io.write(io.istor,
+                                 f" {apr.taul:11.7f}{apr.ap:11.7f}{apr.at:11.7f}"
+                                 f"{apr.ad:11.7f}{apr.ao:14.7E}"
+                                 f"{apr.afxion[1]:6.3f}{apr.afxion[2]:6.3f}"
+                                 f"{apr.afxion[3]:6.3f}{ksaha:7d}{katm:7d}"
+                                 f"{gam1:12.8f}{q.qqdp:12.8f}{q.qqdt:12.8f}"
+                                 f"{beta:12.8f}{q.qqcp:12.5E}{cv:12.5E}")  # 20
+                    # Save the structure in atmstruct_mod, for the stitched output
+                    # (JvS).
+                    atm.atmop[nstep] = apr.ap
+                    atm.atmot[nstep] = apr.at
+                    atm.atmod[nstep] = apr.ad
+                    atm.abetas[nstep] = beta
+                    atm.agam1[nstep] = gam1
+                    atm.aqdt[nstep] = q.qqdt
+                    atm.afxions[1, nstep] = apr.afxion[1]
+                    atm.afxions[2, nstep] = apr.afxion[2]
+                    atm.afxions[3, nstep] = apr.afxion[3]
+                    atm.atmoo[nstep] = apr.ao
+                    atm.atmocp[nstep] = q.qqcp
+                if hdid == h:
+                    nok = nok + 1
+                else:
+                    nbad = nbad + 1
+                # Pulsation output: atmosphere values (also for the acoustic depth,
+                # LCLCD, JVS 02/11) (DBG) (Fortran lines 431–476).
+                # Suspected bug (see the page): taup, op, dp are set only with
+                # pulsation output; otherwise they are left from an earlier call.
+                if (lpulpt and lprt) or acd.lclcd or nml.lstch:
+                    q.qqed = 0.0
+                    qesum = 0.0
+                    q.qqet = 0.0
+                    q.qfs = 1.0
+                    on = q.qo
+                    dn = math.exp(c.cln * q.qdl)
+                    taun = math.exp(c.cln * apr.taul)
+                    # See J.P. Cox, Princ. of Stell. Struc., p. 590.
+                    deltr = (taun - taup) / (((dn * on) + (dp * op)) / 2)
+                    pelpf = c.cgas * q.qt * q.qd * q.qemu
+                    op = on
+                    # From the first lines of TPGRAD.
+                    delr = q.qo * b * math.exp(c.cln * (q.qpl - hstot
+                                                        - 4.0 * q.qtl + c.clsunl
+                                                        - c.cgl + c.cdelrl)) \
+                        * ftl / fpl
+                    del_ = delr if delr - q.qdela <= 1.0e-6 else q.qdela
+                    if lpulpt and lprt:
+                        if nml.ipver == 1:
+                            _pulse_lines(io.iopatm,
+                                         [deltr, q.qfs, b, q.qtl, q.qdl, q.qpl,
+                                          qesum, q.qo, q.qqdp, q.qqed, q.qqet,
+                                          q.qqod, q.qqot, del_, q.qdela, q.qqcp,
+                                          q.qrmu, q.qqdt, pelpf], 0)
+                        elif nml.ipver in (2, 3):
+                            _pulse_lines(io.iopatm,
+                                         [deltr, q.qfs, b, q.qtl, q.qdl, q.qpl,
+                                          taun, q.qo, q.qqdp, q.qqed, q.qqet,
+                                          q.qqod, q.qqot, del_, q.qdela, q.qqcp,
+                                          q.qrmu, q.qqdt, pelpf], 5)
+                    # Save in atmstruct_mod, for the stitched output (JvS).
+                    atm.atmor[nstep] = deltr
+                    atm.adels[1, nstep] = delr
+                    atm.adels[2, nstep] = del_
+                    atm.adels[3, nstep] = q.qdela
+                    atm.numatm = nstep
+                    taup = taun
+                    dp = dn
+                # Is the integration complete? (Fortran lines 479–488.)
+                if abs(x0 - xlim) <= stoler:
+                    if chain is not None:
+                        chain.close()
+                    io.write(io.ishort,
+                             f" ATMOSPHERE INTEGRATION COMPLETE NUMBER OF STEPS "
+                             f"ACCEPTED{nok:5d} REJECTED{nbad:5d}\n"
+                             f"     MAXIMUM RELATIVE ERROR IN P "
+                             f"{errsum[1]:22.13E}")    # format 35
+                    break                              # go to 200
+                if hnext < hmin:
+                    hnext = hmin
+                h = hnext
+            else:
+                if chain is not None:
+                    chain.close()
+                msg = ("     ATMOSPHERE INTEGRATION FAILED AFTER MAXSTP "
+                       "INTEGRATIONS.I QUIT.")         # format 50
+                io.write(io.iowr, msg)
+                io.write(io.ishort, msg)
+                raise SystemExit(1)    # STOP 1, the run-time error code
 
     # label 200 (tables come here directly). If only the photospheric pressure
     # is wanted, stop here (G Somers 3/17) (Fortran lines 504–508).
@@ -503,96 +568,115 @@ def envint(b: float, fpl: float, ftl: float, gl: float, hstot: float, ie: int, l
             lsurcz = True
         env.numenv = 1
 
-        # The integration loop (Fortran lines 661–826).
-        for nstep in range(1, MAXSTP + 1):
-            xstart = x0
-            for i in range(1, nv + 1):
-                ystart[i] = y[i]
-                yscal[i] = abs(y[i]) + abs(h * dydx[i]) + TINY
-            sest = y[1] + h * dydx[1]
-            if comp.senv - y[1] > 0.0 or comp.senv - sest > 0.0:
-                # The integration has overshot the fitting point, or the
-                # next step would: shorten the step, or integrate back.
-                h = (comp.senv - y[1]) / dydx[1]
-            if h < 0.0:
-                if h < -hmax:
-                    h = -hmax
-            else:
-                if h > hmax:
-                    h = hmax
-            # plim estimates the end pressure from the model's last point:
-            # the first time the integrator would pass it, limit the step.
-            if ltest:
-                if x0 + h > plim:
-                    h = plim - x0
-                    ltest = False
-            x0, hdid, hnext, rl, kenv, ksaha = bsstep(
-                y, dydx, nv, x0, h, eps, yscal, 0.0, 0.0, qenv, b, fpl, ftl, gl,
-                latmo, lderiv, locond, lprt, rl, teffl, x, z, kenv, ksaha, err)
-            for k in range(1, 4):
-                errsum[k] = errsum[k] + err[k]
-            # dy/dx at the start of the next step.
-            rl, kenv, ksaha = qenv(x0, y, dydx, b, fpl, ftl, gl, latmo,
-                                   lderiv, locond, lprt, rl, teffl, x, z,
-                                   kenv, ksaha)
-            if lpulpt and lprt:
-                _envelope_pulse_point(rl, b, pal)
-            if lprt and nml.lstenv:
-                srad = math.exp(c.cln * rl)
-                de = (rsurf - srad) / rsurf
-                sgl = c.cgl + hstot - 2.0 * rl
-                eg = math.exp(c.cln * sgl)
-                if not nml.lstch:
-                    io.write(io.istor, _fmt260(eg, de))
-            if hdid == h:
-                nok = nok + 1
-            else:
-                nbad = nbad + 1
-            # Is the integration complete? Store the point if it has not
-            # overshot the fitting point (07/02).
-            sdif = comp.senv - y[1]
-            if sdif <= stoler:
-                env.numenv = env.numenv + 1
-                n = env.numenv
-                _store_envelope_point(n, x, z, b)
-                if not lsurcz:
-                    if env.lcenv[n]:
-                        lsurcz = True
-                elif epr.evel > 0.0:
-                    dr = 10.0**env.envr[n - 1] - 10.0**env.envr[n]
-                    # tauczenv is never kept (unused?).
-                    tauczenv = tauczenv + dr / epr.evel
-            if abs(sdif) <= stoler:
-                if lsbc:
-                    # Interpolate linearly to the fitting mass.
-                    wt0 = sdif / (ystart[1] - y[1])
-                    ps[ie] = x0 + wt0 * (xstart - x0)
-                    rs[ie] = y[3] + wt0 * (ystart[3] - y[3])
-                    ts[ie] = y[2] + wt0 * (ystart[2] - y[2])
-                    if lprt:
-                        io.write(io.ishort,
-                                 f"    {ps[ie]:16.12f}{ts[ie]:16.12f}"
-                                 f"{rs[ie]:16.12f}        {comp.senv:16.12f}")
-                break                              # go to 300
-            elif not llstore:
-                # TENV was COMMON/CTLIM/, set by parmin.f; derived here.
-                tenv = 0.5 * (nml.tenv0 + nml.tenv1)
-                if y[2] >= tenv and lsbc:
-                    llstore = True
-                    istore = ie
-                    estore[1] = x0
-                    estore[2] = y[2]
-                    estore[3] = y[3]
-                    estore[4] = y[1]
-            if hnext < hmin:
-                hnext = hmin
-            h = hnext
+        # The integration loop (Fortran lines 661–826). With Numba, each step
+        # (bsstep and the derivative after it) runs as one kernel (bsstep.Chain).
+        if _loop_ok((lpulpt and lprt) or (lprt and nml.lstenv and not nml.lstch)):
+            # With Numba, the whole loop runs as one kernel (_env_loop_k).
+            x0, rl, kenv, ksaha, istore, llstore = _env_loop(
+                y, dydx, ystart, yscal, err, x0, h, stoler, hmax, hmin, eps, plim, ltest, lsbc, ie, ps, rs, ts, estore,
+                istore, b, fpl, ftl, gl, latmo, lderiv, lprt, rl, teffl, x, z, kenv, ksaha)
         else:
-            msg = ("     ENVELOPE INTEGRATION FAILED AFTER MAXSTP TRIES. "
-                   "I QUIT")                       # format 911
-            io.write(io.iowr, msg)
-            io.write(io.ishort, msg)
-            raise SystemExit(1)    # STOP 1, the run-time error code
+            chain = Chain(1) if accel.USE_NUMBA and kernel_ok() else None
+            for nstep in range(1, MAXSTP + 1):
+                xstart = x0
+                for i in range(1, nv + 1):
+                    ystart[i] = y[i]
+                    yscal[i] = abs(y[i]) + abs(h * dydx[i]) + TINY
+                sest = y[1] + h * dydx[1]
+                if comp.senv - y[1] > 0.0 or comp.senv - sest > 0.0:
+                    # The integration has overshot the fitting point, or the
+                    # next step would: shorten the step, or integrate back.
+                    h = (comp.senv - y[1]) / dydx[1]
+                if h < 0.0:
+                    if h < -hmax:
+                        h = -hmax
+                else:
+                    if h > hmax:
+                        h = hmax
+                # plim estimates the end pressure from the model's last point:
+                # the first time the integrator would pass it, limit the step.
+                if ltest:
+                    if x0 + h > plim:
+                        h = plim - x0
+                        ltest = False
+                if chain is not None:
+                    x0, hdid, hnext, rl, kenv, ksaha = chain.step(
+                        y, dydx, nv, x0, h, eps, yscal, err, b, fpl, ftl, gl, latmo,
+                        lderiv, lprt, rl, teffl, x, z, kenv, ksaha)
+                    for k in range(1, 4):
+                        errsum[k] = errsum[k] + err[k]
+                else:
+                    x0, hdid, hnext, rl, kenv, ksaha = bsstep(
+                        y, dydx, nv, x0, h, eps, yscal, 0.0, 0.0, qenv, b, fpl, ftl, gl,
+                        latmo, lderiv, locond, lprt, rl, teffl, x, z, kenv, ksaha, err)
+                    for k in range(1, 4):
+                        errsum[k] = errsum[k] + err[k]
+                    # dy/dx at the start of the next step.
+                    rl, kenv, ksaha = qenv(x0, y, dydx, b, fpl, ftl, gl, latmo,
+                                           lderiv, locond, lprt, rl, teffl, x, z,
+                                           kenv, ksaha)
+                if lpulpt and lprt:
+                    _envelope_pulse_point(rl, b, pal)
+                if lprt and nml.lstenv:
+                    srad = math.exp(c.cln * rl)
+                    de = (rsurf - srad) / rsurf
+                    sgl = c.cgl + hstot - 2.0 * rl
+                    eg = math.exp(c.cln * sgl)
+                    if not nml.lstch:
+                        io.write(io.istor, _fmt260(eg, de))
+                if hdid == h:
+                    nok = nok + 1
+                else:
+                    nbad = nbad + 1
+                # Is the integration complete? Store the point if it has not
+                # overshot the fitting point (07/02).
+                sdif = comp.senv - y[1]
+                if sdif <= stoler:
+                    env.numenv = env.numenv + 1
+                    n = env.numenv
+                    _store_envelope_point(n, x, z, b)
+                    if not lsurcz:
+                        if env.lcenv[n]:
+                            lsurcz = True
+                    elif epr.evel > 0.0:
+                        dr = 10.0**env.envr[n - 1] - 10.0**env.envr[n]
+                        # tauczenv is never kept (unused?).
+                        tauczenv = tauczenv + dr / epr.evel
+                if abs(sdif) <= stoler:
+                    if lsbc:
+                        # Interpolate linearly to the fitting mass.
+                        wt0 = sdif / (ystart[1] - y[1])
+                        ps[ie] = x0 + wt0 * (xstart - x0)
+                        rs[ie] = y[3] + wt0 * (ystart[3] - y[3])
+                        ts[ie] = y[2] + wt0 * (ystart[2] - y[2])
+                        if lprt:
+                            io.write(io.ishort,
+                                     f"    {ps[ie]:16.12f}{ts[ie]:16.12f}"
+                                     f"{rs[ie]:16.12f}        {comp.senv:16.12f}")
+                    if chain is not None:
+                        chain.close()
+                    break                              # go to 300
+                elif not llstore:
+                    # TENV was COMMON/CTLIM/, set by parmin.f; derived here.
+                    tenv = 0.5 * (nml.tenv0 + nml.tenv1)
+                    if y[2] >= tenv and lsbc:
+                        llstore = True
+                        istore = ie
+                        estore[1] = x0
+                        estore[2] = y[2]
+                        estore[3] = y[3]
+                        estore[4] = y[1]
+                if hnext < hmin:
+                    hnext = hmin
+                h = hnext
+            else:
+                if chain is not None:
+                    chain.close()
+                msg = ("     ENVELOPE INTEGRATION FAILED AFTER MAXSTP TRIES. "
+                       "I QUIT")                       # format 911
+                io.write(io.iowr, msg)
+                io.write(io.ishort, msg)
+                raise SystemExit(1)    # STOP 1, the run-time error code
 
     # label 300: reverse the envelope profile, centre outward (07/02)
     # (Fortran lines 827–914).
@@ -694,7 +778,7 @@ def _store_envelope_point(n, x, z, b):
     chrh = 1.0 / q.qqdp
     cht = -chrh * q.qqdt
     cv = q.qqcp - math.exp(constants_mod.cln * (e.ep - e.ed - e.et)) \
-        * cht**2 / chrh
+        * (cht * cht) / chrh
     env.egam1[n] = chrh * q.qqcp / cv
     env.eqcp[n] = q.qqcp
     for k in range(1, 4):
@@ -727,3 +811,462 @@ def _envelope_pulse_point(rl, b, pal):
         _pulse_lines(io.iopenv,
                      vals[0:5] + [pal.alfmlt] + vals[5:10] + [pal.phmlt]
                      + vals[10:15] + [pal.cmxmlt] + vals[15:19], 6)
+
+
+# --- The Numba kernels: envint's two integration loops, compiled from the loop down ----------------------------------
+#
+# Where no step writes output (_loop_ok), each integration loop runs as one kernel calling bsstep.py's step kernel
+# (bsstep, mmid, ratext, and qatm's or qenv's kernel, with the EOS, opacity, and gradient kernels), so that an
+# integration costs one call from Python. A derivative call the kernels stop at (qenv.py: the stages) is done by the
+# plain code (bsstep.Chain._finish) and the loop resumes: `resume` 1 inside bsstep's step (mmid's call), 2 after the
+# step (the derivative at its end). The loop's state is kept in lf and li between the calls.
+
+STATUS_MAXSTP = 8    # a loop kernel's status after MAXSTP steps
+LF = 7     # the loop's floats: X0, H, XSTART, SDIF; the atmosphere's TAUP, OP, DP
+LI = 8     # the loop's integers: NSTEP, NOK (atmosphere) or NUMENV (envelope), NBAD, LTEST (envelope) or NUMATM
+#            (atmosphere), LLSTORE, ISTORE, and the envelope's NOK and NBAD
+
+
+# For the tests: False runs the loops step by step (bsstep.Chain.step), as where a step writes output.
+LOOP_KERNELS = True
+
+
+def _loop_ok(writes: bool) -> bool:
+    """Whether a loop runs as one kernel: Numba, the chain's paths (qenv.kernel_ok), and no step writing output."""
+    return LOOP_KERNELS and accel.USE_NUMBA and kernel_ok() and not writes
+
+
+def _run_loop(chain: Chain, kernel, y: np.ndarray, dydx: np.ndarray, pre: tuple, post: tuple, b: float, fpl: float,
+              ftl: float, gl: float, latmo: bool, lderiv: bool, lsave: bool, teffl: float, x: float, z: float) -> int:
+    """Call a loop kernel until it is done or fails, the derivative calls it stops at done by the plain code
+    (Chain._finish) and the loop resumed; then write the last call's module scalars back and close the chain.
+
+    Parameters
+    ----------
+    chain : Chain
+        The chain, open.
+    kernel : Numba dispatcher
+        _atm_loop_k or _env_loop_k.
+    y, dydx : np.ndarray, shape: `(4,)`, dtype: ``float``
+        The integration's variables and their derivatives (index 0 unused).
+    pre, post : tuple
+        The kernel's arguments before (cf, ci, ctx) and after them.
+    b ... z
+        The derivative's arguments, for the plain code.
+
+    Returns
+    -------
+    int
+        STAGE_DONE or STATUS_MAXSTP.
+
+    """
+    lsv = bool(lsave or pulse1_mod.lpumod)
+    resume = 0
+    while True:
+        stage, where = kernel(resume, *pre, chain.cf, chain.ci, chain.ctx, *post)
+        if stage in (STAGE_DONE, STATUS_MAXSTP):
+            break
+        if stage == STATUS_UNDERFLOW:
+            chain._put(lsv)
+            chain.close()
+            bsstep_mod._underflow(x, float(chain.bf[0]))
+        if where == WHERE_MMID:
+            chain._finish(stage, float(chain.sx[0]), mmid_mod.yn, bsstep_mod._yseq, b, fpl, ftl, gl, latmo, lderiv,
+                          lsave, teffl, x, z)
+            resume = 1
+        else:
+            chain._finish(stage, float(chain.bf[2]), y, dydx, b, fpl, ftl, gl, latmo, lderiv, lsave, teffl, x, z)
+            resume = 2
+    chain._put(lsv)
+    chain.close()
+    return stage
+
+
+def _post(chain: Chain) -> tuple:
+    """The loop kernels' last arguments: bsstep's, mmid's, and ratext's state, and intpar_mod's IMAX and NUSE."""
+    return (chain.bf, chain.bi, bsstep_mod._ysav, bsstep_mod._dysav, bsstep_mod._yseq, bsstep_mod._yerr, mmid_mod.ym,
+            mmid_mod.yn, chain.sx, ratext_mod.x, ratext_mod.d, ratext_mod.fx, intpar_mod.imax, intpar_mod.nuse)
+
+
+def _atm_loop(y: np.ndarray, dydx: np.ndarray, yscal: np.ndarray, err: np.ndarray, x0: float, h: float, xlim: float,
+              stoler: float, hmax: float, hmin: float, eps: float, b: float, fpl: float, ftl: float, gl: float,
+              latmo: bool, lderiv: bool, lsave: bool, rl: float, teffl: float, x: float, z: float, katm: int,
+              ksaha: int, hstot: float, save: bool, track: bool) -> tuple[float, float, int, int]:
+    """The atmosphere's loop (Fortran lines 382–497) as one kernel, where no step writes output.
+
+    NOK, NBAD, ERRSUM, TAUP, OP, DP, and atmstruct_mod are set as the loop leaves them, and the loop's messages
+    written. save: the structure is stored (LPRT and LSTATM); track: the optical depths' steps are (LCLCD or LSTCH).
+
+    Returns
+    -------
+    x0, rl, katm, ksaha : float, float, int, int
+
+    """
+    global nok, nbad, taup, op, dp
+    c = constants_mod
+    atm = atmstruct_mod
+    io = iounits_mod
+    chain = Chain(0)
+    chain.cf[0] = rl
+    chain.ci[0] = katm
+    chain.ci[1] = ksaha
+    lf = np.zeros(LF)
+    li = np.zeros(LI, dtype=np.int64)
+    lf[0] = x0
+    lf[1] = h
+    lf[4] = taup
+    lf[5] = op
+    lf[6] = dp
+    li[0] = 1
+    li[3] = atm.numatm
+    prm = (float(xlim), float(stoler), float(hmax), float(hmin), float(eps), float(b), float(fpl), float(ftl),
+           float(gl), bool(latmo), bool(lderiv), bool(lsave or pulse1_mod.lpumod), float(teffl), float(x), float(z),
+           bool(save), bool(track), float(hstot), c.cln, c.ca3, c.clsunl, c.cgl, c.cdelrl)
+    ast = (atm.atmop, atm.atmot, atm.atmod, atm.abetas, atm.agam1, atm.aqdt, atm.afxions, atm.atmoo, atm.atmocp,
+           atm.atmor, atm.adels)
+    loop_k = families.chains()._atm_loop_k    # OOP pilot: the chain for the installed families (families.py)
+    status = _run_loop(chain, loop_k, y, dydx, (y, dydx, yscal, err, errsum, lf, li, prm, ast), _post(chain), b,
+                       fpl, ftl, gl, latmo, lderiv, lsave, teffl, x, z)
+    nok, nbad = int(li[1]), int(li[2])
+    taup, op, dp = float(lf[4]), float(lf[5]), float(lf[6])
+    atm.numatm = int(li[3])
+    if track and li[0] >= 1:
+        q = pulse2_mod
+        q.qqed = 0.0
+        q.qqet = 0.0
+        q.qfs = 1.0
+    if status == STATUS_MAXSTP:
+        msg = ("     ATMOSPHERE INTEGRATION FAILED AFTER MAXSTP "
+               "INTEGRATIONS.I QUIT.")         # format 50
+        io.write(io.iowr, msg)
+        io.write(io.ishort, msg)
+        raise SystemExit(1)    # STOP 1, the run-time error code
+    io.write(io.ishort,
+             f" ATMOSPHERE INTEGRATION COMPLETE NUMBER OF STEPS "
+             f"ACCEPTED{nok:5d} REJECTED{nbad:5d}\n"
+             f"     MAXIMUM RELATIVE ERROR IN P "
+             f"{errsum[1]:22.13E}")    # format 35
+    return float(lf[0]), float(chain.cf[0]), int(chain.ci[0]), int(chain.ci[1])
+
+
+def _env_loop(y: np.ndarray, dydx: np.ndarray, ystart: np.ndarray, yscal: np.ndarray, err: np.ndarray, x0: float,
+              h: float, stoler: float, hmax: float, hmin: float, eps: float, plim: float, ltest: bool, lsbc: bool,
+              ie: int, ps: np.ndarray, rs: np.ndarray, ts: np.ndarray, estore: np.ndarray, istore: int, b: float,
+              fpl: float, ftl: float, gl: float, latmo: bool, lderiv: bool, lsave: bool, rl: float, teffl: float,
+              x: float, z: float, kenv: int, ksaha: int) -> tuple[float, float, int, int, int, bool]:
+    """The envelope's loop (Fortran lines 661–826) as one kernel, where no step writes output.
+
+    NOK, NBAD, SDIF, ERRSUM, and envstruct_mod are set as the loop leaves them, and the loop's messages written.
+    TAUCZENV and LSURCZ, which the loop sets and nothing reads, are left out.
+
+    Returns
+    -------
+    x0, rl, kenv, ksaha, istore, llstore : float, float, int, int, int, bool
+
+    """
+    global nok, nbad, sdif
+    io = iounits_mod
+    env = envstruct_mod
+    chain = Chain(1)
+    chain.cf[0] = rl
+    chain.ci[0] = kenv
+    chain.ci[1] = ksaha
+    lf = np.zeros(LF)
+    li = np.zeros(LI, dtype=np.int64)
+    lf[0] = x0
+    lf[1] = h
+    li[0] = 1
+    li[3] = ltest
+    li[5] = istore
+    li[1] = env.numenv
+    tenv = 0.5 * (nmlpar_mod.tenv0 + nmlpar_mod.tenv1)
+    prm = (float(comp_mod.senv), float(stoler), float(hmax), float(hmin), float(eps), float(plim), float(tenv),
+           bool(lsbc), int(ie), float(b), float(fpl), float(ftl), float(gl), bool(latmo), bool(lderiv),
+           bool(lsave or pulse1_mod.lpumod), float(teffl), float(x), float(z), float(constants_mod.cln))
+    est = (env.envd, env.envp, env.envr, env.envs, env.envt, env.envx, env.envz, env.lcenv, env.edels, env.evels,
+           env.ebetas, env.egam1, env.eqcp, env.efxions, env.envo, env.envl, env.eqdt)
+    loop_k = families.chains()._env_loop_k    # OOP pilot: the chain for the installed families (families.py)
+    status = _run_loop(chain, loop_k, y, dydx, (y, dydx, ystart, yscal, err, errsum, lf, li, prm, ps, rs, ts,
+                                                     estore, est), _post(chain), b, fpl, ftl, gl, latmo, lderiv,
+                       lsave, teffl, x, z)
+    env.numenv = int(li[1])
+    nok, nbad = int(li[6]), int(li[7])
+    sdif = float(lf[3])
+    if status == STATUS_MAXSTP:
+        msg = ("     ENVELOPE INTEGRATION FAILED AFTER MAXSTP TRIES. "
+               "I QUIT")                       # format 911
+        io.write(io.iowr, msg)
+        io.write(io.ishort, msg)
+        raise SystemExit(1)    # STOP 1, the run-time error code
+    if lsbc and lsave:
+        io.write(io.ishort,
+                 f"    {ps[ie]:16.12f}{ts[ie]:16.12f}"
+                 f"{rs[ie]:16.12f}        {comp_mod.senv:16.12f}")
+    return float(lf[0]), float(chain.cf[0]), int(chain.ci[0]), int(chain.ci[1]), int(li[5]), bool(li[4])
+
+
+@accel.njit(_nrt=False)
+def _atm_loop_k(resume: int, y: np.ndarray, dydx: np.ndarray, yscal: np.ndarray, err: np.ndarray,
+                errsum: np.ndarray, lf: np.ndarray, li: np.ndarray, prm: tuple, ast: tuple, cf: np.ndarray,
+                ci: np.ndarray, ctx: tuple, bf: np.ndarray, bi: np.ndarray, ysav: np.ndarray, dysav: np.ndarray,
+                yseq: np.ndarray, yerr: np.ndarray, ym: np.ndarray, yn: np.ndarray, sx: np.ndarray, rx: np.ndarray,
+                rd: np.ndarray, rfx: np.ndarray, imax: int, nuse: int) -> tuple[int, int]:
+    """The atmosphere's loop (Fortran lines 382–497, without the output) from step li[0].
+
+    Parameters
+    ----------
+    resume : int
+        0 to start a step; 1 to resume inside bsstep's step, 2 after it (the plain code having done the
+        derivative call the step stopped at).
+    y, dydx, yscal, err, errsum : np.ndarray, shape: `(4,)`, dtype: ``float``
+        envint's arrays (index 0 unused), changed in place.
+    lf : np.ndarray, shape: `(LF,)`, dtype: ``float``
+        X0, H, (unused), (unused), TAUP, OP, DP: read and set.
+    li : np.ndarray, shape: `(LI,)`, dtype: ``int64``
+        NSTEP, NOK, NBAD, NUMATM: read and set.
+    prm : tuple
+        The loop's scalars (_atm_loop).
+    ast : tuple
+        atmstruct_mod's arrays, set.
+    cf ... nuse
+        The chain's (bsstep._step_k).
+
+    Returns
+    -------
+    stage, where : int, int
+        (STAGE_DONE, 0) when the integration is complete, (STATUS_MAXSTP, 0) after MAXSTP steps,
+        (STATUS_UNDERFLOW, 0) when bsstep's step underflowed, else the derivative call it stopped at
+        (bsstep._step_k).
+
+    """
+    (xlim, stoler, hmax, hmin, eps, b, fpl, ftl, gl, latmo, lderiv, lsave, teffl, x, z, save, track, hstot, cln, ca3,
+     clsunl, cgl, cdelrl) = prm
+    atmop, atmot, atmod, abetas, agam1, aqdt, afxions, atmoo, atmocp, atmor, adels = ast
+    out = ctx[8]
+    x0 = lf[0]
+    h = lf[1]
+    taup = lf[4]
+    op = lf[5]
+    dp = lf[6]
+    nstep = li[0]
+    nok = li[1]
+    nbad = li[2]
+    numatm = li[3]
+    stage = STATUS_MAXSTP
+    where = 0
+    while nstep <= MAXSTP:
+        if resume == 0:
+            # The scale, and the step kept inside the range and below HMAX (Fortran lines 383–390).
+            yscal[1] = abs(y[1]) + abs(h * dydx[1]) + TINY
+            if (x0 - xlim) * (x0 + h - xlim) < 0.0:
+                h = xlim - x0
+            if h > hmax:
+                h = hmax
+        if resume != 2:
+            # bsstep and the derivative at the step's end (Fortran lines 391–397).
+            stage, where = _step_k(resume, y, dydx, 1, x0, h, eps, yscal, err, 0, b, fpl, ftl, gl, latmo, lderiv,
+                                   lsave, teffl, x, z, cf, ci, ctx, bf, bi, ysav, dysav, yseq, yerr, ym, yn, sx, rx,
+                                   rd, rfx, imax, nuse)
+            if stage != STAGE_DONE:
+                break
+        resume = 0
+        x0 = bf[2]
+        hdid = bf[3]
+        hnext = bf[4]
+        errsum[1] = errsum[1] + err[1]
+        if save:
+            # The structure, for the stitched output (Fortran lines 400–425, without the output; qatm.OUT).
+            beta = 1.0 - ca3 * math.exp(cln * (4.0 * out[2] - out[1]))
+            chrh = 1.0 / out[16]
+            cht = -chrh * out[19]
+            cv = out[21] - math.exp(cln * (out[1] - out[3] - out[2])) * (cht * cht) / chrh
+            gam1 = chrh * out[21] / cv
+            atmop[nstep] = out[1]
+            atmot[nstep] = out[2]
+            atmod[nstep] = out[3]
+            abetas[nstep] = beta
+            agam1[nstep] = gam1
+            aqdt[nstep] = out[19]
+            afxions[1, nstep] = out[5]
+            afxions[2, nstep] = out[6]
+            afxions[3, nstep] = out[7]
+            atmoo[nstep] = out[4]
+            atmocp[nstep] = out[21]
+        # The counts (Fortran lines 426–430).
+        if hdid == h:
+            nok = nok + 1
+        else:
+            nbad = nbad + 1
+        if track:
+            # The optical depth's steps, for the acoustic depth (Fortran lines 431–476, without the output).
+            on = out[14]
+            dn = math.exp(cln * out[12])
+            taun = math.exp(cln * out[0])
+            deltr = (taun - taup) / (((dn * on) + (dp * op)) / 2)
+            op = on
+            delr = out[14] * b * math.exp(cln * (out[10] - hstot - 4.0 * out[8] + clsunl - cgl + cdelrl)) * ftl / fpl
+            del_ = delr if delr - out[20] <= 1.0e-6 else out[20]
+            atmor[nstep] = deltr
+            adels[1, nstep] = delr
+            adels[2, nstep] = del_
+            adels[3, nstep] = out[20]
+            numatm = nstep
+            taup = taun
+            dp = dn
+        # The end of the integration (Fortran lines 479–488).
+        if abs(x0 - xlim) <= stoler:
+            stage = STAGE_DONE
+            where = 0
+            break
+        if hnext < hmin:
+            hnext = hmin
+        h = hnext
+        nstep += 1
+        stage = STATUS_MAXSTP
+        where = 0
+    lf[0] = x0
+    lf[1] = h
+    lf[4] = taup
+    lf[5] = op
+    lf[6] = dp
+    li[0] = nstep
+    li[1] = nok
+    li[2] = nbad
+    li[3] = numatm
+    return stage, where
+
+
+@accel.njit(_nrt=False)
+def _env_loop_k(resume: int, y: np.ndarray, dydx: np.ndarray, ystart: np.ndarray, yscal: np.ndarray,
+                err: np.ndarray, errsum: np.ndarray, lf: np.ndarray, li: np.ndarray, prm: tuple, ps: np.ndarray,
+                rs: np.ndarray, ts: np.ndarray, estore: np.ndarray, est: tuple, cf: np.ndarray, ci: np.ndarray,
+                ctx: tuple, bf: np.ndarray, bi: np.ndarray, ysav: np.ndarray, dysav: np.ndarray, yseq: np.ndarray,
+                yerr: np.ndarray, ym: np.ndarray, yn: np.ndarray, sx: np.ndarray, rx: np.ndarray, rd: np.ndarray,
+                rfx: np.ndarray, imax: int, nuse: int) -> tuple[int, int]:
+    """The envelope's loop (Fortran lines 661–826, without the output) from step li[0], as _atm_loop_k.
+
+    lf holds X0, H, XSTART, SDIF; li NSTEP, NUMENV, (unused), LTEST, LLSTORE, ISTORE, NOK, NBAD. The points are
+    stored in envstruct_mod's arrays (est) from qenv's slots (ctx's out, qenv.OUT); ps, rs, ts (the fitting point)
+    and estore are set as the Fortran sets them.
+
+    """
+    (senv, stoler, hmax, hmin, eps, plim, tenv, lsbc, ie, b, fpl, ftl, gl, latmo, lderiv, lsave, teffl, x, z,
+     cln) = prm
+    (envd, envp, envr, envs, envt, envx, envz, lcenv, edels, evels, ebetas, egam1, eqcp, efxions, envo, envl,
+     eqdt) = est
+    out = ctx[8]
+    x0 = lf[0]
+    h = lf[1]
+    xstart = lf[2]
+    sdif = lf[3]
+    nok = li[6]
+    nbad = li[7]
+    nstep = li[0]
+    numenv = li[1]
+    ltest = li[3] != 0
+    llstore = li[4] != 0
+    istore = li[5]
+    stage = STATUS_MAXSTP
+    where = 0
+    while nstep <= MAXSTP:
+        if resume == 0:
+            # The scales; the step kept short of the fitting mass, below HMAX, and short of PLIM the first time
+            # (Fortran lines 662–688).
+            xstart = x0
+            for i in range(1, 4):
+                ystart[i] = y[i]
+                yscal[i] = abs(y[i]) + abs(h * dydx[i]) + TINY
+            sest = y[1] + h * dydx[1]
+            if senv - y[1] > 0.0 or senv - sest > 0.0:
+                h = (senv - y[1]) / dydx[1]
+            if h < 0.0:
+                if h < -hmax:
+                    h = -hmax
+            else:
+                if h > hmax:
+                    h = hmax
+            if ltest:
+                if x0 + h > plim:
+                    h = plim - x0
+                    ltest = False
+        if resume != 2:
+            # bsstep and the derivative at the step's end (Fortran lines 689–698).
+            stage, where = _step_k(resume, y, dydx, 3, x0, h, eps, yscal, err, 1, b, fpl, ftl, gl, latmo, lderiv,
+                                   lsave, teffl, x, z, cf, ci, ctx, bf, bi, ysav, dysav, yseq, yerr, ym, yn, sx, rx,
+                                   rd, rfx, imax, nuse)
+            if stage != STAGE_DONE:
+                break
+        resume = 0
+        x0 = bf[2]
+        hdid = bf[3]
+        hnext = bf[4]
+        for k in range(1, 4):
+            errsum[k] = errsum[k] + err[k]
+        if hdid == h:
+            nok = nok + 1
+        else:
+            nbad = nbad + 1
+        # Store the point if it has not overshot the fitting point (Fortran lines 748–788; _store_envelope_point).
+        sdif = senv - y[1]
+        if sdif <= stoler:
+            numenv = numenv + 1
+            n = numenv
+            envd[n] = out[4]
+            envp[n] = out[0]
+            envr[n] = out[3]
+            envs[n] = out[2]
+            envt[n] = out[1]
+            envx[n] = x
+            envz[n] = z
+            lcenv[n] = out[5] > 0.0
+            for k in range(1, 4):
+                edels[k, n] = out[6 + k]
+            evels[n] = out[5]
+            ebetas[n] = out[6]
+            chrh = 1.0 / out[13]
+            cht = -chrh * out[14]
+            cv = out[15] - math.exp(cln * (out[0] - out[4] - out[1])) * (cht * cht) / chrh
+            egam1[n] = chrh * out[15] / cv
+            eqcp[n] = out[15]
+            for k in range(1, 4):
+                efxions[k, n] = out[9 + k]
+            envo[n] = out[16]
+            envl[n] = b
+            eqdt[n] = out[14]
+        # The fitting point: interpolate to the fitting mass (Fortran lines 789–806).
+        if abs(sdif) <= stoler:
+            if lsbc:
+                wt0 = sdif / (ystart[1] - y[1])
+                ps[ie] = x0 + wt0 * (xstart - x0)
+                rs[ie] = y[3] + wt0 * (ystart[3] - y[3])
+                ts[ie] = y[2] + wt0 * (ystart[2] - y[2])
+            stage = STAGE_DONE
+            where = 0
+            break
+        elif not llstore:
+            # The state where T first reaches TENV (Fortran lines 807–819).
+            if y[2] >= tenv and lsbc:
+                llstore = True
+                istore = ie
+                estore[1] = x0
+                estore[2] = y[2]
+                estore[3] = y[3]
+                estore[4] = y[1]
+        if hnext < hmin:
+            hnext = hmin
+        h = hnext
+        nstep += 1
+        stage = STATUS_MAXSTP
+        where = 0
+    lf[0] = x0
+    lf[1] = h
+    lf[2] = xstart
+    lf[3] = sdif
+    li[6] = nok
+    li[7] = nbad
+    li[0] = nstep
+    li[1] = numenv
+    li[3] = ltest
+    li[4] = llstore
+    li[5] = istore
+    return stage, where

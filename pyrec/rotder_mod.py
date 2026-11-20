@@ -1,6 +1,15 @@
 """Python version of rotder_mod.f (YREC 7be4133): derivatives at each shell
 for the rotational mixing, formerly COMMON/ROTDER/.
 
+Variables
+---------
+sqot : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+    The derivative dln kappa / dln T, index 0 unused.
+sqet : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+    The derivative dln epsilon / dln T.
+fracnuc : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+    Nuclear share of the energy generation.
+
 Translates: rotder_mod.f#ROTDER_MOD (7be4133)
 
 Module-level names, as in the Fortran module, in lower case. Routines that

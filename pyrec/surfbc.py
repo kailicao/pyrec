@@ -1,5 +1,13 @@
 """Python version of surfbc.f (YREC 7be4133): the outer boundary condition
-from the envelope triangle."""
+from the envelope triangle.
+
+Functions
+---------
+surfbc_plane : The plane through the three envelopes' fitting points (Fortran lines 237–262).
+surfbc : The routine (plain Python; called once or twice a model).
+_degenerate_fit : Format 61, then STOP 1.
+
+"""
 
 import math
 
@@ -15,6 +23,51 @@ from pyrec.envint import envint
 # DATA NUMENV/0/ with SAVE: a count of the envelopes computed, kept between
 # calls (not the envelope's point count in envstruct_mod) (Fortran line 77).
 numenv = 0
+DEGENERATE_TOL = 1.0e-10  # A plane fit is refused when a difference divided is this small (1.0D-10, lines 237–246).
+
+
+# --- Utilities (each routine its own copies) --------------------------------------------------------------------
+
+
+def surfbc_plane(ps: np.ndarray, ts: np.ndarray, rs: np.ndarray, trit: np.ndarray, tril: np.ndarray,
+                 cfenv: np.ndarray) -> int:
+    """The plane through the three envelopes giving log R, log L, and log Teff from log P and log T at the fitting
+    point (Fortran lines 237–262).
+
+    Parameters
+    ----------
+    ps, ts, rs : np.ndarray, shape: `(4,)`, dtype: ``float64``
+        log P, log T, and log R at the three envelopes' fitting points (index 0 unused).
+    trit, tril : np.ndarray, shape: `(4,)`, dtype: ``float64``
+        log Teff and log L of the triangle's vertices.
+    cfenv : np.ndarray, shape: `(10,)`, dtype: ``float64``
+        Set in place (when the fit is not degenerate): the coefficients, three for each of log R, log L, log Teff.
+
+    Returns
+    -------
+    int
+        0, or 1 where two points share log T and 2 where the three are collinear in (log P, log T) (the stops of
+        lines 237–241 and 245–252; cfenv is then left unchanged).
+
+    """
+    if abs(ts[2] - ts[1]) <= DEGENERATE_TOL * abs(ts[3] - ts[1]):
+        return 1
+    temp = 1.0 / (ts[2] - ts[1])
+    temp1 = (ts[3] - ts[1]) * temp
+    den = ps[3] - ps[1] - temp1 * (ps[2] - ps[1])
+    if abs(den) <= DEGENERATE_TOL * (abs(ps[3] - ps[1]) + abs(temp1 * (ps[2] - ps[1]))):
+        return 2
+    temp2 = 1.0 / den
+    cfenv[1] = (rs[3] - rs[1] - temp1 * (rs[2] - rs[1])) * temp2
+    cfenv[4] = (tril[3] - tril[1] - temp1 * (tril[2] - tril[1])) * temp2
+    cfenv[7] = (trit[3] - trit[1] - temp1 * (trit[2] - trit[1])) * temp2
+    cfenv[2] = (rs[2] - rs[1] - cfenv[1] * (ps[2] - ps[1])) * temp
+    cfenv[5] = (tril[2] - tril[1] - cfenv[4] * (ps[2] - ps[1])) * temp
+    cfenv[8] = (trit[2] - trit[1] - cfenv[7] * (ps[2] - ps[1])) * temp
+    cfenv[3] = rs[1] - cfenv[1] * ps[1] - cfenv[2] * ts[1]
+    cfenv[6] = tril[1] - cfenv[4] * ps[1] - cfenv[5] * ts[1]
+    cfenv[9] = trit[1] - cfenv[7] * ps[1] - cfenv[8] * ts[1]
+    return 0
 
 
 def surfbc(trit: np.ndarray, tril: np.ndarray, cfenv: np.ndarray, ps: np.ndarray, ts: np.ndarray, rs: np.ndarray,
@@ -29,21 +82,51 @@ def surfbc(trit: np.ndarray, tril: np.ndarray, cfenv: np.ndarray, ps: np.ndarray
 
     Translates: surfbc.f#SURFBC (7be4133)
 
-    Arguments: the triangle trit, tril (log Teff, log L of its vertices,
-    index 1-3) and its envelopes' fitting-point values ps, ts, rs (log P,
-    log T, log R), cfenv (the plane's 9 coefficients), ftri (orientation),
-    istore, estore (passed to envint), lnew (start a new triangle), lreset
-    (recompute all three envelopes), the counters ksaha, kenv, katm, hstot
-    (log M), bl (log L/Lsun), teffl (log Teff), the surface x, z, the
-    rotation factors fpl, ftl, plim, lc (convective flags; lc[m] for the
-    spots), m, and cmixl (the mixing length, passed to envint). Arrays are
-    changed in place; lflp is output only. Stops (SystemExit) when the
-    triangle's reflection walk exceeds 1000 reflections or the plane fit is
-    degenerate.
+    Parameters
+    ----------
+    trit, tril : np.ndarray, shape: `(4,)`, dtype: ``float64``
+        log Teff and log L of the triangle's vertices (index 0 unused), changed in place.
+    cfenv : np.ndarray, shape: `(10,)`, dtype: ``float64``
+        The plane's 9 coefficients, changed in place.
+    ps, ts, rs : np.ndarray, shape: `(4,)`, dtype: ``float64``
+        The envelopes' fitting-point log P, log T, log R, changed in place.
+    ftri : float
+        The triangle's orientation.
+    istore : int
+        Passed to envint.
+    estore : np.ndarray, shape: `(5,)`, dtype: ``float64``
+        Passed to envint.
+    lnew, lreset : bool
+        Start a new triangle; recompute all three envelopes.
+    ksaha, kenv, katm : int
+        The counters, passed to envint.
+    hstot, bl, teffl : float
+        log M, log L/Lsun, log Teff (no longer changed: since 7be4133 each vertex is integrated at a local vteffl).
+    x, z : float
+        The surface composition.
+    fpl, ftl, plim : float
+        The rotation factors and the pressure limit, passed to envint.
+    lflp : bool
+        Output only.
+    lc : np.ndarray, shape: `(JSON + 1,)`, dtype: ``bool``
+        The convective flags (lc[m] for the spots).
+    m : int
+        The number of points.
+    cmixl : float
+        The mixing length, passed to envint.
 
-    Returns (ftri, istore, lnew, lreset, ksaha, kenv, katm, lflp): lflp is
-    True if an envelope was recomputed. teffl is no longer changed (7be4133:
-    each vertex is integrated at a local vteffl).
+    Returns
+    -------
+    ftri : float
+    istore : int
+    lnew, lreset : bool
+    ksaha, kenv, katm : int
+    lflp : bool
+        True if an envelope was recomputed.
+
+    Notes
+    -----
+    Stops (SystemExit) when the triangle's reflection walk exceeds 1000 reflections or the plane fit is degenerate.
 
     """
 
@@ -179,24 +262,8 @@ def surfbc(trit: np.ndarray, tril: np.ndarray, cfenv: np.ndarray, ps: np.ndarray
         # The plane through the three envelopes, for log R, log L, log Teff;
         # a degenerate fit stops the run (MHP 10/30/26) (Fortran lines
         # 230–262).
-        if abs(ts[2] - ts[1]) <= 1.0e-10 * abs(ts[3] - ts[1]):
+        if surfbc_plane(ps, ts, rs, trit, tril, cfenv) != 0:
             _degenerate_fit(ps, ts)
-        temp = 1.0 / (ts[2] - ts[1])
-        temp1 = (ts[3] - ts[1]) * temp
-        den = ps[3] - ps[1] - temp1 * (ps[2] - ps[1])
-        if abs(den) <= 1.0e-10 * (abs(ps[3] - ps[1])
-                                  + abs(temp1 * (ps[2] - ps[1]))):
-            _degenerate_fit(ps, ts)
-        temp2 = 1.0 / den
-        cfenv[1] = (rs[3] - rs[1] - temp1 * (rs[2] - rs[1])) * temp2
-        cfenv[4] = (tril[3] - tril[1] - temp1 * (tril[2] - tril[1])) * temp2
-        cfenv[7] = (trit[3] - trit[1] - temp1 * (trit[2] - trit[1])) * temp2
-        cfenv[2] = (rs[2] - rs[1] - cfenv[1] * (ps[2] - ps[1])) * temp
-        cfenv[5] = (tril[2] - tril[1] - cfenv[4] * (ps[2] - ps[1])) * temp
-        cfenv[8] = (trit[2] - trit[1] - cfenv[7] * (ps[2] - ps[1])) * temp
-        cfenv[3] = rs[1] - cfenv[1] * ps[1] - cfenv[2] * ts[1]
-        cfenv[6] = tril[1] - cfenv[4] * ps[1] - cfenv[5] * ts[1]
-        cfenv[9] = trit[1] - cfenv[7] * ps[1] - cfenv[8] * ts[1]
 
         # Format 50 (Fortran lines 263–268).
         labels = ["", "        LOG(R)", "     LOG(L/L0)", "       LOG(TE)"]
@@ -218,7 +285,7 @@ def surfbc(trit: np.ndarray, tril: np.ndarray, cfenv: np.ndarray, ps: np.ndarray
     return ftri, istore, lnew, lreset, ksaha, kenv, katm, lflp
 
 
-def _degenerate_fit(ps, ts):
+def _degenerate_fit(ps: np.ndarray, ts: np.ndarray) -> None:
     """Write format 61 to the screen and ISHORT, then STOP 1."""
 
     # Fortran lines 237–252.

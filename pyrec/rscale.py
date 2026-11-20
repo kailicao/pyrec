@@ -1,14 +1,23 @@
 """Python version of rscale.f (YREC 7be4133): rescaling a starting model
 as a kind card asks (X, Z, one species, the total mass, the core mass of a
-horizontal-branch star), and the ZRAMP option."""
+horizontal-branch star), and the ZRAMP option.
+
+Functions
+---------
+rscale : The rescaling (plain Python; called once at setup).
+_error_stop : An error message to ISHORT, then STOP 1.
+
+"""
 
 import math
+
 import numpy as np
 
 from pyrec import comp_mod
 from pyrec import constants_mod
 from pyrec import iounits_mod
 from pyrec import label_mod
+from pyrec import libmvec
 from pyrec import nmlpar_mod
 from pyrec import runloop_mod
 from pyrec.findsh import findsh
@@ -34,9 +43,33 @@ def rscale(hl: np.ndarray, hcomp: np.ndarray, hs: np.ndarray, hstot: float, m: i
 
     Translates: rscale.f#RSCALE (7be4133)
 
-    Arguments: hl, hcomp, hs (changed in place), hstot (log total mass),
-    m, nk, smass (total mass in solar masses), lc. Also sets comp_mod.xnew,
-    znew, zenv, stotal and label_mod.xenv0, zenv0. Returns (hstot, smass).
+    Parameters
+    ----------
+    hl : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+        The luminosities, changed in place.
+    hcomp : np.ndarray, shape: `(NSPEC + 1, JSON + 1)`, dtype: ``float64``
+        The abundances, changed in place.
+    hs : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+        log m, changed in place.
+    hstot : float
+        log total mass.
+    m : int
+        The number of points.
+    nk : int
+        The kind card.
+    smass : float
+        The total mass in solar masses.
+    lc : np.ndarray, shape: `(JSON + 1,)`, dtype: ``bool``
+        The convective flags.
+
+    Returns
+    -------
+    hstot, smass : float
+        As rescaled.
+
+    Notes
+    -----
+    Also sets comp_mod.xnew, znew, zenv, stotal and label_mod.xenv0, zenv0.
 
     """
 
@@ -215,9 +248,10 @@ def rscale(hl: np.ndarray, hcomp: np.ndarray, hs: np.ndarray, hstot: float, m: i
             for i in range(1, jxbeg):
                 hs[i] = hs[i] + hstot1
             shift = dcor * c.cmsun
-            for i in range(jxbeg, jxend + 1):
-                temp = math.exp(c.cln * hs[i])
-                hs[i] = math.log10(temp + shift)
+            for i in range(jxbeg, jxend + 1):  # vectorized by gfortran -O3: libmvec's EXP and LOG10 (libmvec.py)
+                vec = libmvec.vector_loop(jxbeg, jxend, i)
+                temp = (libmvec.exp if vec else math.exp)(c.cln * hs[i])
+                hs[i] = (libmvec.log10 if vec else math.log10)(temp + shift)
             sfactor = ((math.exp(c.cln * hs[m])
                         - math.exp(c.cln * hs[jxend]))
                        / (math.exp(c.cln * hs[m]) - shlp))

@@ -5,6 +5,16 @@ Translates: alot06_mod.f#ALOT06_MOD (7be4133)
 
 Module-level names, as in the Fortran module, in lower case. Routines that
 USE ALOT06_MOD import this module and write ``alot06_mod.<name>``.
+
+Variables
+---------
+capalex06 : log kappa (alex06tab)
+xe : composition of the current table
+ze
+ix : first X table used (alex06tab)
+it : starting indices of getalex06's search
+id
+
 """
 
 import numpy as np

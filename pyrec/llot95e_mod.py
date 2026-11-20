@@ -5,6 +5,12 @@ Translates: llot95e_mod.f#LLOT95E_MOD (7be4133)
 
 Routines that USE LLOT95E_MOD import this module and write
 ``llot95e_mod.<name>``. Index 0 unused.
+
+Variables
+---------
+cappae : log kappa at X = xop95, Z = ztab (op95xtab)
+xop95 : the X of cappae (op95xtab)
+
 """
 
 import numpy as np

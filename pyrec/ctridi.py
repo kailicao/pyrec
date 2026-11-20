@@ -1,5 +1,5 @@
 """Python version of ctridi.f (YREC 7be4133): the tridiagonal solver
-(Thomas algorithm) for the composition mixing step."""
+(Thomas algorithm; Numerical Recipes' TRIDAG) for the composition mixing step."""
 
 from pyrec import tridi_mod
 

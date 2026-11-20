@@ -1,10 +1,32 @@
 """Python version of crrect.f (YREC 7be4133): the Henyey iterations that
-correct the interior model at one level of the time step."""
+correct the interior model at one level of the time step.
+
+Functions
+---------
+crrect_largest : The largest corrections, and where (Fortran lines 213–241).
+crrect_apply : The corrections applied, damped (Fortran lines 281–291).
+crrect : The Henyey iterations of one level (plain Python: it writes text; its two loops over the points run as
+    the utilities' kernels when accel.USE_NUMBA).
+_l : Fortran's L format of a logical.
+
+The utilities' kernels are `_<name>_nb`, compiled from the same source.
+
+Constants
+---------
+NSPEC, NSPEC_EXCOM : The species reset to the start of the step, without and with LEXCOM.
+HLMAX_KUTHE, FACT_KUTHE : The helium flash's damping: FACT_KUTHE[k] where the L correction is at most HLMAX_KUTHE[k].
+
+Variables
+---------
+jcore, jenv, mxzon0, ddage, lflp : The Fortran's locals kept between calls (SAVE).
+
+"""
 
 import math
 
 import numpy as np
 
+from pyrec import accel
 from pyrec import comp_mod
 from pyrec import constants_mod
 from pyrec import ctol_mod
@@ -30,10 +52,14 @@ mxzon0 = np.zeros((13, 3), dtype=int)  # MXZON0(12,2), index 0 unused
 ddage = 0.0
 lflp = False
 
+NSPEC = 11  # The species reset by MIX's call, ... (Fortran line 151)
+NSPEC_EXCOM = 15  # ... or with LEXCOM (Fortran line 152).
+HLMAX_KUTHE = (5.0e-1, 5.0e-3)  # The helium flash: L corrections at most these ... (Fortran lines 257–258)
+FACT_KUTHE = (8.0e-1, 1.0)  # ... give these damping factors.
+
 
 def _l(flag: bool) -> str:
-    """Fortran's L format of a logical."""
-
+    """Fortran's L format of a logical: 'T' or 'F'."""
     return "T" if flag else "F"
 
 
@@ -54,24 +80,58 @@ def crrect(delts: float, m: int, niter: int, lfini: bool, large: bool, lnew: boo
 
     Translates: crrect.f#CRRECT (7be4133)
 
-    Arguments: delts, the time step (s); m, the number of shells; niter,
-    the maximum number of iterations; lfini (read: converged at the
-    previous level); the flags lnew, lreset, lsbc; the envelope triangle
-    trit, tril, ps, ts, rs, ftri, istore, estore and the fit cfenv[1..9];
-    hstot, bl, teffl; the model hd, hl, hp, hpp, hr, hs, hs1, hs2, ht, htt,
-    hcomp[species, shell], lc; the Henyey work arrays hha, hhb, hhc, hsrf,
-    hmax, nhmax; tlumx[1..8], the luminosity by source; latmo, lderiv,
-    lmix, locond (for COEFFT); rotation fp, ft, eta2, omega, r0,
-    hg, hi, hjm, qiw, hkerot, hkerot0; itdone, the iterations done;
-    itlvl, the level of iteration; mxzone[12, 2], the convection zones;
-    cmixl, the mixing length. Arrays have index 0 unused and are changed
-    in place.
+    Arrays have index 0 unused and are changed in place. A big hurdle for a full NumPy listing: 62 arguments, most
+    of them passed through to SURFBC, MIX, and COEFFT, so they are listed by group, with their shapes where the
+    routine itself indexes them.
 
-    Returns (lfini, large, lnew, lreset, lsbc, ftri, istore, bl, teffl,
-    latmo, lderiv, lmix, locond, itdone): converged; corrections
-    too large; the flags and triangle data SURFBC updates; the new log L
-    and log Teff; the flags COEFFT sets; the iteration
-    count.
+    Parameters
+    ----------
+    delts : float
+        The time step (s).
+    m, niter : int
+        The number of shells; the maximum number of iterations.
+    lfini, large, lnew, lreset, lsbc : bool
+        Converged at the previous level (read), corrections too large (set), and the flags SURFBC updates.
+    trit, tril, cfenv, ps, ts, rs, ftri, istore, estore : np.ndarray or scalar
+        The envelope triangle (for SURFBC) and the fit cfenv[1..9].
+    hstot, bl, teffl : float
+        The total mass term, log L, and log Teff.
+    hd, hl, hp, hpp, hr, hs, hs1, hs2, ht, htt : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+        The model.
+    hcomp : np.ndarray, shape: `(16, JSON + 1)`, dtype: ``float64``
+        The composition, hcomp[species, shell].
+    lc : np.ndarray, shape: `(JSON + 1,)`, dtype: ``bool``
+        The convection flags.
+    hha, hhb, hhc, hsrf, hmax, nhmax : np.ndarray
+        The Henyey work arrays: hha `(5, 3, JSON + 1)`, hhb `(5, JSON + 1)`, hsrf `(7,)`, hmax `(5,)` float,
+        nhmax `(5,)` int.
+    tlumx : np.ndarray, shape: `(9,)`, dtype: ``float64``
+        The luminosity by source, tlumx[1..8].
+    latmo, lderiv, lmix, locond : bool
+        COEFFT's flags.
+    fp, ft, eta2, omega, r0, hg, hi, hjm, qiw, hkerot, hkerot0 : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+        The rotation.
+    itdone, itlvl : int
+        The iterations done; the level of iteration.
+    mxzone : np.ndarray, shape: `(13, 3)`, dtype: ``int``
+        The convection zones, mxzone[k, 1..2].
+    cmixl : float
+        The mixing length.
+
+    Returns
+    -------
+    lfini, large, lnew, lreset, lsbc : bool
+        Converged; corrections too large; the flags SURFBC updates.
+    ftri : float
+        The triangle's value (SURFBC).
+    istore : int
+        The triangle's store count (SURFBC).
+    bl, teffl : float
+        The new log L and log Teff.
+    latmo, lderiv, lmix, locond : bool
+        The flags COEFFT sets.
+    itdone : int
+        The iteration count.
 
     """
 
@@ -125,9 +185,9 @@ def crrect(delts: float, m: int, niter: int, lfini: bool, large: bool, lnew: boo
     # Reset the composition to the start of the step, then MIX (7/91)
     # (Fortran lines 149–161).
     if itlvl > 2 and delts > 0.0:
-        nspec = 11
+        nspec = NSPEC
         if nml.lexcom:
-            nspec = 15
+            nspec = NSPEC_EXCOM
         for i in range(1, m + 1):
             for j in range(1, nspec + 1):
                 hcomp[j, i] = oldmod_mod.hcompp[j, i]
@@ -196,27 +256,10 @@ def crrect(delts: float, m: int, niter: int, lfini: bool, large: bool, lnew: boo
         hsolve(m, hha, hhb, hsrf)
 
         # Largest corrections, and where (Fortran lines 213–241).
-        for j in range(1, 5):
-            hmax[j] = abs(hhb[j, 1])
-            nhmax[j] = 1
-        for i in range(2, m + 1):
-            test = abs(hhb[1, i])
-            if hmax[1] <= test:
-                hmax[1] = test
-                nhmax[1] = i
-            test = abs(hhb[2, i])
-            if hmax[2] <= test:
-                hmax[2] = test
-                nhmax[2] = i
-            test = abs(hhb[3, i])
-            if hmax[3] <= test:
-                hmax[3] = test
-                nhmax[3] = i
-            # Question (see the page): the mixed absolute/relative L test.
-            test = min(abs(hhb[4, i]), abs(hhb[4, i] / hl[i]))
-            if hmax[4] <= test:
-                hmax[4] = test
-                nhmax[4] = i
+        if accel.USE_NUMBA:
+            _crrect_largest_nb(m, hhb, hl, hmax, nhmax)
+        else:
+            crrect_largest(m, hhb, hl, hmax, nhmax)
         hlmax = hmax[4]
 
         # Converged below HTOLER(.,1); too large above HTOLER(.,2) (Fortran
@@ -236,10 +279,10 @@ def crrect(delts: float, m: int, niter: int, lfini: bool, large: bool, lnew: boo
             ctol_mod.fcorr = min(1.0, ctol_mod.fcorr + nml.fcorri)
         fact = ctol_mod.fcorr
         if nml.lkuthe:
-            if hlmax <= 5.0e-1:
-                fact = 8.0e-1
-            if hlmax <= 5.0e-3:
-                fact = 1.0
+            if hlmax <= HLMAX_KUTHE[0]:
+                fact = FACT_KUTHE[0]
+            if hlmax <= HLMAX_KUTHE[1]:
+                fact = FACT_KUTHE[1]
 
         # The corrections printed; stop if too large (Fortran lines
         # 260–280).
@@ -263,15 +306,10 @@ def crrect(delts: float, m: int, niter: int, lfini: bool, large: bool, lnew: boo
                     teffl, latmo, lderiv, lmix, locond, itdone)
 
         # Apply the corrections, damped by fact (Fortran lines 281–291).
-        for i in range(1, m + 1):
-            temp = fact * hhb[1, i]
-            hp[i] = hp[i] + temp
-            hpp[i] = hpp[i] + temp
-            temp = fact * hhb[2, i]
-            ht[i] = ht[i] + temp
-            htt[i] = htt[i] + temp
-            hr[i] = hr[i] + fact * hhb[3, i]
-            hl[i] = hl[i] + fact * hhb[4, i]
+        if accel.USE_NUMBA:
+            _crrect_apply_nb(m, fact, hhb, hp, hpp, ht, htt, hr, hl)
+        else:
+            crrect_apply(m, fact, hhb, hp, hpp, ht, htt, hr, hl)
 
         # The new log L and log Teff, and the rotation (Fortran lines
         # 292–307).
@@ -293,3 +331,79 @@ def crrect(delts: float, m: int, niter: int, lfini: bool, large: bool, lnew: boo
             break
     return (lfini, large, lnew, lreset, lsbc, ftri, istore, bl, teffl,
             latmo, lderiv, lmix, locond, itdone)
+
+
+# --- Utilities (each routine its own copies) --------------------------------------------------------------------
+
+
+def crrect_largest(m: int, hhb: np.ndarray, hl: np.ndarray, hmax: np.ndarray, nhmax: np.ndarray) -> None:
+    """The largest corrections, and where (Fortran lines 213–241; loops 30 and 40).
+
+    Parameters
+    ----------
+    m : int
+        The number of shells.
+    hhb : np.ndarray, shape: `(5, JSON + 1)`, dtype: ``float64``
+        The corrections, hhb[1..4, i].
+    hl : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+        The luminosity (the L correction is taken relative to it where that is smaller).
+    hmax : np.ndarray, shape: `(5,)`, dtype: ``float64``
+        Set in place: the largest correction of each variable, hmax[1..4].
+    nhmax : np.ndarray, shape: `(5,)`, dtype: ``int``
+        Set in place: where each is, nhmax[1..4] (the last shell on ties).
+
+    """
+    # Loop 30: start at the centre.
+    for j in range(1, 5):
+        hmax[j] = abs(hhb[j, 1])
+        nhmax[j] = 1
+    # Loop 40: outward.
+    for i in range(2, m + 1):
+        test = abs(hhb[1, i])
+        if hmax[1] <= test:
+            hmax[1] = test
+            nhmax[1] = i
+        test = abs(hhb[2, i])
+        if hmax[2] <= test:
+            hmax[2] = test
+            nhmax[2] = i
+        test = abs(hhb[3, i])
+        if hmax[3] <= test:
+            hmax[3] = test
+            nhmax[3] = i
+        # Question (see the page): the mixed absolute/relative L test.
+        test = min(abs(hhb[4, i]), abs(hhb[4, i] / hl[i]))
+        if hmax[4] <= test:
+            hmax[4] = test
+            nhmax[4] = i
+
+
+def crrect_apply(m: int, fact: float, hhb: np.ndarray, hp: np.ndarray, hpp: np.ndarray, ht: np.ndarray,
+                 htt: np.ndarray, hr: np.ndarray, hl: np.ndarray) -> None:
+    """The corrections applied, damped by fact (Fortran lines 281–291; loop 90).
+
+    Parameters
+    ----------
+    m : int
+        The number of shells.
+    fact : float
+        The damping factor.
+    hhb : np.ndarray, shape: `(5, JSON + 1)`, dtype: ``float64``
+        The corrections, hhb[1..4, i] (log P, log T, log r, L).
+    hp, hpp, ht, htt, hr, hl : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+        Changed in place: log P (twice), log T (twice), log r, and L.
+
+    """
+    for i in range(1, m + 1):
+        temp = fact * hhb[1, i]
+        hp[i] = hp[i] + temp
+        hpp[i] = hpp[i] + temp
+        temp = fact * hhb[2, i]
+        ht[i] = ht[i] + temp
+        htt[i] = htt[i] + temp
+        hr[i] = hr[i] + fact * hhb[3, i]
+        hl[i] = hl[i] + fact * hhb[4, i]
+
+
+_crrect_largest_nb = accel.njit(crrect_largest)
+_crrect_apply_nb = accel.njit(crrect_apply)

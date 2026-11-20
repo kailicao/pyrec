@@ -1,4 +1,10 @@
-"""Python version of surfopac.f (YREC development, 7be4133)."""
+"""Python version of surfopac.f (YREC development, 7be4133): the opacity tables set up for the surface X.
+
+Functions
+---------
+surfopac : The OPAL95 tables interpolated to the envelope's X (plain Python; called a few times a run).
+
+"""
 
 from pyrec import nmlpar_mod
 from pyrec.op95xtab import op95xtab

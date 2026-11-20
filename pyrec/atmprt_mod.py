@@ -5,6 +5,16 @@ Translates: atmprt_mod.f#ATMPRT_MOD (7be4133)
 
 Module-level names, as in the Fortran module, in lower case. Routines that
 USE ATMPRT_MOD import this module and write ``atmprt_mod.<name>``.
+
+Variables
+---------
+taul : log tau (qatm; formerly TAU)
+ap : log P (qatm, surfp, kcsurfp)
+at : log T (qatm, surfp, kcsurfp, alsurfp)
+ad : log rho (qatm, when the model is stored)
+ao : opacity (qatm, likewise)
+afxion : ionization fractions, index 0 unused (qatm)
+
 """
 
 import numpy as np

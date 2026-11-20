@@ -8,7 +8,10 @@ the file, GIT_HASH is passed by the build (-DGIT_HASH, the short hash with
 
 # The preprocessor macros (Fortran lines 4–8).
 YREC_VERSION = '202602'
-GIT_HASH = 'unknown'     # the file's default; the build passes the real hash
+# The Makefile passes -DGIT_HASH='<the clone's short hash>' (line 60), so a
+# build of the commit this file translates writes 7be4133; the file's own
+# default, 'unknown', applies only to a build without the Makefile.
+GIT_HASH = '7be4133'
 
 
 def setversion(yrecver: str, githash: str) -> tuple[str, str]:

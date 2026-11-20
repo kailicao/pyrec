@@ -5,6 +5,20 @@ Translates: envprt_mod.f#ENVPRT_MOD (7be4133)
 
 Routines that USE ENVPRT_MOD import this module and write
 ``envprt_mod.<name>``. Set by qenv, read by envint.
+
+Variables
+---------
+ep : log P
+et : log T
+er : log r
+es : log(m/M)
+ed : log rho
+eo : opacity
+ebeta : beta
+edel : radiative, adiabatic, actual gradient; index 0 unused
+efxion : ionization fractions; index 0 unused
+evel : convective velocity
+
 """
 
 import numpy as np

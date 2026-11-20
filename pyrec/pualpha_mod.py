@@ -5,6 +5,13 @@ Translates: pualpha_mod.f#PUALPHA_MOD (7be4133)
 
 Module-level names, as in the Fortran module, in lower case. Routines that
 USE PUALPHA_MOD import this module and write ``pualpha_mod.<name>``.
+
+Variables
+---------
+alfmlt
+phmlt
+cmxmlt
+
 """
 
 # At the current point (Fortran lines 28–30): set to 0 by tpgrad and

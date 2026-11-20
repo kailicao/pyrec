@@ -1,19 +1,36 @@
 """Python version of qatm.f (YREC 7be4133): the right-hand side of the
-atmosphere integration, d log P / d log tau."""
+atmosphere integration, d log P / d log tau.
+
+Functions
+---------
+qatm : The routine; with Numba, one call of the chain's kernel (bsstep.Chain.deriv).
+get, put : qatm's module scalars (and its SAVE'd TL) to and from the chain's slots (OUT).
+cons_in : OOP atmosphere (Nov 18, 2026): the integrands' settings, the chain's `cons` (bsstep.Chain.open).
+
+The kernel is `_qatm_k`, a link of the envelope's chain (qenv.py); `_qatm_plain` is the plain body, which finishes a
+call the kernel stopped at (its stage).
+
+"""
 
 import math
 
 import numpy as np
 
+from pyrec import accel
 from pyrec import atmos_mod
 from pyrec import atmprt_mod
+from pyrec import comp_mod  # OOP atmosphere (cons_in)
+from pyrec import eqstat as eqstat_mod
 from pyrec import constants_mod
 from pyrec import nmlpar_mod
 from pyrec import pulse1_mod
 from pyrec import pulse2_mod
-from pyrec.eqstat import eqstat
+from pyrec import qenvmix_mod  # OOP atmosphere (cons_in)
+from pyrec.eqstat import _eqstat_forced, _eqstat_k
+from pyrec.families import eqstat  # OOP eos: the installed EOS family's plain code
 from pyrec.getopac import getopac
-from pyrec.hra import hra
+from pyrec.hra import _hra_nb, hra
+from pyrec.qenv import STAGE_DONE, STAGE_EOS, STAGE_OPAC, STAGE_START, _getopac_c, _opac_ok, kernel_ok
 
 # Locals kept between calls (SAVE): TL keeps its value when KTTAU is not
 # 0, 1 or 2.
@@ -39,10 +56,39 @@ def qatm(x0: float, y: np.ndarray, dydx: np.ndarray, b: float, fpl: float, ftl: 
     Returns (katm, ksaha): the atmosphere-call counter, incremented, and
     the counter of Saha calls, from eqstat.
 
+    With Numba (accel.USE_NUMBA), the call runs as one kernel (_qatm_k,
+    through the envelope chain's driver, bsstep.Chain) where
+    qenv.kernel_ok() allows; a part the kernel leaves is done here, by
+    _qatm_plain from the kernel's stage.
+
+    """
+
+    if accel.USE_NUMBA and kernel_ok():
+        from pyrec.bsstep import Chain
+        ch = Chain(0)
+        _, katm, ksaha = ch.deriv(x0, y, dydx, b, fpl, ftl, gl, latmo, lderiv, lsave, rl, teffl, x, z, katm, ksaha)
+        ch.close()
+        return katm, ksaha
+    return _qatm_plain(x0, y, dydx, b, fpl, ftl, gl, latmo, lderiv, locond, lsave, rl, teffl, x, z, katm, ksaha)
+
+
+def _qatm_plain(x0: float, y: np.ndarray, dydx: np.ndarray, b: float, fpl: float, ftl: float, gl: float,
+                latmo: bool, lderiv: bool, locond: bool, lsave: bool, rl: float, teffl: float, x: float, z: float,
+                katm: int, ksaha: int, stage: int = STAGE_START, r: np.ndarray | None = None,
+                fxion: np.ndarray | None = None) -> tuple[int, int]:
+    """qatm's plain body (Fortran lines 65–119), whole or from a stage the kernel stopped at (as
+    qenv._qenv_plain's; STAGE_GRAD does not occur, qatm calling no tpgrad).
+
+    Returns
+    -------
+    katm, ksaha : int
+        As qatm's.
+
     """
 
     global tl
-    fxion = np.zeros(4)   # index 0 unused
+    if stage <= STAGE_START:
+        fxion = np.zeros(4)   # index 0 unused
 
     # Statement functions: Eddington, and Krishna Swamy (1966, ApJ 145, 176)
     # (Fortran lines 65–71).
@@ -68,12 +114,27 @@ def qatm(x0: float, y: np.ndarray, dydx: np.ndarray, b: float, fpl: float, ftl: 
 
     # Density and opacity, then d log P / d log tau (Fortran lines 84–94).
     pl = y[1]
-    (t, p, dl, d, beta, beta1, beta14, rmu, amu, emu, eta, qdt, qdp, qcp,
-     dela, qdtt, qdtp, qat, qap, qcpt, qcpp, ksaha) = eqstat(
-        tl, 0.0, pl, 0.0, 0.0, 0.0, x, z, 0.0, 0.0, 0.0, fxion, 0.0, 0.0,
-        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
-        lderiv, latmo, ksaha)
-    o, ol, qod, qot = getopac(dl, tl, x, z, 0.0, 0.0, 0.0, 0.0, fxion)
+    if stage <= STAGE_START:
+        (t, p, dl, d, beta, beta1, beta14, rmu, amu, emu, eta, qdt, qdp, qcp,
+         dela, qdtt, qdtp, qat, qap, qcpt, qcpp, ksaha) = eqstat(
+            tl, 0.0, pl, 0.0, 0.0, 0.0, x, z, 0.0, 0.0, 0.0, fxion, 0.0, 0.0,
+            0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+            lderiv, latmo, ksaha)
+    else:
+        if stage == STAGE_EOS:
+            eqstat_mod.eos_tail(r, tl, pl, x, z, fxion)
+        (t, p, dl, d, beta, beta1, beta14, rmu, amu, emu, eta, qdt, qdp, qcp, dela, qdtt, qdtp, qat, qap, qcpt,
+         qcpp) = r[:21].tolist()
+        ksaha = int(r[21])
+    if stage == STAGE_OPAC:
+        # The opacity's kernel stopped (condopacp): the plain code, as getopac itself does.
+        accel.USE_NUMBA = False
+        try:
+            o, ol, qod, qot = getopac(dl, tl, x, z, 0.0, 0.0, 0.0, 0.0, fxion)
+        finally:
+            accel.USE_NUMBA = accel.HAVE_NUMBA
+    else:
+        o, ol, qod, qot = getopac(dl, tl, x, z, 0.0, 0.0, 0.0, 0.0, fxion)
     dydx[1] = g * tau / (p * o)
     katm = katm + 1
     atmprt_mod.ap = pl
@@ -107,3 +168,136 @@ def qatm(x0: float, y: np.ndarray, dydx: np.ndarray, b: float, fpl: float, ftl: 
         q.qemu = emu
 
     return katm, ksaha
+
+
+# --- The Numba kernel, a link of the envelope's chain (see qenv.py) --------------------------------------------------
+
+# ctx's out: the module scalars qatm sets, in order (the first 3 always, the rest when saving), and its SAVE'd TL in
+# cf[1].
+OUT = ("taul", "ap", "at", "ad", "ao", "afxion1", "afxion2", "afxion3", "qtl", "qt", "qpl", "qp", "qdl", "qd", "qo",
+       "qol", "qqdp", "qqod", "qqot", "qqdt", "qdela", "qqcp", "qrmu", "qemu")
+
+
+def get(out: np.ndarray) -> None:
+    """Fill the chain's slots from the modules (the inverse of put).
+
+    Parameters
+    ----------
+    out : np.ndarray, shape: `(qenv.NOUT,)`, dtype: ``float``
+        The slots; the first 24 (OUT) filled.
+
+    """
+    a = atmprt_mod
+    q = pulse2_mod
+    out[:24] = (a.taul, a.ap, a.at, a.ad, a.ao, a.afxion[1], a.afxion[2], a.afxion[3], q.qtl, q.qt, q.qpl, q.qp,
+                q.qdl, q.qd, q.qo, q.qol, q.qqdp, q.qqod, q.qqot, q.qqdt, q.qdela, q.qqcp, q.qrmu, q.qemu)
+
+
+def put(out: np.ndarray, lsave: bool, tlsave: float) -> None:
+    """Write the module scalars of the kernel's last call from the chain's slots, and qatm's SAVE'd TL.
+
+    Parameters
+    ----------
+    out : np.ndarray, shape: `(qenv.NOUT,)`, dtype: ``float``
+        The slots, named by OUT.
+    lsave : bool
+        LSAVE or LPUMOD: the slots after the 3rd are written only then.
+    tlsave : float
+        TL as the last call left it.
+
+    """
+    global tl
+    v = out.tolist()
+    a = atmprt_mod
+    q = pulse2_mod
+    a.taul, a.ap, a.at = v[0:3]
+    tl = tlsave
+    if lsave:
+        a.ad, a.ao = v[3:5]
+        a.afxion[1], a.afxion[2], a.afxion[3] = v[5:8]
+        (q.qtl, q.qt, q.qpl, q.qp, q.qdl, q.qd, q.qo, q.qol, q.qqdp, q.qqod, q.qqot, q.qqdt, q.qdela, q.qqcp, q.qrmu,
+         q.qemu) = v[8:24]
+        q.qqed = 0.0
+        q.qdel = 0.0
+
+
+@accel.njit(_nrt=False)
+def _qatm_k(x0: float, y: np.ndarray, dydx: np.ndarray, fpl: float, gl: float, latmo: bool, lderiv: bool,
+            lsave: bool, teffl: float, x: float, z: float, cf: np.ndarray, ci: np.ndarray, ctx: tuple) -> int:
+    """qatm's kernel, a link of the envelope's chain (as qenv._qenv_k: dydx[1] set; KATM in ci[0], KSAHA in
+    ci[1]; the SAVE'd TL in cf[1], read and set). Returns STAGE_DONE or the stage it stopped at (STAGE_START,
+    STAGE_EOS, STAGE_OPAC)."""
+    ea, eist, op, go, tpg, cons, fxion, r, out, ts = ctx
+    ci[3] = ci[3] + 1
+    forced = ci[3] == ts[0]
+    cln, c4pil, cgl, clsunl, cdelrl, cmixl2, cmixl3, cc13, cc23, stotal, cmixlq, kttau, hras = cons
+    # T from the T-tau relation (Fortran lines 73–83).
+    g = math.exp(cln * gl) * fpl
+    taul = x0
+    tau = math.exp(cln * taul)
+    tl = cf[1]
+    if kttau == 0:
+        tl = teffl - 0.031235 + 0.25 * math.log10(tau + cc23)
+    elif kttau == 1:
+        tl = teffl - 0.031235 + 0.25 * math.log10(tau + 1.39 - 0.815 * math.exp(-2.54 * tau)
+                                                  - 0.025 * math.exp(-30.0 * tau))
+    elif kttau == 2:
+        tl = teffl + _hra_nb(tau) - hras
+    # Density and opacity, getopac's fast path checked first, then d log P / d log tau (Fortran lines 84–94).
+    pl = y[1]
+    if not _opac_ok(tl, x, z, op) or (forced and ts[1] == STAGE_START):
+        return STAGE_START
+    fxion[1] = 0.0
+    fxion[2] = 0.0
+    fxion[3] = 0.0
+    if _eqstat_k(tl, pl, x, z, fxion, lderiv, latmo, ci[1], ea, eist, r):
+        return STAGE_EOS
+    if forced and ts[1] == STAGE_EOS:
+        _eqstat_forced(ea, eist)
+        return STAGE_EOS
+    p = r[1]
+    dl = r[2]
+    o, ol, qod, qot, gstat = _getopac_c(dl, tl, x, z, fxion, op, go, cln)
+    if gstat != 0 or (forced and ts[1] == STAGE_OPAC):
+        return STAGE_OPAC
+    dydx[1] = g * tau / (p * o)
+    ci[0] = ci[0] + 1
+    ci[1] = int(r[21])
+    ci[2] = ci[2] + 1
+    cf[1] = tl
+    # The module scalars, into the slots (Fortran lines 95–119).
+    out[0] = taul
+    out[1] = pl
+    out[2] = tl
+    if lsave:
+        out[3] = dl
+        out[4] = o
+        out[5] = fxion[1]
+        out[6] = fxion[2]
+        out[7] = fxion[3]
+        out[8] = tl
+        out[9] = math.exp(cln * tl)
+        out[10] = pl
+        out[11] = math.exp(cln * pl)
+        out[12] = dl
+        out[13] = math.exp(cln * dl)
+        out[14] = o
+        out[15] = ol
+        out[16] = r[12]
+        out[17] = qod
+        out[18] = qot
+        out[19] = r[11]
+        out[20] = r[14]
+        out[21] = r[13]
+        out[22] = r[7]
+        out[23] = r[9]
+    return STAGE_DONE
+
+
+def cons_in() -> tuple:
+    """OOP atmosphere (Nov 18, 2026): the integrands' settings, the chain's `cons` (as bsstep.Chain.open read
+    them before; the atmosphere family's kernel_args): constants_mod's CLN, C4PIL, CGL, CLSUNL, CDELRL, CMIXL2, CMIXL3,
+    CC13, CC23; comp_mod's STOTAL; qenvmix_mod's CMIXLQ; nmlpar_mod's KTTAU; atmos_mod's HRAS."""
+    c = constants_mod
+    return (c.cln, c.c4pil, c.cgl, c.clsunl, c.cdelrl, c.cmixl2, c.cmixl3, c.cc13, c.cc23, float(comp_mod.stotal),
+            float(qenvmix_mod.cmixlq), int(nmlpar_mod.kttau), float(atmos_mod.hras))

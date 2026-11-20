@@ -1,10 +1,23 @@
 """Python version of convec.f (YREC 7be4133): the convection zones (without
-and with overshoot), the radiative regions, JCORE and JENV."""
+and with overshoot), the radiative regions, JCORE and JENV.
+
+Functions
+---------
+convec : The zones, JCORE, and JENV (plain Python: it writes text, and runs about once a model).
+
+Constants
+---------
+NZONE_MAX : The rows of MXZONE: at most NZONE_MAX - 1 zones are kept.
+
+"""
+
+import numpy as np
 
 from pyrec import iounits_mod
-import numpy as np
 from pyrec import nmlpar_mod
 from pyrec.oversh import oversh
+
+NZONE_MAX = 12  # MXZONE(12,2): zone J is kept while J < 12 (Fortran lines 46 and 104).
 
 
 def convec(hcomp: np.ndarray, hd: np.ndarray, hp: np.ndarray, hr: np.ndarray, hs: np.ndarray, ht: np.ndarray,
@@ -19,16 +32,31 @@ def convec(hcomp: np.ndarray, hd: np.ndarray, hp: np.ndarray, hr: np.ndarray, hs
 
     Translates: convec.f#CONVEC (7be4133)
 
-    Arguments: the model hcomp, hd, hp, hr, hs, ht (used only by oversh);
-    lc[1..m], convective or not (lc[m+1] is set to False here); m, the
-    number of shells; the zone arrays mrzone[k, 1..2], mxzone[k, 1..2],
-    mxzon0[k, 1..2] (changed in place); jcore, jenv, nrzone, nzone,
-    nzone0, passed in (with any value).
+    Parameters
+    ----------
+    hcomp : np.ndarray, shape: `(16, JSON + 1)`, dtype: ``float64``
+        The composition (used only by oversh).
+    hd, hp, hr, hs, ht : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+        The model: log rho, log P, log r, the mass coordinate, and log T (used only by oversh).
+    lc : np.ndarray, shape: `(JSON + 1,)`, dtype: ``bool``
+        lc[1..m], convective or not; lc[m+1] is set to False here.
+    m : int
+        The number of shells.
+    mrzone : np.ndarray, shape: `(14, 3)`, dtype: ``int``
+        Changed in place: the radiative regions' first and last shells, mrzone[k, 1..2].
+    mxzone, mxzon0 : np.ndarray, shape: `(13, 3)`, dtype: ``int``
+        Changed in place: the convection zones' edges with and without overshoot, [k, 1..2].
+    jcore, jenv, nrzone, nzone, nzone0 : int
+        Passed in with any value.
 
-    Returns (jcore, jenv, nrzone, nzone, nzone0).
+    Returns
+    -------
+    jcore, jenv : int
+        The edge of the convective core and the base of the convective envelope, before overshoot.
+    nrzone, nzone, nzone0 : int
+        The numbers of radiative regions, of convection zones with overshoot, and without.
 
     """
-
     n = nmlpar_mod
 
     # The standard convection zones; a run of a single shell is ignored
@@ -53,7 +81,7 @@ def convec(hcomp: np.ndarray, hd: np.ndarray, hp: np.ndarray, hr: np.ndarray, hs
             mxzone[j, 1] = i1
             mxzone[j, 2] = i - 1
             j = j + 1
-        if j < 12:
+        if j < NZONE_MAX:
             continue
         iounits_mod.write(iounits_mod.ishort, ' -----TOO MANY MIX ZONES')
         break  # GOTO 12

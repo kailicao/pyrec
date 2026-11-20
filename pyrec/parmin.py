@@ -224,6 +224,36 @@ def _l(flag):
     return 'T' if flag else 'F'
 
 
+def _e0(v: float, w: int, d: int) -> str:
+    """Fortran Ew.d under the scale factor 0P, as gfortran writes it.
+
+    Parameters
+    ----------
+    v : float
+        The value.
+    w, d : int
+        The field's width and digits.
+
+    Returns
+    -------
+    str
+        "0.ddddE+ee" right-justified in w (an exponent beyond 99 drops the
+        'E'); a field too narrow is filled with '*'.
+
+    """
+    # The mantissa rounded once, by Python's correctly rounded E format; the leading 0 dropped where
+    # the field is too narrow, the E dropped for an exponent beyond 99, as gfortran does.
+    m, ex = f"{v:.{d - 1}E}".split('E')
+    sign = '-' if m.startswith('-') else ''
+    digits = m.lstrip('-').replace('.', '')
+    ex = 0 if v == 0 else int(ex) + 1
+    exp = f"E{ex:+03d}" if abs(ex) <= 99 else f"{ex:+04d}"
+    text = f"{sign}0.{digits}{exp}"
+    if len(text) > w:
+        text = f"{sign}.{digits}{exp}"
+    return text.rjust(w) if len(text) <= w and abs(ex) <= 999 else '*' * w
+
+
 def _owners(args):
     return {'nml': nmlpar_mod, 'byp': nmlbypass_mod, 'con': constants_mod,
             'ipar': intpar_mod, 'loc': _this, 'arg': args}
@@ -312,31 +342,123 @@ def _read_namelist(path, group, members, owners):
                 current[where] = _value(item, like)
 
 
-def _format_value(v):
+# The declared lengths of the namelists' CHARACTER members (Fortran lines
+# 67–98, 195, 230, 248, 295); every other CHARACTER member is CHARACTER*256.
+_CHAR_LEN = {'anewcp': 3, 'atmp': 3, 'awind': 3, 'amix': 8, 'aiso': 8}
+
+# gfortran's namelist output (libgfortran's list-directed rules, checked
+# against gfortran 13.3.0): a REAL*8 in G25.17E3 form, an INTEGER left-
+# justified in 11 columns, a LOGICAL as T or F, a CHARACTER value in double
+# quotes at its full length; a run of equal values as "n*value"; a new line
+# after an object's 5th value and then after every 6 more.
+NML_REAL_WIDTH = 25      # the width of a REAL*8 value (G25.17E3)
+NML_REAL_DIGITS = 17     # its significant digits
+NML_INT_WIDTH = 11       # the width of an INTEGER value
+NML_FIRST_LINE = 5       # values on an object's first line
+
+
+def _nml_real(x: float) -> str:
+    """A REAL*8 value as gfortran's namelist output writes it (G25.17E3).
+
+    Parameters
+    ----------
+    x : float
+        The value.
+
+    Returns
+    -------
+    str
+        Its 25 characters: F form for 0.1 <= |x| < 1e17 (after rounding to
+        17 digits) and for zero, padded with 5 trailing blanks; otherwise E
+        form with a 3-digit exponent; right-justified.
+
+    """
+    x = float(x)
+    d = NML_REAL_DIGITS
+    if x == 0.0:
+        return f"{x:.{d - 1}f}".rjust(NML_REAL_WIDTH - 5) + " " * 5
+    mant, exp = f"{x:.{d - 1}e}".split("e")
+    e = int(exp)
+    if -1 <= e < d:
+        text = f"{x:.{d - 1 - e}f}"
+        if "." not in text:
+            text += "."
+        return text.rjust(NML_REAL_WIDTH - 5) + " " * 5
+    return f"{mant}E{e:+04d}".rjust(NML_REAL_WIDTH)
+
+
+def _nml_item(v, name: str, repeat: int) -> str:
+    """One value (or a run of equal values) of a namelist object.
+
+    Parameters
+    ----------
+    v : bool, int, float, or str
+        The value.
+    name : str
+        The object's name (for a CHARACTER value's declared length).
+    repeat : int
+        How many equal values in a row it stands for.
+
+    Returns
+    -------
+    str
+        The value as gfortran writes it, "n*" first for a run (then with no
+        leading blanks, padded at the end to the same width).
+
+    """
     if isinstance(v, (bool, np.bool_)):
-        return _l(v)
-    if isinstance(v, str):
-        return "'" + v + "'"
-    return repr(v.item() if isinstance(v, np.generic) else v)
+        text = _l(v)
+    elif isinstance(v, str):
+        text = '"' + v.ljust(_CHAR_LEN.get(name, 256)).replace('"', '""') + '"'
+    elif isinstance(v, (int, np.integer)):
+        text = str(int(v)).ljust(NML_INT_WIDTH)
+    else:
+        text = _nml_real(v)
+    if repeat == 1:
+        return text
+    return f" {repeat}*" + text.lstrip().ljust(len(text))
+
+
+def _nml_key(v) -> tuple:
+    """What makes two values equal for a run (gfortran compares their bytes)."""
+
+    if isinstance(v, (float, np.floating)):
+        return ('r', float(v).hex())
+    return (type(v).__name__, v)
 
 
 def _write_namelist(unit, group, members, owners):
-    """WRITE(UNIT, NML=group): every member with its value (the layout
-    approximates the compiler's)."""
+    """WRITE(UNIT, NML=group): every member with its value, laid out as
+    gfortran 13 writes a namelist (Fortran lines 1271–1273)."""
 
-    lines = [f"&{group}"]
+    out = [f"&{group}"]
     for where, name in members:
         v = getattr(owners[where], name)
         if isinstance(v, np.ndarray):
-            sub = v[(slice(1, None),) * v.ndim].ravel(order='F')
-            text = ', '.join(_format_value(x) for x in sub)
+            values = list(v[(slice(1, None),) * v.ndim].ravel(order='F'))
         elif isinstance(v, list):
-            text = ', '.join(_format_value(x) for x in v[1:])
+            values = v[1:]
         else:
-            text = _format_value(v)
-        lines.append(f" {name.upper()}={text},")
-    lines.append("/")
-    iounits_mod.write(unit, "\n".join(lines))
+            values = [v]
+        # Step 1: The runs of equal values.
+        runs = []
+        for x in values:
+            if runs and _nml_key(runs[-1][0]) == _nml_key(x):
+                runs[-1][1] += 1
+            else:
+                runs.append([x, 1])
+        # Step 2: The values, a new line after the 5th and every 6 more.
+        line = f" {name.upper()}="
+        num = 1
+        for x, n in runs:
+            line += _nml_item(x, name, n) + ","
+            num += 1
+            if num > NML_FIRST_LINE:
+                out.append(line)
+                line, num = " ", 0
+        out.append(line)
+    out.append(" /")
+    iounits_mod.write(unit, "\n".join(out))
 
 
 def _both(text):
@@ -433,7 +555,7 @@ def parmin(falex06: str, fallard: str, fatm: str, ffermi: str, fliv95: str, fpat
     yrec1 = sys.argv[1] if len(sys.argv) > 1 else ''
     if yrec1[:2].strip() == '':
         yrec1 = 'yrec8.nml1'
-    print(' ')
+    print('  ')            # print *, ' ': the leading blank and the ' '
     print(f" CONTROL namelist :  {yrec1.rstrip()}")
     yrec2 = sys.argv[2] if len(sys.argv) > 2 else ''
     if yrec2[:2].strip() == '':
@@ -681,15 +803,15 @@ def parmin(falex06: str, fallard: str, fatm: str, ffermi: str, fliv95: str, fpat
         if me.amix.rstrip() == 'CUS':
             # A custom mixture: no negative fraction, sum below one.
             if nml.frac_c < 0.0 or nml.frac_n < 0.0 or nml.frac_o < 0.0:
-                _both(f"NEGATIVE INPUT CNO FRACTION {nml.frac_c:12.4E}"
-                      f"{nml.frac_n:12.4E}{nml.frac_o:12.4E}"
+                _both(f"NEGATIVE INPUT CNO FRACTION {_e0(nml.frac_c, 12, 4)}"
+                      f"{_e0(nml.frac_n, 12, 4)}{_e0(nml.frac_o, 12, 4)}"
                       " MIX NOT MODIFIED")                       # 591
                 to_606 = False
             else:
                 sum_frac = nml.frac_c + nml.frac_n + nml.frac_o
                 if sum_frac >= 1.0:
-                    _both(f"INPUT CNO FRACTION {nml.frac_c:12.4E}"
-                          f"{nml.frac_n:12.4E}{nml.frac_o:12.4E}"
+                    _both(f"INPUT CNO FRACTION {_e0(nml.frac_c, 12, 4)}"
+                          f"{_e0(nml.frac_n, 12, 4)}{_e0(nml.frac_o, 12, 4)}"
                           " EXCEEDS 1. MIX NOT MODIFIED")        # 598
                     to_606 = False
                 else:
@@ -709,8 +831,8 @@ def parmin(falex06: str, fallard: str, fatm: str, ffermi: str, fliv95: str, fpat
                       " MIX NOT ALTERED.")                       # 589
     # label 606
     if to_606 and nml.lmixture:
-        _both(f"CNO MIXTURE {me.amix:8} C {nml.frac_c:12.4E} N "
-              f"{nml.frac_n:12.4E} O {nml.frac_o:12.4E} APPLIED TO "
+        _both(f"CNO MIXTURE {me.amix:8} C {_e0(nml.frac_c, 12, 4)} N "
+              f"{_e0(nml.frac_n, 12, 4)} O {_e0(nml.frac_o, 12, 4)} APPLIED TO "
               "STARTING MODEL.")                                 # 604
 
     # label 602: the isotope ratios (Fortran lines 1192–1237).
@@ -722,7 +844,7 @@ def parmin(falex06: str, fallard: str, fatm: str, ffermi: str, fliv95: str, fpat
                      nml.xbe9_ini, byp.xb10_ini, byp.xb11_ini)
             if any(v < 0.0 for v in ratios + light):
                 _both("NEGATIVE INPUT ISOTOPE RATIO OR LIGHT ELEMENT MASS "
-                      "FRACTION " + ''.join(f"{v:12.4E}"
+                      "FRACTION " + ''.join(_e0(v, 12, 4)
                                             for v in ratios + light)
                       + " MIX NOT MODIFIED")                     # 596
                 to_605 = False
@@ -732,7 +854,7 @@ def parmin(falex06: str, fallard: str, fatm: str, ffermi: str, fliv95: str, fpat
                             + byp.xb11_ini)
                 if sum_frac >= 1.0:
                     _both("SUM OF LIGHT ELEMENT MASS FRACTIONS EXCEEDS 1"
-                          + ''.join(f"{v:12.4E}" for v in light)
+                          + ''.join(_e0(v, 12, 4) for v in light)
                           + " MIX NOT MODIFIED")                 # 595
                     to_605 = False
         elif me.aiso.rstrip() != 'L21':
@@ -742,10 +864,10 @@ def parmin(falex06: str, fallard: str, fatm: str, ffermi: str, fliv95: str, fpat
             nml.lisotope = True
     if to_605 and nml.lisotope:
         _both(f"ISOTOPE AND LIGHT ELEMENT MIXTURE {me.aiso:8} C12/C13 "
-              f"{nml.r12_13:12.4E} O16/O18 {nml.r16_18:12.4E} H2 "
-              f"{nml.xh2_ini:12.4E} HE3 {nml.xhe3_ini:12.4E} LI6 "
-              f"{nml.xli6_ini:12.4E} LI7 {nml.xli7_ini:12.4E} BE9 "
-              f"{nml.xbe9_ini:12.4E} APPLIED TO STARTING MODEL.")  # 605
+              f"{_e0(nml.r12_13, 12, 4)} O16/O18 {_e0(nml.r16_18, 12, 4)} H2 "
+              f"{_e0(nml.xh2_ini, 12, 4)} HE3 {_e0(nml.xhe3_ini, 12, 4)} LI6 "
+              f"{_e0(nml.xli6_ini, 12, 4)} LI7 {_e0(nml.xli7_ini, 12, 4)} BE9 "
+              f"{_e0(nml.xbe9_ini, 12, 4)} APPLIED TO STARTING MODEL.")  # 605
 
     # label 603: the settling switches. Z diffusion needs Y diffusion and
     # Thoul's coefficients (DBG 12/95) (Fortran lines 1238–1252).
@@ -869,11 +991,11 @@ def parmin(falex06: str, fallard: str, fatm: str, ffermi: str, fliv95: str, fpat
                     _screen_and_short(
                         f" EVOLVE TO AGE {_l(rl.lendag[nkind])} SET DELT "
                         f"{_l(rl.lsetdt[nkind])} FINAL AGE "
-                        f"{nml.endage[nkind]:9.2E} FIXED TSTEP "
-                        f"{nml.setdt[nkind]:9.2E} CENTRAL D "
-                        f"{nml.end_dcen[nkind]:10.4E} CENTRAL X "
-                        f"{nml.end_xcen[nkind]:12.4E} CENTRAL Y "
-                        f"{nml.end_ycen[nkind]:12.4E}")          # 370
+                        f"{_e0(nml.endage[nkind], 9, 2)} FIXED TSTEP "
+                        f"{_e0(nml.setdt[nkind], 9, 2)} CENTRAL D "
+                        f"{_e0(nml.end_dcen[nkind], 10, 4)} CENTRAL X "
+                        f"{_e0(nml.end_xcen[nkind], 12, 4)} CENTRAL Y "
+                        f"{_e0(nml.end_ycen[nkind], 12, 4)}")          # 370
         elif kindrn[nkind] == 2:
             # Rescale card: mass, X, Z and core mass, in RESCAL(1..4, card).
             rl.rescal[1, nkind] = rsclm[nkind]

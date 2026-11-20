@@ -4,8 +4,20 @@ of the OPAL 2006 EOS interpolation, formerly COMMON/EEOS06/, /AAEOS06/,
 
 Translates: eos06misc_mod.f#EOS06MISC_MOD (7be4133)
 
-Routines that USE EOS06MISC_MOD import this module and write
-``eos06misc_mod.<name>``. Arrays have index 0 unused.
+Routines that USE EOS06MISC_MOD import this module and write ``eos06misc_mod.<name>``. Arrays have index 0
+unused.
+
+Module variables
+----------------
+esact : One quantity at (T6, rho) (t6rinteos06).
+eos : The interpolated quantities (esac06, radsub06).
+q, h : Quadratics in T and in rho (t6rinteos06's work arrays).
+xxh : Set and read nowhere.
+l1, l2, l3, l4, k1, k2, k3, k4, ip, iq : The stencil in rho and T6 (esac06).
+zz : Z of each table (readcoeos06).
+iri, index : The storage order of the quantities and its inverse (seteos06).
+nta, nra : The table's irregular edge: temperatures for each density, densities for each temperature (DATA).
+
 """
 
 import numpy as np

@@ -1,5 +1,15 @@
 """Python version of hsubp.f (YREC 7be4133): the pressure scale height at
-the edge of a convective region, for the overshoot."""
+the edge of a convective region, for the overshoot.
+
+Functions
+---------
+hsubp : The scale height at one point (plain Python: the EOS through eqstat's dispatch; about 100 calls in the run).
+
+Variables
+---------
+fxion : The ionization fractions from the equation of state (SAVE).
+
+"""
 
 import math
 
@@ -8,7 +18,7 @@ import numpy as np
 from pyrec import constants_mod
 from pyrec import debhu_mod
 from pyrec import nmlpar_mod
-from pyrec.eqstat import eqstat
+from pyrec.families import eqstat  # OOP eos: the installed EOS family's plain code
 
 # SAVE: the ionization fractions from the equation of state.
 fxion = np.zeros(3 + 1)
@@ -23,14 +33,23 @@ def hsubp(hcomp: np.ndarray, hd: np.ndarray, hp: np.ndarray, hr: np.ndarray, hs:
 
     Translates: hsubp.f#HSUBP (7be4133)
 
-    Arguments: hcomp, hd, hp, hr, hs, ht (the model: composition, log
-    rho, log P, log r, log m, log T), jedge (the point); pscahe is only
-    set.
+    Parameters
+    ----------
+    hcomp : np.ndarray, shape: `(16, JSON + 1)`, dtype: ``float64``
+        The composition.
+    hd, hp, hr, hs, ht : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+        The model: log rho, log P, log r, log m, and log T.
+    jedge : int
+        The point.
+    pscahe : float
+        Set only.
 
-    Returns pscahe, in cm.
+    Returns
+    -------
+    float
+        pscahe, the pressure scale height (cm).
 
     """
-
     c = constants_mod
 
     # The equation of state at the point (Fortran lines 51–70).

@@ -13,6 +13,7 @@ from pyrec import debhu_mod
 from pyrec import fac_mod
 from pyrec import iounits_mod  # ISHORT; Python opens the tables by name
 from pyrec import nmlpar_mod
+from pyrec import npyio
 from pyrec import scveos_mod
 from pyrec.alfilein import alfilein
 from pyrec.esac06 import seteos06
@@ -22,6 +23,7 @@ from pyrec.setupopac import setupopac
 NT, NG = 57, 11      # the atmosphere grid (KTTAU = 3, 4)
 NTC, NGC = 76, 11    # the Kurucz/Castelli grid (KTTAU = 5)
 NTS = 63             # temperatures of the SCV tables
+TABLE_VERSION = 1    # the binary copies' version (npyio.cached_table): raised when a reader below changes
 
 
 def _fields(line, widths):
@@ -112,20 +114,11 @@ def setups(falex06: str, fallard: str, fatm: str, ffermi: str, fliv95: str, fpur
     # Opacity tables (Fortran lines 207–211).
     setupopac(comp_mod.xenv, falex06, fliv95, fpurez)
 
-    # F-tables for the degenerate equation of state (Fortran lines 214–224).
-    with open(ffermi) as f:
-        for arr in (ccr_mod.dval, ccr_mod.etat8):
-            vals = []
-            while len(vals) < 43:                 # format 150: 8X,9F8.4
-                line = f.readline()
-                vals += _fields(line[8:], [8] * min(9, 43 - len(vals)))
-            arr[1:44] = vals
-        for ncards in range(1, 861):              # format 160: 2I5,5F12.7
-            line = f.readline()
-            # Question (see the page): I and J come from the record and are
-            # used as subscripts at once.
-            i, j = int(line[0:5]), int(line[5:10])
-            ccr_mod.dtable[1:6, i, j] = _fields(line[10:], [12] * 5)
+    # F-tables for the degenerate equation of state (Fortran lines 214–224); on the NPY path, from their binary
+    # copy when there is one (npyio; not in the Fortran).
+    npyio.cached_table("setups_fermi", TABLE_VERSION, [ffermi],
+                       {"dval": (ccr_mod, "dval"), "etat8": (ccr_mod, "etat8"), "dtable": (ccr_mod, "dtable")},
+                       lambda: setups_read_fermi(ffermi))
 
     # The index IDEN of the density bins; the table's density grid must
     # increase (Fortran lines 225–246).
@@ -185,24 +178,66 @@ def setups(falex06: str, fallard: str, fatm: str, ffermi: str, fliv95: str, fpur
     if nmlpar_mod.lopale06:
         seteos06()
 
-    # SCV equation-of-state tables (MHP 5/97) (Fortran lines 368–393).
+    # SCV equation-of-state tables (MHP 5/97) (Fortran lines 368–393); on the NPY path, from their binary copy
+    # when there is one (npyio; not in the Fortran).
     if nmlpar_mod.lscv:
         s = scveos_mod
-        with open(fscvh) as fh, open(fscvhe) as fhe, open(fscvz) as fz:
-            for i in range(1, NTS + 1):
-                line = fh.readline()                      # format 1
-                s.tlogx[i] = _fields(line, [5])[0]
-                s.nptsx[i] = int(line[5:9])
-                fhe.readline()                            # dum1, dum2
-                fz.readline()                             # dum3, dum4
-                widths2 = [6, 13, 13] + [9] * 8           # format 2
-                for j in range(1, s.nptsx[i] + 1):
-                    s.tablex[i, j, 1:12] = _fields(fh.readline(), widths2)
-                    s.tabley[i, j, 1:12] = _fields(fhe.readline(), widths2)
-                # Metal table (Prather EOS, old Yale code), in reverse order.
-                for j in range(s.nptsx[i], 0, -1):        # format 3
-                    s.tablez[i, j, 1:14] = _fields(fz.readline(),
-                                                   [6] + [9] * 12)
+        npyio.cached_table("setups_scv", TABLE_VERSION, [fscvh, fscvhe, fscvz],
+                           {name: (s, name) for name in ("tlogx", "nptsx", "tablex", "tabley", "tablez")},
+                           lambda: setups_read_scv(fscvh, fscvhe, fscvz))
+
+
+def setups_read_fermi(ffermi: str) -> None:
+    """Read the F-tables for the degenerate equation of state into ccr_mod (DVAL, ETAT8, DTABLE) (Fortran lines
+    214–224): the text path's parsing, and the NPY path's when the binary copy is missing.
+
+    Parameters
+    ----------
+    ffermi : str
+        The tables' file.
+
+    """
+    with open(ffermi) as f:
+        for arr in (ccr_mod.dval, ccr_mod.etat8):
+            vals = []
+            while len(vals) < 43:                 # format 150: 8X,9F8.4
+                line = f.readline()
+                vals += _fields(line[8:], [8] * min(9, 43 - len(vals)))
+            arr[1:44] = vals
+        for ncards in range(1, 861):              # format 160: 2I5,5F12.7
+            line = f.readline()
+            # Question (see the page): I and J come from the record and are
+            # used as subscripts at once.
+            i, j = int(line[0:5]), int(line[5:10])
+            ccr_mod.dtable[1:6, i, j] = _fields(line[10:], [12] * 5)
+
+
+def setups_read_scv(fscvh: str, fscvhe: str, fscvz: str) -> None:
+    """Read the SCV equation-of-state tables of H, He, and Z into scveos_mod (TLOGX, NPTSX, TABLEX, TABLEY,
+    TABLEZ) (Fortran lines 368–393): the text path's parsing, and the NPY path's when the binary copy is missing.
+
+    Parameters
+    ----------
+    fscvh, fscvhe, fscvz : str
+        The three tables' files.
+
+    """
+    s = scveos_mod
+    with open(fscvh) as fh, open(fscvhe) as fhe, open(fscvz) as fz:
+        for i in range(1, NTS + 1):
+            line = fh.readline()                      # format 1
+            s.tlogx[i] = _fields(line, [5])[0]
+            s.nptsx[i] = int(line[5:9])
+            fhe.readline()                            # dum1, dum2
+            fz.readline()                             # dum3, dum4
+            widths2 = [6, 13, 13] + [9] * 8           # format 2
+            for j in range(1, s.nptsx[i] + 1):
+                s.tablex[i, j, 1:12] = _fields(fh.readline(), widths2)
+                s.tabley[i, j, 1:12] = _fields(fhe.readline(), widths2)
+            # Metal table (Prather EOS, old Yale code), in reverse order.
+            for j in range(s.nptsx[i], 0, -1):        # format 3
+                s.tablez[i, j, 1:14] = _fields(fz.readline(),
+                                               [6] + [9] * 12)
 
 
 def _set_imin(atmpl, nt, ng, imin, iminmax, ng_empty):

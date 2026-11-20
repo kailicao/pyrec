@@ -11,7 +11,7 @@ from pyrec import masschg2_mod
 from pyrec import nmlpar_mod
 from pyrec import ovrtrn_mod
 from pyrec.alsurfp import alsurfp
-from pyrec.eqstat import eqstat
+from pyrec.families import eqstat  # OOP eos: the installed EOS family's plain code
 from pyrec.mdot import mdot
 
 # Efficiency factor for the thermal energy content of accreted matter (DATA
@@ -73,7 +73,7 @@ def massloss(bl: float, dage: float, delts: float, hcomp: np.ndarray, hd: np.nda
     # Reimers formula, MDOT = K*L/g/R (overwrites the constant rate)
     # (Fortran lines 100–103).
     if ldomdot and nml.lreimer:
-        gsurf = 10.0**c.cgl * stot / rtot**2
+        gsurf = 10.0**c.cgl * stot / (rtot * rtot)
         # Suspected bug (see the page): cgs, but MDOT reads Msun/yr.
         dmdt = nml.creim * 10.0**(bl + c.clsunl) / gsurf / rtot
 
@@ -100,7 +100,7 @@ def massloss(bl: float, dage: float, delts: float, hcomp: np.ndarray, hd: np.nda
         t = 10.0**ht[jenv]
         p = 10.0**hp[jenv]
         d = 10.0**hd[jenv]
-        beta = 1.0 - (c.ca3 * t**4 / p)
+        beta = 1.0 - (c.ca3 * ((t * t) * (t * t)) / p)
         RMU = p * beta / (d * t)
 
         # Kinetic energy per gram of accreted matter (virial theorem)
@@ -121,7 +121,7 @@ def massloss(bl: float, dage: float, delts: float, hcomp: np.ndarray, hd: np.nda
             delacc = 0.5 * EACC * (rtot / r - 1.0)
             ethacc = EACC + delacc
             ethaccbar = ethaccbar + hs2[j] * ethacc
-            beta = 1.0 - (c.ca3 * t**4 / p)
+            beta = 1.0 - (c.ca3 * ((t * t) * (t * t)) / p)
             RMU = p * beta / (d * t)
             slocal = RMU * (1.5 * math.log(t) - math.log(d))
             masschg2_mod.scen = masschg2_mod.scen + slocal * hs2[j]
@@ -156,7 +156,7 @@ def massloss(bl: float, dage: float, delts: float, hcomp: np.ndarray, hd: np.nda
                 tl, t, pl, p, 0.0, 0.0, x, z, 0.0, 0.0, 0.0, fxion, 0.0, 0.0,
                 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
                 lderiv, latmo, ksaha)
-            beta = 1.0 - (c.ca3 * t**4 / p)
+            beta = 1.0 - (c.ca3 * ((t * t) * (t * t)) / p)
             RMU = p * beta / (d * t)
             masschg2_mod.sacc = RMU * (1.5 * math.log(t) - math.log(d))
         else:
@@ -172,8 +172,8 @@ def massloss(bl: float, dage: float, delts: float, hcomp: np.ndarray, hd: np.nda
         # (Fortran lines 209–227).
         if FACC > 0.0:
             dmdt2 = dmdt * c.cmsun / c.csecyr
-            p = dmdt2 / c.c4pi * math.sqrt(2.0 * FACC * 10.0**gl / rtot**3)
-            t = (dmdt2 * eacc0 * 0.75 / c.c4pi / rtot**2 / c.csig)**0.25
+            p = dmdt2 / c.c4pi * math.sqrt(2.0 * FACC * 10.0**gl / ((rtot * rtot) * rtot))
+            t = (dmdt2 * eacc0 * 0.75 / c.c4pi / (rtot * rtot) / c.csig)**0.25
             pl = math.log10(p)
             tl = math.log10(t)
             (t, p, dl, d, beta, betai, beta14, RMU, amu, emu, eta, qdt, qdp,
@@ -181,7 +181,7 @@ def massloss(bl: float, dage: float, delts: float, hcomp: np.ndarray, hd: np.nda
                 tl, t, pl, p, dl, d, x, z, beta, betai, beta14, fxion, RMU,
                 amu, emu, eta, qdt, qdp, qcp, dela, qdtt, qdtp, qat, qap,
                 qcpt, qcpp, lderiv, latmo, ksaha)
-            beta = 1.0 - (c.ca3 * t**4 / p)
+            beta = 1.0 - (c.ca3 * ((t * t) * (t * t)) / p)
             RMU = p * beta / (d * t)
             # SACC2 is not used and SCEN is zeroed: unfinished code (see the
             # page).

@@ -1,6 +1,31 @@
 """Python version of oldmod_mod.f (YREC 7be4133): the model at the start of
 the step, formerly COMMON/OLDMOD/.
 
+Variables
+---------
+hpo : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+    The pressure, log P.
+hto : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+    The temperature, log T.
+hro : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+    The radius, log r.
+hlo : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+    The luminosity L.
+hdo : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+    The density, log rho.
+hcompp : np.ndarray, shape: `(16, JSON + 1)`, dtype: ``float64``
+    Composition, hcompp[k, j].
+hss : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+    Mass coordinates.
+lco : np.ndarray, shape: `(JSON + 1,)`, dtype: ``bool``
+    Convective flags (read by midmod).
+lczo : np.ndarray, shape: `(JSON + 1,)`, dtype: ``bool``
+    Convective flags, read by crrect (for getrot).
+tefflo : float
+    The effective temperature, log Teff.
+hlsuro : float
+    Surface L (for entime).
+
 Translates: oldmod_mod.f#OLDMOD_MOD (7be4133)
 
 Routines that USE OLDMOD_MOD import this module and write

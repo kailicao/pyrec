@@ -1,18 +1,27 @@
 """Python version of zsulaol.f (YREC 7be4133): splines of the pure-Z LAOL89
-opacity table in density."""
+opacity table in density.
+
+Functions
+---------
+zsulaol : The splines, into zslaol_mod (plain Python; called once at setup).
+
+"""
 
 import math
 
 import numpy as np
 
+from pyrec import libmvec
 from pyrec import zlaol_mod
 from pyrec import zslaol_mod
 from pyrec.cspline import cspline
+
 
 # The Fortran's local work arrays (SAVE).
 top = np.zeros(105)
 tr = np.zeros(105)
 tdor = np.zeros(105)
+NATURAL = 1.0e30  # The end slope passed to CSPLINE for a natural spline (1.0D30, Fortran line 40).
 
 
 def zsulaol() -> None:
@@ -23,8 +32,9 @@ def zsulaol() -> None:
 
     Translates: zsulaol.f#ZSULAOL (7be4133)
 
-    No arguments; reads zlaol_mod (from rdzlaol), sets zslaol_mod. None is
-    returned.
+    Notes
+    -----
+    Reads zlaol_mod (from rdzlaol), sets zslaol_mod (NUMRSZ, ZSLAOLL, ZSRHOL, ZSDORL).
 
     """
 
@@ -32,8 +42,10 @@ def zsulaol() -> None:
     zs = zslaol_mod
 
     # The temperatures to log10 T, in place (Fortran lines 23–25).
+    # gfortran -O3 vectorizes this loop: pairs of values go through libmvec's log10, a last odd one (assumed: the
+    # recorded table has 52) through the scalar log10, which can differ in the last bit (pyrec/libmvec.py).
     for it in range(1, z.numtz + 1):
-        z.zot[it] = math.log10(z.zot[it])
+        z.zot[it] = (libmvec.log10 if libmvec.vector_loop(1, z.numtz, it) else math.log10)(z.zot[it])
 
     # For each temperature, a spline in density (Fortran lines 26–49).
     for it in range(1, z.numtz + 1):
@@ -51,7 +63,7 @@ def zsulaol() -> None:
         # A natural spline through them, if there are at least four (Fortran lines 38–48).
         if nums >= 4:
             zs.numrsz[it] = nums
-            cspline(tr, top, nums, 1.0e30, 1.0e30, tdor)
+            cspline(tr, top, nums, NATURAL, NATURAL, tdor)
             for ir in range(1, nums + 1):
                 zs.zslaoll[ir, it] = top[ir]
                 zs.zsrhol[ir, it] = tr[ir]

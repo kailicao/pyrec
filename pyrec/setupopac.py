@@ -1,5 +1,11 @@
 """Python version of setupopac.f (YREC 7be4133): read the opacity tables
-chosen for the run."""
+chosen for the run.
+
+Functions
+---------
+setupopac : The tables the namelist switches on, read once at setup (plain Python: file I/O).
+
+"""
 
 from pyrec import newopac_mod
 from pyrec import nmlpar_mod
@@ -17,8 +23,13 @@ def setupopac(xenv: float, falex06: str, fliv95: str, fpurez: str) -> None:
 
     Translates: setupopac.f#SETUPOPAC (7be4133)
 
-    Arguments: xenv, the envelope's X; the file names falex06, fliv95,
-    fpurez. None is set.
+    Parameters
+    ----------
+    xenv : float
+        The envelope's hydrogen mass fraction X.
+    falex06, fliv95, fpurez : str
+        The files of the Ferguson et al. tables, the OPAL95 tables, and the
+        pure-Z table.
 
     """
 

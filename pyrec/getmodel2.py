@@ -1,12 +1,20 @@
 """Python version of getmodel2.f (YREC 7be4133): read a stellar model in
-the Model2 text format."""
+the Model2 text format.
+
+Functions
+---------
+getmodel2 : The model read (plain Python: file I/O; called once a run).
+_fields : One record read by a FORMAT.
+
+"""
+
+import numpy as np
 
 from pyrec import constants_mod
-import numpy as np
 from pyrec import iounits_mod
 
 
-def _fields(line, spec):
+def _fields(line: str | None, spec: list) -> list:
     """Read one record by a FORMAT, given as (kind, width[, decimals])
     items: 'a' text, 'i' integer, 'f' real (F or E), 'l' logical, 'x'
     skipped. Blanks inside numbers are ignored and a blank field reads as
@@ -36,13 +44,14 @@ def _fields(line, spec):
             if not t:
                 out.append(0.0)
                 continue
+            # One correctly rounded conversion of the whole field, as gfortran's read does (a mantissa scaled by
+            # a power of ten afterwards differs in the last bit); without a decimal point, the implied decimals
+            # go into the exponent.
             mant, sep, expo = t.partition('E')
-            value = float(mant)
+            e = int(expo) if sep else 0
             if '.' not in mant:
-                value = value / 10.0 ** item[2]
-            if sep:
-                value = value * 10.0 ** int(expo)
-            out.append(value)
+                e -= item[2]
+            out.append(float(f"{mant}E{e}"))
     return out
 
 
@@ -63,14 +72,31 @@ def getmodel2(bl: float, cfenv: np.ndarray, cmixl: float, dage: float, ddage: fl
 
     Translates: getmodel2.f#GETMODEL2 (7be4133)
 
-    Arguments: iread (the unit); every other scalar is only set.
-    Arrays changed in place: cfenv, hcomp, hd, hl, hp, hr, hs, ht, lc,
-    omega, ps, rs, tlumx, tril, trit, ts.
+    Parameters
+    ----------
+    iread : int
+        The unit.
+    hcomp : np.ndarray, shape: `(NSPEC + 1, JSON + 1)`, dtype: ``float64``
+        Set in place: the abundances (index 0 unused).
+    hd, hl, hp, hr, hs, ht, omega : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+        Set in place: the shells.
+    lc : np.ndarray, shape: `(JSON + 1,)`, dtype: ``bool``
+        Set in place: the convective flags.
+    cfenv : np.ndarray, shape: `(10,)`, dtype: ``float64``
+        Set in place: the envelope triangle's plane.
+    ps, rs, ts, tril, trit : np.ndarray, shape: `(4,)`, dtype: ``float64``
+        Set in place: the envelope triangle.
+    tlumx : np.ndarray, dtype: ``float64``
+        Set in place: the luminosities by source.
+    every other argument
+        Output only (passed in with any value).
 
-    Returns (bl, cmixl, dage, ddage, ftri, hstot, jcore, jenv, lexcom,
-    lrot, m, model, smass, teffl, atm, eos, hik, ldify, ldifz, ldisk,
-    linstb, ljdot0, alok, lovstc, lovste, lovstm, lpurez, lsemic,
-    compmix, pdisk, tdisk, wmax).
+    Returns
+    -------
+    tuple
+        (bl, cmixl, dage, ddage, ftri, hstot, jcore, jenv, lexcom, lrot, m, model, smass, teffl, atm, eos, hik,
+        ldify, ldifz, ldisk, linstb, ljdot0, alok, lovstc, lovste, lovstm, lpurez, lsemic, compmix, pdisk, tdisk,
+        wmax).
 
     """
 

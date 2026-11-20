@@ -1,5 +1,14 @@
 """Python version of starin.f (YREC 7be4133): the starting model of a run,
-read from file or kept, and prepared for evolution."""
+read from file or kept, and prepared for evolution.
+
+Functions
+---------
+starin : The starting model (plain Python: file I/O; called once a run's kind card).
+_new_fitting_point : The block for LSENV0, the envelope's fitting point moved.
+_set_debhu : The composition for the Debye-Hueckel correction.
+_e : Fortran's 0PEw.d.
+
+"""
 
 import math
 
@@ -14,6 +23,7 @@ from pyrec import dimensions_mod
 from pyrec import dpmix_mod
 from pyrec import envstruct_mod
 from pyrec import iounits_mod
+from pyrec import libmvec
 from pyrec import newopac_mod
 from pyrec import nmlbypass_mod  # noqa: F401 (USEd; no member read here)
 from pyrec import nmlpar_mod
@@ -22,7 +32,7 @@ from pyrec import oldrot_mod
 from pyrec import ovrtrn_mod
 from pyrec import runloop_mod
 from pyrec.envint import envint
-from pyrec.eqstat import eqstat
+from pyrec.families import eqstat  # OOP eos: the installed EOS family's plain code
 from pyrec.fpft import fpft
 from pyrec.getmodel2 import getmodel2
 from pyrec.getopac import getopac
@@ -30,11 +40,10 @@ from pyrec.gettau import gettau
 from pyrec.getyrec7 import getyrec7
 from pyrec.momi import momi
 from pyrec.ovrot import ovrot
-from pyrec.physic import physic
 from pyrec.rscale import rscale
 from pyrec.setscv import setscv
 from pyrec.surfopac import surfopac
-from pyrec.tpgrad import tpgrad
+from pyrec import families  # OOP convection: the installed convection family (families.py)
 
 JSON = dimensions_mod.json
 
@@ -48,8 +57,9 @@ mrzone = np.zeros((14, 3), dtype=int)
 lcz = np.zeros(JSON + 1, dtype=bool)
 
 
-def _set_debhu(hcomp, m):
-    # The composition for the Debye-Hueckel correction, at shell m.
+def _set_debhu(hcomp: np.ndarray, m: int) -> None:
+    """The composition for the Debye-Hueckel correction, at shell m, into debhu_mod (hcomp: shape
+    `(NSPEC + 1, JSON + 1)`)."""
     debhu_mod.xxdh = hcomp[1, m]
     debhu_mod.yydh = hcomp[2, m] + hcomp[4, m]
     debhu_mod.zzdh = hcomp[3, m]
@@ -58,17 +68,19 @@ def _set_debhu(hcomp, m):
     debhu_mod.zdh[3] = hcomp[9, m] + hcomp[10, m] + hcomp[11, m]
 
 
-def _e(x, w, d):
-    # Fortran's 0PEw.d: a mantissa in [0.1, 1).
-    if x == 0.0:
-        return f"{'0.' + '0' * d + 'E+00':>{w}}"
-    e = math.floor(math.log10(abs(x))) + 1
-    mant = x / 10.0**e
-    if round(abs(mant), d) >= 1.0:
-        mant /= 10.0
-        e += 1
-    s = ("-" if x < 0 else "") + "0" + f"{abs(mant):.{d}f}"[1:]
-    return f"{s + f'E{e:+03d}':>{w}}"
+def _e(x: float, w: int, d: int) -> str:
+    """Fortran's 0PEw.d: a mantissa in [0.1, 1)."""
+    # The mantissa rounded once, by Python's correctly rounded E format; the leading 0 dropped where
+    # the field is too narrow, the E dropped for an exponent beyond 99, as gfortran does.
+    m, ex = f"{x:.{d - 1}E}".split('E')
+    sign = '-' if m.startswith('-') else ''
+    digits = m.lstrip('-').replace('.', '')
+    ex = 0 if x == 0 else int(ex) + 1
+    exp = f"E{ex:+03d}" if abs(ex) <= 99 else f"{ex:+04d}"
+    text = f"{sign}0.{digits}{exp}"
+    if len(text) > w:
+        text = f"{sign}.{digits}{exp}"
+    return text.rjust(w) if len(text) <= w and abs(ex) <= 999 else '*' * w
 
 
 def starin(bl: float, cfenv: np.ndarray, dage: float, ddage: float, delts: float, deltsh: float, eta2: np.ndarray,
@@ -89,18 +101,50 @@ def starin(bl: float, cfenv: np.ndarray, dage: float, ddage: float, delts: float
 
     Translates: starin.f#STARIN (7be4133)
 
-    Arguments: the model (hs, hr, hl, hp, ht, hd, hcomp[species, shell],
-    lc, omega, m points, index 0 unused) and its rotation arrays (eta2, fp,
-    ft, hi, hjm, hkerot, qiw, r0, hg), the envelope triangle (trit, tril,
-    ps, ts, rs, cfenv, ftri, istore), bl, teffl, hstot, smass, dage, ddage,
-    model, tlumx, the run number nk, jenv (read only, for the spots), large
-    (the previous model failed: stop), the totals sjtot, skerot, v (the
-    surface mixture's relative mass fractions), cmixl (the run's mixing
-    length) and compmix (set by the readers). delts, deltsh, ikut, lnew
-    and vel are output only. Arrays are changed in place.
+    Parameters
+    ----------
+    hs, hr, hl, hp, ht, hd, hs1, hs2 : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+        The model (index 0 unused), changed in place.
+    hcomp : np.ndarray, shape: `(NSPEC + 1, JSON + 1)`, dtype: ``float64``
+        The abundances, hcomp[species, shell], changed in place.
+    lc : np.ndarray, shape: `(JSON + 1,)`, dtype: ``bool``
+        The convective flags, changed in place.
+    omega, eta2, fp, ft, hi, hjm, hkerot, qiw, r0, hg : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+        The rotation arrays, changed in place.
+    trit, tril, ps, ts, rs : np.ndarray, shape: `(4,)`, dtype: ``float64``
+        The envelope triangle, changed in place.
+    cfenv : np.ndarray, shape: `(10,)`, dtype: ``float64``
+        The triangle's plane, changed in place.
+    tlumx : np.ndarray, dtype: ``float64``
+        The luminosities by source, changed in place.
+    v : np.ndarray, dtype: ``float64``
+        The surface mixture's relative mass fractions.
+    bl, teffl, hstot, smass, dage, ddage, sjtot, skerot, ftri : float
+        log L/Lsun, log Teff, log M, M/Msun, the age and its step, the totals, the triangle's orientation.
+    istore, model, m : int
+        The envelope store's count, the model number, the number of points.
+    nk : int
+        The run (kind card) number.
+    jenv : int
+        Read only, for the spots.
+    large : bool
+        The previous model failed: stop.
+    cmixl : float
+        The run's mixing length.
+    compmix : str
+        The mixture's name (set by the readers).
+    delts, deltsh, vel : float
+        Output only.
+    ikut : int
+        Output only.
+    lnew : bool
+        Output only.
 
-    Returns (bl, dage, ddage, delts, deltsh, ftri, hstot, ikut, istore,
-    lnew, m, model, sjtot, skerot, smass, teffl, vel, compmix).
+    Returns
+    -------
+    tuple
+        (bl, dage, ddage, delts, deltsh, ftri, hstot, ikut, istore, lnew, m, model, sjtot, skerot, smass, teffl,
+        vel, compmix).
 
     """
 
@@ -174,7 +218,11 @@ def starin(bl: float, cfenv: np.ndarray, dage: float, ddage: float, delts: float
             lmixl = True
             if cmixl0 > 0.0:
                 lmixl = abs(cmixl - cmixl0) < 2.0e-3
-            if not lmixl or lexcom0 != nml.lexcom:
+            # Fortran's .NEQV. binds less tightly than .OR.: the test is (.NOT.LMIXL .OR. LEXCOM0) .NEQV. LEXCOM,
+            # so a wrong mixing length is reported only when the composition switches agree in a way that makes
+            # the left side differ from LEXCOM (in the solar run, both are true and nothing is written).
+            # Suspected bug: the intended test is probably .NOT.LMIXL .OR. (LEXCOM0 .NEQV. LEXCOM).
+            if ((not lmixl) or lexcom0) != nml.lexcom:
                 # Suspected bug (see the page): LEXCP0 is never set; the
                 # model's value is LEXCOM0. False stands for the undefined
                 # value.
@@ -429,7 +477,7 @@ def starin(bl: float, cfenv: np.ndarray, dage: float, ddage: float, delts: float
             oldrot_mod.wold[i] = omega[i]
 
     # The first physics and convection zones (Fortran lines 976–1033).
-    physic(fp, ft, hcomp, hd, hg, hl, hp, hr, hs, ht, lc, m, teffl, cmixl)
+    families.profiles(fp, ft, hcomp, hd, hg, hl, hp, hr, hs, ht, lc, m, teffl, cmixl)  # OOP (15)
     nrzone, nzone = ovrot(hcomp, hd, hp, hr, hs, ht, lc, m, lcz, mrzone,
                           mxzone, 0, 0)
 
@@ -451,8 +499,10 @@ def starin(bl: float, cfenv: np.ndarray, dage: float, ddage: float, delts: float
             m, model, sjtot, skerot, smass, teffl, vel, compmix)
 
 
-def _new_fitting_point(hcomp, hd, hjm, hl, hp, hr, hs, ht, lc, omega, m, bl,
-                       teffl, hstot, jenv, lnew, qdt, qdp, vel, cmixl):
+def _new_fitting_point(hcomp: np.ndarray, hd: np.ndarray, hjm: np.ndarray, hl: np.ndarray, hp: np.ndarray,
+                       hr: np.ndarray, hs: np.ndarray, ht: np.ndarray, lc: np.ndarray, omega: np.ndarray, m: int,
+                       bl: float, teffl: float, hstot: float, jenv: int, lnew: bool, qdt: float, qdp: float,
+                       vel: float, cmixl: float) -> tuple[int, bool, float, float, float]:
     """STARIN's block for LSENV0 (labels 575-599): move the envelope's
     fitting point to SENV0, deeper (drop shells, interpolate the new last
     one) or shallower (integrate an envelope and take its points down to
@@ -548,7 +598,7 @@ def _new_fitting_point(hcomp, hd, hjm, hl, hp, hr, hs, ht, lc, omega, m, bl,
                 0.0, lderiv, latmo, ksaha)
             o, ol, qod, qot = getopac(dl, tl, x, z, 0.0, 0.0, 0.0, 0.0, fxion)
             dpmix_mod.iovim = -1
-            (dele, delr, qact, qacp, qacr, vel, lconv) = tpgrad(
+            (dele, delr, qact, qacp, qacr, vel, lconv) = families.convection().plain(  # OOP convection
                 tl, t, pl, p, d, rl, sl, b, o, qdt, qdp, qot, qod, qcp, 0.0,
                 0.0, dela, qdtt, qdtp, qat, qap, 0.0, 0.0, 0.0, qcpt, qcpp,
                 vel, lderiv, False, fpl, ftl, teffl, cmixl)
@@ -700,7 +750,9 @@ def _new_fitting_point(hcomp, hd, hjm, hl, hp, hr, hs, ht, lc, omega, m, bl,
         if nml.lrot:
             for j in range(mm + 1, m + 1):
                 omega[j] = omega[mm]
-                hjm[j] = c.cc23 * omega[mm] * 10.0**(2.0 * hr[j])
+                # Vectorized by gfortran -O3: libmvec's pow (libmvec.py).
+                vpow = libmvec.pow if libmvec.vector_loop(mm + 1, m, j) else math.pow
+                hjm[j] = c.cc23 * omega[mm] * vpow(10.0, 2.0 * hr[j])
         print(" NEW INTERIOR POINTS FROM CHANGE IN ENVELOPE MASS\n"
               " J,LOG RHO, LOG L, LOG P, LOG R, LOG M, LOG T, CONV T/F")
         for j in range(mm, m + 1):  # format 911

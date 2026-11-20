@@ -12,11 +12,28 @@ The functions below are not in the Fortran module: they stand in for
 Fortran's own I/O statements (OPEN, CLOSE, REWIND, READ, WRITE on a unit),
 so that every translated routine does its I/O the same way. Records are
 lines of text; FORMATs are applied by the callers.
+
+With recorded output (npyio, PYREC_OUTPUT_IO=npy or PYREC_IO=npy), OPEN,
+CLOSE, and REWIND also record an event, and WRITE to a file records the
+record instead of writing it (npyio.recorder); a READ of a unit or file
+written so far stops the run. While a table is parsed for its binary copy
+with the output written as text, a recorder listens without taking the
+writes over (npyio.Recorder.tee).
+
+A file opened with STATUS='OLD' (an input: a table, the starting model) is
+opened for reading only, so that a run cannot change it; gfortran opens it
+for reading and writing, and no routine writes to such a unit (Nov 19,
+2026).
+The converter (npyio.replay) calls these functions again on the events,
+with the opens deferred to a unit's first WRITE or REWIND (lazy_open), so
+that the files a run only reads need not exist then.
 """
 
 import builtins
 import os
 import sys
+
+from pyrec import npyio
 
 # The unit numbers (Fortran lines 24–52).
 ilast = 0           # last model (11)
@@ -54,22 +71,48 @@ isound = 0          # sound-speed profile (500)
 # --- Stand-ins for Fortran I/O (Python only) -------------------------------
 
 _units = {}         # unit number -> open text file
+_pending = {}       # unit -> (name, status): opens deferred by lazy_open
+_lazy = False       # whether opens are deferred (the converter)
+
+
+def lazy_open(flag: bool) -> None:
+    """Defer each OPEN to the unit's first WRITE, REWIND, or READ (the
+    converter, npyio.replay), or stop deferring (pending opens dropped)."""
+
+    global _lazy
+    _lazy = flag
+    _pending.clear()
 
 
 def open(unit, name, status='UNKNOWN', form='FORMATTED', access='SEQUENTIAL'):
     """OPEN(unit, FILE=name, STATUS=status): connect a unit to a file.
 
-    status is Fortran's: 'OLD' (must exist), 'NEW' (must not exist),
-    'REPLACE', 'SCRATCH' or 'UNKNOWN' (kept if it exists, positioned at its
-    start). form and access are accepted and ignored (formatted, sequential).
+    status is Fortran's: 'OLD' (must exist; opened for reading only),
+    'NEW' (must not exist), 'REPLACE', 'SCRATCH' or 'UNKNOWN' (kept if it
+    exists, positioned at its start). form and access are accepted and
+    ignored (formatted, sequential).
 
     """
 
     close(unit)
     name = str(name).strip()
     status = status.upper()
+    rec = npyio.recorder
+    if rec is not None:
+        rec.text(npyio.OPEN, unit, f"{name}\0{status}")
+    if _lazy:
+        _pending[unit] = (name, status)
+        return
+    _open_now(unit, name, status)
+
+
+def _open_now(unit, name, status):
+    """The OPEN itself: the file connected in the mode its status asks."""
+
+    if status == 'NEW' and _lazy and os.path.exists(name) and os.path.getsize(name) == 0:
+        status = 'REPLACE'  # the converter: the recorded run created the file, empty
     if status == 'OLD':
-        mode = 'r+' if os.access(name, os.W_OK) else 'r'
+        mode = 'r'  # an input, read only (gfortran: read and write)
     elif status == 'NEW':
         mode = 'x+'
     elif status in ('REPLACE', 'SCRATCH'):
@@ -83,6 +126,8 @@ def _file(unit):
     """The file of a unit, connecting an unopened unit to fort.<unit> as
     Fortran does."""
 
+    if unit in _pending:
+        _open_now(unit, *_pending.pop(unit))
     if unit not in _units:
         open(unit, f'fort.{unit}')
     return _units[unit]
@@ -91,6 +136,10 @@ def _file(unit):
 def close(unit):
     """CLOSE(unit)."""
 
+    rec = npyio.recorder
+    if rec is not None and unit in _units:
+        rec.text(npyio.CLOSE, unit, '')
+    _pending.pop(unit, None)
     f = _units.pop(unit, None)
     if f is not None:
         f.close()
@@ -99,7 +148,10 @@ def close(unit):
 def rewind(unit):
     """REWIND(unit)."""
 
-    if unit in _units:
+    rec = npyio.recorder
+    if rec is not None:
+        rec.text(npyio.REWIND, unit, '')
+    if unit in _units:  # a deferred open stays deferred: it will open at the start
         _units[unit].seek(0)
 
 
@@ -108,6 +160,10 @@ def read(unit):
     or None at the end of the file (Fortran's END= branch). Unit 5 is
     standard input."""
 
+    rec = npyio.recorder
+    if rec is not None and not rec.tee and unit in rec.written:
+        raise SystemExit(f"pyrec: PYREC_OUTPUT_IO=npy: unit {unit} reads a file this run has written; "
+                         f"use PYREC_OUTPUT_IO=text")
     if unit == 5:
         line = sys.stdin.readline()
     else:
@@ -125,7 +181,21 @@ def write(unit, text):
     if unit in (6, '*') and unit not in _units:
         print(text)
         return
+    rec = npyio.recorder
+    if rec is not None:
+        rec.text(npyio.WRITE, unit, text)
+        if not rec.tee:
+            return
     f = _file(unit)
     f.write(f'{text}\n')
     f.truncate()
     f.flush()
+
+
+def file_name(unit):
+    """The name of the file connected to a unit (for the NPY path's table
+    copies, which are keyed by the file's content)."""
+
+    if unit in _pending:
+        return _pending[unit][0]
+    return _units[unit].name

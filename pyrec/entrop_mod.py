@@ -1,6 +1,17 @@
 """Python version of entrop_mod.f (YREC 7be4133): the rates of change of
 the structure in the last model, formerly COMMON/ENTROP/.
 
+Variables
+---------
+htt0 : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+    D log T / dt in the last step.
+hpp0 : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+    D log P / dt.
+hll0 : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+    Relative dL / dt.
+hrr0 : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+    D log r / dt.
+
 Translates: entrop_mod.f#ENTROP_MOD (7be4133)
 
 Routines that USE ENTROP_MOD import this module and write

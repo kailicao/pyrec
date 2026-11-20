@@ -5,6 +5,12 @@ Translates: llot95_mod.f#LLOT95_MOD (7be4133)
 
 Routines that USE LLOT95_MOD import this module and write
 ``llot95_mod.<name>``. Arrays keep Fortran's index order, index 0 unused.
+
+Variables
+---------
+cappa : log kappa at Z = ztab (op95ztab)
+ztab : the Z of cappa (op95ztab)
+
 """
 
 import numpy as np

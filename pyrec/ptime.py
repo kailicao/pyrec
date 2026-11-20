@@ -1,14 +1,77 @@
 """Python version of ptime.f (YREC 7be4133): the time step limited by the
-structure's change since the previous model."""
+structure's change since the previous model.
+
+Functions
+---------
+ptime_max_changes : The largest changes over all shells of log P, log T, log r, and the relative luminosity (loop 40).
+ptime : The routine.
+
+`ptime_max_changes` has its kernel, `_ptime_max_changes_nb`, compiled from the same source; `ptime` runs it when
+accel.USE_NUMBA (Nov 15, 2026: the loop in plain Python took about 0.2 s of the solar run).
+
+Variables
+---------
+hmax : np.ndarray, shape: `(5,)`, dtype: ``float64``
+    The Fortran's HMAX (SAVE), index 0 unused.
+nhmax : np.ndarray, shape: `(5,)`, dtype: ``int``
+    The Fortran's NHMAX (SAVE), where each largest change occurs; read nowhere.
+
+"""
 
 import numpy as np
 
+from pyrec import accel
 from pyrec import nmlpar_mod
 from pyrec import oldmod_mod
 
 # Locals kept between calls (SAVE) (Fortran lines 46–47).
 hmax = np.zeros(5)
 nhmax = np.zeros(5, dtype=int)
+
+
+def ptime_max_changes(hl: np.ndarray, hp: np.ndarray, hr: np.ndarray, ht: np.ndarray, hlo: np.ndarray,
+                      hpo: np.ndarray, hro: np.ndarray, hto: np.ndarray, m: int, hmax: np.ndarray,
+                      nhmax: np.ndarray) -> None:
+    """The largest changes over shells 2..m of log P, log T, log r, and the relative luminosity, against the first
+    shell's (loop 40, Fortran lines 91–116).
+
+    Parameters
+    ----------
+    hl, hp, hr, ht : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+        The current model.
+    hlo, hpo, hro, hto : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+        The previous model (OLDMOD_MOD).
+    m : int
+        The number of shells.
+    hmax : np.ndarray, shape: `(5,)`, dtype: ``float64``
+        The largest changes, entries 1..4 holding the first shell's on entry; set in place.
+    nhmax : np.ndarray, shape: `(5,)`, dtype: ``int``
+        Where each occurs, set in place.
+
+    """
+    for i in range(2, m + 1):  # loop 40
+        testp = abs(hpo[i] - hp[i])
+        if hmax[1] <= testp:
+            hmax[1] = testp
+            nhmax[1] = i
+        testt = abs(hto[i] - ht[i])
+        if hmax[2] <= testt:
+            hmax[2] = testt
+            nhmax[2] = i
+        testr = abs(hro[i] - hr[i])
+        if hmax[3] <= testr:
+            hmax[3] = testr
+            nhmax[3] = i
+        if hl[i] + hl[i - 1] > 0.0:
+            testl = abs((hlo[i] - hl[i]) * 2.0 / (hl[i] + hl[i - 1]))
+        else:
+            testl = 0.0
+        if hmax[4] <= testl:
+            hmax[4] = testl
+            nhmax[4] = i
+
+
+_ptime_max_changes_nb = accel.njit(ptime_max_changes)
 
 
 def ptime(delts: float, hl: np.ndarray, hp: np.ndarray, hr: np.ndarray, ht: np.ndarray, m: int, pdelt: float) -> float:
@@ -38,26 +101,8 @@ def ptime(delts: float, hl: np.ndarray, hp: np.ndarray, hr: np.ndarray, ht: np.n
 
     # The largest changes over all shells; NHMAX, where each occurs, is
     # read nowhere (Fortran lines 91–116).
-    for i in range(2, m + 1):  # loop 40
-        testp = abs(o.hpo[i] - hp[i])
-        if hmax[1] <= testp:
-            hmax[1] = testp
-            nhmax[1] = i
-        testt = abs(o.hto[i] - ht[i])
-        if hmax[2] <= testt:
-            hmax[2] = testt
-            nhmax[2] = i
-        testr = abs(o.hro[i] - hr[i])
-        if hmax[3] <= testr:
-            hmax[3] = testr
-            nhmax[3] = i
-        if hl[i] + hl[i - 1] > 0.0:
-            testl = abs((o.hlo[i] - hl[i]) * 2.0 / (hl[i] + hl[i - 1]))
-        else:
-            testl = 0.0
-        if hmax[4] <= testl:
-            hmax[4] = testl
-            nhmax[4] = i
+    (_ptime_max_changes_nb if accel.USE_NUMBA else ptime_max_changes)(hl, hp, hr, ht, o.hlo, o.hpo, o.hro, o.hto, m,
+                                                                      hmax, nhmax)
 
     # The factor that brings every change within its limit (Fortran lines
     # 119–127).

@@ -4,6 +4,12 @@ Translates: comp2_mod.f#COMP2_MOD (7be4133)
 
 Module-level names, as in the Fortran module, in lower case. Routines that
 USE COMP2_MOD import this module and write ``comp2_mod.<name>``.
+
+Variables
+---------
+yenv : 4He, 1 - X - Z - Y3 (starin)
+y3env : 3He (starin)
+
 """
 
 # Fortran lines 24–25.

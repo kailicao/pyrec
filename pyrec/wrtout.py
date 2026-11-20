@@ -1,11 +1,22 @@
 """Python version of wrtout.f (YREC 7be4133): the output of each converged
 model (summary block, track lines, last model, detailed profiles), with
-the summary quantities computed on the way."""
+the summary quantities computed on the way.
+
+Kernel (Nov 15, 2026, speed step c1): `_wrtout_inertia_nb`, the moment of inertia's sum without rotation (Fortran
+lines 441–443 and 481–483), the same operations as the plain loops (libmvec's exp through `libmvec.exp_nb`); used
+when accel.USE_NUMBA (the plain loops, a ctypes call a shell, took most of wrtout's 0.4 s in the solar run).
+
+The summary lines on ISHORT and the track line (FORMAT 1499) are made by forms (`FORMS`, `_form_<format>`) from
+their integers and reals, written by `wrtout_write`; on the NPY path (npyio) the values are recorded instead and the
+converter calls wrtout_write on them (Nov 18, 2026). The other track versions' lines stay text.
+
+"""
 
 import math
 
 import numpy as np
 
+from pyrec import accel
 from pyrec import acdpth_mod
 from pyrec import cent_mod
 from pyrec import comp_mod
@@ -14,11 +25,13 @@ from pyrec import debhu_mod
 from pyrec import fluxes_mod
 from pyrec import iounits_mod
 from pyrec import label_mod
+from pyrec import libmvec
 from pyrec import nmlpar_mod
+from pyrec import npyio
 from pyrec import ovrtrn_mod
 from pyrec import scrtch_mod
 from pyrec.calcad import calcad
-from pyrec.eqstat import eqstat
+from pyrec.families import eqstat  # OOP eos: the installed EOS family's plain code
 from pyrec.gettau import gettau
 from pyrec.putstore import putstore
 from pyrec.wrtlst import wrtlst
@@ -103,6 +116,130 @@ def _hcomp_columns(hcomp, m):
             + [hcomp[3, m] / hcomp[1, m]])
 
 
+# --- The summary and track lines as forms: the text path writes them, the NPY path records their values ----------
+
+def _form_model(ints: list, reals: list) -> str:
+    """FORMATs 30 and 40, the model line (ints: MODEL, LKUTHE; reals: SMASS, XNEW, ZNEW, DAGE, DDAGE)."""
+    model, lkuthe = ints
+    smass, xnew, znew, dage, ddage = reals
+    if not lkuthe:
+        step = _f(ddage, 12, 0)  # 30
+    else:
+        step = _e(ddage, 12, 4)  # 40
+    return (f" MODEL NO.{model:5d}  MASS{_f(smass, 13, 7)}  (X,Z)=("
+            f"{_f(xnew, 11, 9)},{_f(znew, 11, 9)})  "
+            f"AGE(GYRS){_f(dage, 14, 8)} STEP(YRS)={step}")
+
+
+def _form_50(ints: list, reals: list) -> str:
+    """FORMAT 50 (ints: M; reals: XENV0, ZENV0, the core's mass, CZsurf_M, CZsurf_R)."""
+    (m,) = ints
+    xenv0, zenv0, corem, czsurf_m, czsurf_r = reals
+    return (f" SHELLS={m:5d}  (X0,Z0)=({_f(xenv0, 9, 7)},"
+            f"{_f(zenv0, 9, 7)})  CONV. ZONE MASSES(MSUN): CORE"
+            f"{_f(corem, 10, 7)} ENV.{_f(czsurf_m, 10, 7)}"
+            f" RAD. FRAC.{_f(czsurf_r, 10, 7)}")
+
+
+def _form_60(ints: list, reals: list) -> str:
+    """FORMAT 60 (reals: log Teff, M_bol, log L, log R, log g)."""
+    teffl, bolm, bl, rl, gl = reals
+    return (f" LOG(TEFF)={_f(teffl, 11, 8)}  M(BOL)={_f(bolm, 11, 7)}"
+            f"  LOG(L/LSUN)={_f(bl, 12, 8)}  LOG(R/RSUN)={_f(rl, 12, 8)}"
+            f"  LOG(G) ={_f(gl, 12, 8)}")
+
+
+def _form_70(ints: list, reals: list) -> str:
+    """FORMAT 70, the center (reals: log P, log T, log rho, beta, eta, X, Z, O16)."""
+    pl, tl, dl, beta, eta, x, z, o16 = reals
+    return (f" CENTER: LOG P={_f(pl, 10, 7)} LOG T={_f(tl, 10, 8)} LOG D="
+            f"{_f(dl, 10, 6)} BETA={_f(beta, 9, 7)} ETA={_f(eta, 10, 5)}"
+            f"  X={_f(x, 9, 7)} Z={_f(z, 9, 7)} O16={_f(o16, 9, 7)}")
+
+
+def _form_80(ints: list, reals: list) -> str:
+    """FORMAT 80, the energies (reals: TLUMX(1..8))."""
+    t = [0.0] + list(reals)
+    return (f" ENERGY: PPI{_e(t[1], 13, 6)}  PPII{_e(t[2], 13, 6)}"
+            f"  PPIII{_e(t[3], 13, 6)}  CNO{_e(t[4], 13, 6)}\n"
+            f"{'':9s}TRIPLE ALPHA{_e(t[5], 13, 6)}"
+            f"  HE-C{_e(t[8], 13, 6)}  NEUTRINOS{_e(t[6], 13, 6)}"
+            f"  GRAV{_e(t[7], 13, 6)}")
+
+
+def _form_120(ints: list, reals: list) -> str:
+    """FORMAT 120, the hydrogen shell (reals: its middle, its mass, the He core's mass, max log T, its mass)."""
+    ss1, ss2, ss3, tlmax, ss4 = reals
+    return (f" H-SHELL MID-PT={_f(ss1, 10, 7)} MASS TOTAL="
+            f"{_f(ss2, 10, 7)}  HE-CORE MASS={_f(ss3, 10, 7)} MAX-T="
+            f"{_f(tlmax, 10, 7)} (MASS={_f(ss4, 9, 7)})")
+
+
+def _form_160(ints: list, reals: list) -> str:
+    """FORMAT 160, the neutrino fluxes (reals: FLUXTOT(1..8))."""
+    return " NEUTRINOS 1E10ERG/CM^2 PP,PEP,HEP,BE7,B8,N13,O15,F17:" + _es(reals, 9, 2)
+
+
+def _form_2160(ints: list, reals: list) -> str:
+    """FORMAT 2160, the detectors' rates (reals: 7Li, 37Cl, 71Ga, 81Br, 98Mo, 115In)."""
+    fl7li, fl37cl, fl71ga, fl81br, fl98mo, fl115in = reals
+    return (f" NEUTRINO ENERGIES (1.E-36ERG): 7Li={_e(fl7li, 9, 2)}"
+            f" 37Cl={_e(fl37cl, 9, 2)} 71Ga={_e(fl71ga, 9, 2)}"
+            f" 81Br={_e(fl81br, 9, 2)} 98Mo={_e(fl98mo, 9, 2)}"
+            f" 115In={_e(fl115in, 9, 2)}")
+
+
+def _form_fit(ints: list, reals: list) -> str:
+    """The fitting point's line (reals: its mass in Msun, log P, log T, log r)."""
+    fitmas, hpm, htm, hrm = reals
+    return (f" FIT-POINT    M/MSUN={_f(fitmas, 16, 12)}     (P,T,R) ="
+            f"{_f(hpm, 12, 7)}{_f(htm, 12, 7)}{_f(hrm, 12, 7)}")
+
+
+def _form_1499(ints: list, reals: list) -> str:
+    """FORMAT 1499, the track line (ints: MODEL, M; reals: the 7 values of _model_block, 5 of the convection zone's
+    base, 16 of the center and the luminosities, 12 of the neutrinos, and the rest, as wrtout gathers them)."""
+    model, m = ints
+    return (_model_block(model, m, *reals[0:7], 17, 8, 3)
+            + _es(reals[7:12], 12, 4)
+            + _es(reals[12:28], 17, 8, 3)
+            + _es(reals[28:40], 10, 3)
+            + _es(reals[40:], 17, 8, 3))
+
+
+FORMS = {"model": _form_model, "50": _form_50, "60": _form_60, "70": _form_70, "80": _form_80, "120": _form_120,
+         "160": _form_160, "2160": _form_2160, "fit": _form_fit, "1499": _form_1499}
+
+
+def _write(unit: int, form: str, ints: list, reals) -> None:
+    """Write the line FORMS[form] makes of the values to unit; on the NPY path, record them instead (npyio), for
+    the converter's wrtout_write."""
+    ints = np.array(ints, dtype=np.int64)
+    reals = np.array(reals, dtype=np.float64)
+    if npyio.recorder is not None:
+        npyio.record_call("wrtout_write", {"unit": unit, "form": form, "ints": ints, "reals": reals})
+    else:
+        wrtout_write(unit, form, ints, reals)
+
+
+def wrtout_write(unit: int, form: str, ints: np.ndarray, reals: np.ndarray) -> None:
+    """Write one summary or track line (the text path, and the converter on the NPY path's records).
+
+    Parameters
+    ----------
+    unit : int
+        The unit (ISHORT or ITRACK).
+    form : str
+        The line's FORMAT, a key of FORMS.
+    ints : np.ndarray, shape: `(k,)`, dtype: ``int64``
+        Its integers.
+    reals : np.ndarray, shape: `(n,)`, dtype: ``float64``
+        Its reals.
+
+    """
+    iounits_mod.write(unit, FORMS[form](ints.tolist(), reals.tolist()))
+
+
 def wrtout(hcomp: np.ndarray, hd: np.ndarray, hl: np.ndarray, hp: np.ndarray, hr: np.ndarray, hs: np.ndarray,
            hs1: np.ndarray, ht: np.ndarray, lc: np.ndarray, m: int, model: int, dage: float, ddage: float, smass: float,
            teffl: float, bl: float, gl: float, lshell: bool, jxbeg: int, jxmid: int, jxend: int, jcore: int, jenv: int,
@@ -157,13 +294,7 @@ def wrtout(hcomp: np.ndarray, hd: np.ndarray, hl: np.ndarray, hp: np.ndarray, hr
 
     # The summary block on ISHORT: the model line (Fortran lines 186–203).
     w(ishort, "\n " + '*' * 127)  # 21
-    if not n.lkuthe:
-        step = _f(ddage, 12, 0)  # 30
-    else:
-        step = _e(ddage, 12, 4)  # 40
-    w(ishort, f" MODEL NO.{model:5d}  MASS{_f(smass, 13, 7)}  (X,Z)=("
-              f"{_f(comp_mod.xnew, 11, 9)},{_f(comp_mod.znew, 11, 9)})  "
-              f"AGE(GYRS){_f(dage, 14, 8)} STEP(YRS)={step}")
+    _write(ishort, "model", [model, n.lkuthe], [smass, comp_mod.xnew, comp_mod.znew, dage, ddage])  # 30, 40
 
     # The convective core's mass (Fortran lines 204–210).
     if jcore > 1:
@@ -253,23 +384,12 @@ def wrtout(hcomp: np.ndarray, hd: np.ndarray, hl: np.ndarray, hp: np.ndarray, hr
         czsurf_o = 0.0
 
     # The summary lines 50, 60, 70, 80 (Fortran lines 303–351).
-    w(ishort, f" SHELLS={m:5d}  (X0,Z0)=({_f(label_mod.xenv0, 9, 7)},"
-              f"{_f(label_mod.zenv0, 9, 7)})  CONV. ZONE MASSES(MSUN): CORE"
-              f"{_f(corem, 10, 7)} ENV.{_f(ce.czsurf_m, 10, 7)}"
-              f" RAD. FRAC.{_f(ce.czsurf_r, 10, 7)}")  # 50
+    _write(ishort, "50", [m], [label_mod.xenv0, label_mod.zenv0, corem, ce.czsurf_m, ce.czsurf_r])
     rl = rl - c.crsunl
-    w(ishort, f" LOG(TEFF)={_f(teffl, 11, 8)}  M(BOL)={_f(bolm, 11, 7)}"
-              f"  LOG(L/LSUN)={_f(bl, 12, 8)}  LOG(R/RSUN)={_f(rl, 12, 8)}"
-              f"  LOG(G) ={_f(gl, 12, 8)}")  # 60
-    w(ishort, f" CENTER: LOG P={_f(pl, 10, 7)} LOG T={_f(tl, 10, 8)} LOG D="
-              f"{_f(dl, 10, 6)} BETA={_f(beta, 9, 7)} ETA={_f(eta, 10, 5)}"
-              f"  X={_f(x, 9, 7)} Z={_f(z, 9, 7)} O16={_f(hcomp[9, 1], 9, 7)}")
+    _write(ishort, "60", [], [teffl, bolm, bl, rl, gl])
+    _write(ishort, "70", [], [pl, tl, dl, beta, eta, x, z, hcomp[9, 1]])
     # FORMAT 80: PPI, PPII, PPIII, CNO; triple alpha, He-C, neutrinos, grav.
-    w(ishort, f" ENERGY: PPI{_e(tlumx[1], 13, 6)}  PPII{_e(tlumx[2], 13, 6)}"
-              f"  PPIII{_e(tlumx[3], 13, 6)}  CNO{_e(tlumx[4], 13, 6)}\n"
-              f"{'':9s}TRIPLE ALPHA{_e(tlumx[5], 13, 6)}"
-              f"  HE-C{_e(tlumx[8], 13, 6)}  NEUTRINOS{_e(tlumx[6], 13, 6)}"
-              f"  GRAV{_e(tlumx[7], 13, 6)}")
+    _write(ishort, "80", [], tlumx[1:9])
 
     # The hydrogen shell and the temperature maximum (Fortran lines
     # 352–399).
@@ -312,9 +432,7 @@ def wrtout(hcomp: np.ndarray, hd: np.ndarray, hl: np.ndarray, hp: np.ndarray, hr
                 lcmax = lc[itmax]
                 line120 = True
         if line120:
-            w(ishort, f" H-SHELL MID-PT={_f(ss1, 10, 7)} MASS TOTAL="
-                      f"{_f(ss2, 10, 7)}  HE-CORE MASS={_f(ss3, 10, 7)} MAX-T="
-                      f"{_f(tlmax, 10, 7)} (MASS={_f(ss4, 9, 7)})")  # 120
+            _write(ishort, "120", [], [ss1, ss2, ss3, tlmax, ss4])
             if n.lkuthe:
                 w(ishort, f" CONVECTION = {_l(lcmax)}     LOG(R) MAX-T ="
                           f"{_f(rlmax, 8, 5)}")  # 150
@@ -322,8 +440,7 @@ def wrtout(hcomp: np.ndarray, hd: np.ndarray, hl: np.ndarray, hp: np.ndarray, hr
     # Neutrino fluxes and detector capture rates (Fortran lines 400–426).
     # Suspected bug (see the page): the labels give them in erg.
     fluxtot = fl.fluxtot
-    w(ishort, " NEUTRINOS 1E10ERG/CM^2 PP,PEP,HEP,BE7,B8,N13,O15,F17:"
-              + _es(fluxtot[1:9], 9, 2))  # 160
+    _write(ishort, "160", [], fluxtot[1:9])
     # Question (see the page): these cross sections differ from CLSNUF and
     # GASNUF.
     f = fluxtot
@@ -339,23 +456,27 @@ def wrtout(hcomp: np.ndarray, hd: np.ndarray, hl: np.ndarray, hp: np.ndarray, hr
               + 3.0e4 * f[5] + 0.0 * f[6] + 0.0 * f[7] + 0.0 * f[8])
     fl115in = (78.0 * f[1] + 576.0 * f[2] + 6.1e4 * f[3] + 248.0 * f[4]
                + 2.5e4 * f[5] + 224.0 * f[6] + 355.0 * f[7] + 356.0 * f[8])
-    w(ishort, f" NEUTRINO ENERGIES (1.E-36ERG): 7Li={_e(fl7li, 9, 2)}"
-              f" 37Cl={_e(fl37cl, 9, 2)} 71Ga={_e(fl71ga, 9, 2)}"
-              f" 81Br={_e(fl81br, 9, 2)} 98Mo={_e(fl98mo, 9, 2)}"
-              f" 115In={_e(fl115in, 9, 2)}")  # 2160
+    _write(ishort, "2160", [], [fl7li, fl37cl, fl71ga, fl81br, fl98mo, fl115in])
 
     # The fitting point, and the closing line (Fortran lines 427–430).
     fitmas = hs1[m] / c.cmsun
-    w(ishort, f" FIT-POINT    M/MSUN={_f(fitmas, 16, 12)}     (P,T,R) ="
-              f"{_f(hp[m], 12, 7)}{_f(ht[m], 12, 7)}{_f(hr[m], 12, 7)}")
+    _write(ishort, "fit", [], [fitmas, hp[m], ht[m], hr[m]])
     w(ishort, " " + '*' * 127)  # 20
 
     if n.ltrack:
-        # The total moment of inertia (Fortran lines 431–448).
+        # The total moment of inertia (Fortran lines 431–448). The loop
+        # 441–443 is vectorized: EXP is libmvec's vector exp but on an odd
+        # last iteration (Fortran line 442). The sum stays in the loop's
+        # order: the Makefile builds with -O3 and no -ffast-math, so gfortran
+        # may not reassociate it and adds the lanes one by one, in order (an
+        # in-order reduction); the replays check this assumption.
         hitot = 0.0
-        if not n.lrot:
+        if not n.lrot and accel.USE_NUMBA:
+            hitot = _wrtout_inertia_nb(hitot, hs2, hr, 1, m, c.cc23, c.cln)
+        elif not n.lrot:
             for i in range(1, m + 1):
-                hitot = hitot + c.cc23 * hs2[i] * math.exp(2.0 * c.cln * hr[i])
+                vexp = libmvec.exp if libmvec.vector_loop(1, m, i) else math.exp
+                hitot = hitot + c.cc23 * hs2[i] * vexp(2.0 * c.cln * hr[i])
         else:
             for i in range(1, m + 1):
                 hitot = hitot + hi[i]
@@ -386,10 +507,14 @@ def wrtout(hcomp: np.ndarray, hd: np.ndarray, hl: np.ndarray, hp: np.ndarray, hr
             else:
                 rotp = 0.0
                 rotv = 0.0
-                if jenv < m:
+                if jenv < m and accel.USE_NUMBA:
+                    hicz = _wrtout_inertia_nb(hicz, hs2, hr, jenv, m, c.cc23, c.cln)
+                elif jenv < m:
+                    # Vectorized as the loop 441–443 above, from JENV
+                    # (Fortran lines 481–483); the sum stays in order.
                     for k in range(jenv, m + 1):
-                        hicz = hicz + c.cc23 * hs2[k] * math.exp(
-                            2.0 * c.cln * hr[k])
+                        vexp = libmvec.exp if libmvec.vector_loop(jenv, m, k) else math.exp
+                        hicz = hicz + c.cc23 * hs2[k] * vexp(2.0 * c.cln * hr[k])
 
             # The hydrogen shell's location (Fortran lines 487–502).
             _shell_location(lshell, jxbeg, jxmid, jxend, hs1, hr, rl)
@@ -403,19 +528,15 @@ def wrtout(hcomp: np.ndarray, hd: np.ndarray, hl: np.ndarray, hp: np.ndarray, hr
 
             # FORMAT 1499 (E17.8E3, for three-digit exponents) (MCR 12/25)
             # (Fortran lines 557–568).
-            w(itrack, _model_block(model, m, dage, bl, rl, gl, teffl, corem,
-                                   ce.czsurf_m, 17, 8, 3)
-                      + _es([ce.czsurf_r, czsurf_t, czsurf_d, czsurf_p,
-                             czsurf_o], 12, 4)
-                      + _es([tl, dl, pl, beta, eta, hcomp[1, 1], hcomp[2, 1],
-                             hcomp[3, 1]] + list(tlumx[1:6])
-                            + [tlumx[8], tlumx[7], tlumx[6]], 17, 8, 3)
-                      + _es([fl.clsnu, fl.gasnu] + list(fluxtot[1:11]), 10, 3)
-                      + _es(_hcomp_columns(hcomp, m)
-                            + [sjtot, skerot, hitot, hicz, omega[m], omega[1],
-                               rotp, rotv, ovrtrn_mod.taucz,
-                               sss1, sss2, sss3, rrr1, rrr2, rrr3,
-                               ovrtrn_mod.pphot, smass], 17, 8, 3))
+            _write(itrack, "1499", [model, m],
+                   [dage, bl, rl, gl, teffl, corem, ce.czsurf_m]
+                   + [ce.czsurf_r, czsurf_t, czsurf_d, czsurf_p, czsurf_o]
+                   + [tl, dl, pl, beta, eta, hcomp[1, 1], hcomp[2, 1], hcomp[3, 1]] + list(tlumx[1:6])
+                   + [tlumx[8], tlumx[7], tlumx[6]]
+                   + [fl.clsnu, fl.gasnu] + list(fluxtot[1:11])
+                   + _hcomp_columns(hcomp, m)
+                   + [sjtot, skerot, hitot, hicz, omega[m], omega[1], rotp, rotv, ovrtrn_mod.taucz,
+                      sss1, sss2, sss3, rrr1, rrr2, rrr3, ovrtrn_mod.pphot, smass])
         elif n.itrver == 1 or n.itrver == 2:
             # The model, the center and the luminosities (Fortran lines
             # 569–578).
@@ -557,3 +678,35 @@ def _shell_location(lshell, jxbeg, jxmid, jxend, hs1, hr, rl):
         rrr1 = sss1
         rrr2 = sss1
         rrr3 = sss1
+
+
+@accel.njit
+def _wrtout_inertia_nb(total: float, hs2: np.ndarray, hr: np.ndarray, first: int, m: int, cc23: float,
+                       cln: float) -> float:
+    """The moment of inertia of shells first..m without rotation, added to total in the loop's order (Fortran
+    lines 441–443 with first = 1, and 481–483 with first = JENV): gfortran's vectorized loop, libmvec's exp on the
+    vector lanes and the scalar exp on an odd last iteration (libmvec.vector_loop_nb).
+
+    Parameters
+    ----------
+    total : float
+        The sum so far (0).
+    hs2, hr : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+        The shell masses and log r.
+    first, m : int
+        The first and last shells.
+    cc23, cln : float
+        CONSTANTS_MOD's 2/3 and ln 10.
+
+    Returns
+    -------
+    total : float
+        The sum.
+
+    """
+    for i in range(first, m + 1):
+        if libmvec.vector_loop_nb(first, m, i):
+            total = total + cc23 * hs2[i] * libmvec.exp_nb(2.0 * cln * hr[i])
+        else:
+            total = total + cc23 * hs2[i] * math.exp(2.0 * cln * hr[i])
+    return total

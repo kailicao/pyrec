@@ -1,5 +1,16 @@
-"""Python version of setscv.f (YREC 7be4133): the SCV equation-of-state
-table for the envelope's mixture, from the pure H, He and metal tables."""
+"""Python version of setscv.f (YREC 7be4133): the SCV equation-of-state table for the envelope's mixture, from the
+pure H, He, and metal tables.
+
+Functions
+---------
+setscv_three_point : The first of three grid points centered on i, kept inside 1..n.
+setscv : Build scveos_mod's table for the envelope's mixture (plain Python: it runs at setup).
+
+Module variables
+----------------
+qr, ft, ftd, fp, fpd : SAVE'd locals: the interpolation abscissae and weights.
+
+"""
 
 import math
 
@@ -10,7 +21,7 @@ from pyrec import constants_mod
 from pyrec import scveos_mod
 from pyrec.inter3 import inter3
 
-NTS = 63
+NTS = 63  # Temperatures in the SCV tables.
 # DATA: masses of H and He atoms (g), Boltzmann's constant (erg/K).
 CMH = 1.67357e-24
 CMHE = 6.646442e-24
@@ -25,15 +36,17 @@ fpd = np.zeros(4)
 
 
 def setscv() -> None:
-    """Build the envelope mixture's table tablenv in scveos_mod: dU/dT of
-    the pure H and He tables (column 12), the entropy of mixing smix, the
-    mixture's density, d ln rho / d ln T and d ln P, c_P and dU/dT
-    (additive volumes), then their derivatives by three-point Lagrange
-    differentiation (columns 7-12).
+    """Build the envelope mixture's table tablenv in scveos_mod.
+
+    dU/dT of the pure H and He tables (column 12), the entropy of mixing smix, the mixture's density, d ln rho/d ln
+    T and d ln P, c_P and dU/dT (additive volumes), then their derivatives by three-point Lagrange differentiation
+    (columns 7-12).
 
     Translates: setscv.f#SETSCV (7be4133)
 
-    No arguments; works on scveos_mod (and reads comp_mod.xenv, zenv).
+    Notes
+    -----
+    No arguments; works on scveos_mod (tablenv, smix, idtscv, idp) and reads comp_mod.xenv, zenv. Returns nothing.
 
     """
 
@@ -61,12 +74,12 @@ def setscv() -> None:
                 math.exp(c.cln * tablex[i, j, 5]) * tablex[i, j, 9]
                 - math.exp(c.cln * (tablex[i, j, 1] - tablex[i, j, 4]
                                     - tlogx[i]))
-                * tablex[i, j, 7]**2 / tablex[i, j, 8])
+                * (tablex[i, j, 7] * tablex[i, j, 7]) / tablex[i, j, 8])
             tabley[i, j, 12] = (
                 math.exp(c.cln * tabley[i, j, 5]) * tabley[i, j, 9]
                 - math.exp(c.cln * (tabley[i, j, 1] - tabley[i, j, 4]
                                     - tlogx[i]))
-                * tabley[i, j, 7]**2 / tabley[i, j, 8])
+                * (tabley[i, j, 7] * tabley[i, j, 7]) / tabley[i, j, 8])
 
             # Entropy of mixing: number densities of H and He (Fortran
             # lines 51–61).
@@ -123,7 +136,7 @@ def setscv() -> None:
         # Temperature interpolation factors (Fortran lines 100–114).
         tl = tlogx[i]
         t = 10.0**tl
-        s.idtscv = _three_point_start(i, NTS)
+        s.idtscv = setscv_three_point(i, NTS)
         idt = s.idtscv
         for k in range(1, 4):
             qr[k] = c.cln * tlogx[k + idt - 1]
@@ -142,7 +155,7 @@ def setscv() -> None:
 
             # Radiation pressure; P and PL are not used afterwards
             # (Fortran lines 122–126).
-            prad = c.ca3 * (t**2)**2
+            prad = c.ca3 * ((t * t) * (t * t))
             pgas = p
             p = p + prad
             pl = math.log10(p)
@@ -184,10 +197,10 @@ def setscv() -> None:
             # 155–160).
             qcp0 = s0 * qst0 + z * (
                 math.exp(c.cln * tablez[i, j, 7])
-                + pgas * tablez[i, j, 10]**2 / tablez[i, j, 13] / denz / t)
+                + pgas * (tablez[i, j, 10] * tablez[i, j, 10]) / tablez[i, j, 13] / denz / t)
 
             # dU/dT (Fortran lines 161–162).
-            qut = qcp0 - pgas * qdt0**2 / qdp0 / d / t
+            qut = qcp0 - pgas * (qdt0 * qdt0) / qdp0 / d / t
 
             # Store the envelope mixture's table (Fortran lines 163–170).
             tablenv[i, j, 1] = tablex[i, j, 1]
@@ -202,7 +215,7 @@ def setscv() -> None:
     for i in range(1, NTS + 1):
 
         # Temperature interpolation factors (Fortran lines 181–194).
-        s.idtscv = _three_point_start(i, NTS)
+        s.idtscv = setscv_three_point(i, NTS)
         idt = s.idtscv
         for k in range(1, 4):
             qr[k] = c.cln * tlogx[k + idt - 1]
@@ -213,7 +226,7 @@ def setscv() -> None:
         for j in range(1, nptsx[i] + 1):
 
             # Pressure interpolation factors (Fortran lines 196–208).
-            s.idp = _three_point_start(j, nptsx[i])
+            s.idp = setscv_three_point(j, nptsx[i])
             idp = s.idp
             for k in range(1, 4):
                 qr[k] = c.cln * tablenv[i, idp + k - 1, 1]
@@ -271,10 +284,21 @@ def setscv() -> None:
             tablenv[i, j, 12] = qat
 
 
-def _three_point_start(i: int, n: int) -> int:
-    """The first of three grid points centered on i, kept inside 1..n
-    (the IF block the Fortran repeats for IDTSCV and IDP, Fortran lines
-    103–109, 182–188, and 197–203).
+def setscv_three_point(i: int, n: int) -> int:
+    """The first of three grid points centered on i, kept inside 1..n (the IF block the Fortran repeats for IDTSCV
+    and IDP, Fortran lines 103–109, 182–188, and 197–203).
+
+    Parameters
+    ----------
+    i : int
+        The grid point, 1..n.
+    n : int
+        The number of points.
+
+    Returns
+    -------
+    int
+        1 at i = 1, n - 2 at i = n, else i - 1.
 
     """
 

@@ -1,5 +1,19 @@
 """Python version of physic.f (YREC development, 7be4133): the auxiliary
-physics at every shell, and the shear-stability limit on dOmega/dln r."""
+physics at every shell, and the shear-stability limit on dOmega/dln r.
+
+Functions
+---------
+physic : The physics at every shell and the limit (plain Python: two calls in the run).
+
+Constants
+---------
+ATOMWT : The DATA: atomic weights of H, He4, the metals (as C12), and He3.
+
+Variables
+---------
+ksaha, fxion, hf, hold : The Fortran's locals kept between calls (SAVE).
+
+"""
 
 import math
 
@@ -14,14 +28,14 @@ from pyrec import dwmax_mod
 from pyrec import nmlpar_mod
 from pyrec import scrtch_mod
 from pyrec import temp_mod
-from pyrec.eqstat import eqstat
+from pyrec.families import eqstat  # OOP eos: the installed EOS family's plain code
 from pyrec.getopac import getopac
 from pyrec.intrp2 import intrp2
-from pyrec.tpgrad import tpgrad
+from pyrec import families  # OOP convection: the installed convection family (families.py)
 from pyrec.viscos import viscos
 
 # DATA ATOMWT: atomic weights of H, He4, the metals (as C12) and He3.
-atomwt = np.array([0.0, 1.007825, 4.002603, 12.0, 3.01603])
+ATOMWT = np.array([0.0, 1.007825, 4.002603, 12.0, 3.01603])
 
 # PHYSIC has SAVE: its locals are kept between calls. KSAHA, which EQSTAT
 # updates, is never initialized or read here (unused?, see the page).
@@ -41,14 +55,25 @@ def physic(fp: np.ndarray, ft: np.ndarray, hcomp: np.ndarray, hd: np.ndarray, hg
 
     Translates: physic.f#PHYSIC (7be4133)
 
-    Arguments: fp, ft, the rotational distortion factors; the model hcomp
-    [species, shell], hd, hg, hl, hp, hr, hs, ht (arrays, index 0 unused);
-    lc, the convection flags (changed in place); m, the number of shells;
-    teffl, log Teff; cmixl, the mixing length.
+    Sets, in the modules, SDEL, SO, SVEL (scrtch_mod), CP, HAMU, SQDT (temp_mod; THDIF and VISC through VISCOS),
+    QWRMAX (dwmax_mod), and IOVIM (dpmix_mod).
 
-    Returns nothing; sets lc and, in the modules, SDEL, SO, SVEL
-    (scrtch_mod), CP, HAMU, SQDT (temp_mod; THDIF and VISC through VISCOS),
-    QWRMAX (dwmax_mod) and IOVIM (dpmix_mod).
+    Parameters
+    ----------
+    fp, ft : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+        The rotational distortion factors.
+    hcomp : np.ndarray, shape: `(16, JSON + 1)`, dtype: ``float64``
+        The composition, hcomp[species, shell] (index 0 unused).
+    hd, hg, hl, hp, hr, hs, ht : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+        The model: log rho, gravity, L, log P, log r, the mass coordinate, and log T.
+    lc : np.ndarray, shape: `(JSON + 1,)`, dtype: ``bool``
+        Changed in place: the convection flags.
+    m : int
+        The number of shells.
+    teffl : float
+        log Teff.
+    cmixl : float
+        The mixing length.
 
     """
 
@@ -93,7 +118,7 @@ def physic(fp: np.ndarray, ft: np.ndarray, hcomp: np.ndarray, hd: np.ndarray, hg
             lderiv, latmo, ksaha)
         o, ol, qod, qot = getopac(dl, tl, x, z, 0.0, 0.0, 0.0, 0.0, fxion)
         dpmix_mod.iovim = im
-        (dele, delr, qact, qacp, qacr, vel, lconv) = tpgrad(
+        (dele, delr, qact, qacp, qacr, vel, lconv) = families.convection().plain(  # OOP convection
             tl, t, pl, p, d, rl, sl, b, o, qdt, qdp, qot, qod, qcp, 0.0,
             0.0, dela, qdtt, qdtp, qat, qap, 0.0, 0.0, 0.0, qcpt, qcpp,
             0.0, lderiv, False, fpl, ftl, teffl, cmixl)
@@ -109,11 +134,11 @@ def physic(fp: np.ndarray, ft: np.ndarray, hcomp: np.ndarray, hd: np.ndarray, hg
         dfx2 = hcomp[2, im] - comp2_mod.yenv
         dfx3 = hcomp[3, im] - comp_mod.zenv
         dfx4 = hcomp[4, im] - comp2_mod.y3env
-        temp = (comp_mod.amuenv + dfx1 / atomwt[1] + dfx2 / atomwt[2]
-                + dfx3 / atomwt[3] + dfx4 / atomwt[4])
+        temp = (comp_mod.amuenv + dfx1 / ATOMWT[1] + dfx2 / ATOMWT[2]
+                + dfx3 / ATOMWT[3] + dfx4 / ATOMWT[4])
         amu2 = 1.0 / temp
-        temp = (hcomp[1, im] / atomwt[1]
-                + 2.0 * (hcomp[4, im] / atomwt[4] + hcomp[2, im] / atomwt[2])
+        temp = (hcomp[1, im] / ATOMWT[1]
+                + 2.0 * (hcomp[4, im] / ATOMWT[4] + hcomp[2, im] / ATOMWT[2])
                 + 0.5 * hcomp[3, im])
         emu2 = 1.0 / temp
         temp_mod.hamu[im] = amu2 * emu2 / (amu2 + emu2)
@@ -164,7 +189,7 @@ def physic(fp: np.ndarray, ft: np.ndarray, hcomp: np.ndarray, hd: np.ndarray, hg
                   + sdel[3, k + 2] * hf[3] + sdel[3, k + 3] * hf[4])
         gmid = (hg[k] * hf[1] + hg[k + 1] * hf[2] + hg[k + 2] * hf[3]
                 + hg[k + 3] * hf[4])
-        temp = math.exp(c.cln * (dmid - pmid)) * (delamd - delmid) * gmid**2
+        temp = math.exp(c.cln * (dmid - pmid)) * (delamd - delmid) * (gmid * gmid)
         if temp > 0.0:
             qwrmax[im] = 2.0 * math.sqrt(temp)
         else:

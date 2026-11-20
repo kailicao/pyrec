@@ -6,6 +6,28 @@ Translates: envstruct_mod.f#ENVSTRUCT_MOD (7be4133)
 Routines that USE ENVSTRUCT_MOD import this module and write
 ``envstruct_mod.<name>``. Filled by envint (point 1 at the bottom after it
 reverses them); shifted by getnewenv and starin.
+
+Variables
+---------
+envp : log P
+envt : log T
+envs : log(m/M)
+envd : log rho
+envr : log r
+envx : X
+envz : Z
+lcenv : convective point
+edels : the three gradients, edels[k, j]
+evels : convective velocity
+ebetas : beta
+egam1 : Gamma_1
+eqcp : thermodynamic derivative QQCP
+efxions : ionization fractions, efxions[k, j]
+envo : opacity
+envl : luminosity
+eqdt : thermodynamic derivative QQDT
+numenv : number of stored points
+
 """
 
 import numpy as np

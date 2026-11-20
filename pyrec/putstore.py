@@ -14,7 +14,7 @@ from pyrec import scrtch_mod
 from pyrec import sound_mod
 from pyrec import temp2_mod
 from pyrec.pindex import pindex
-from pyrec.stitch import stitch
+from pyrec import families  # OOP atmosphere: stitch split (families.stitch)
 from pyrec.wrtmil import wrtmil
 from pyrec.wrtmod import wrtmod
 
@@ -57,6 +57,36 @@ _FMT55 = (
     '      V_GSF      V_SS       VTOT   \n')
 
 
+def _e0p(v: float, w: int, d: int) -> str:
+    """Fortran's Ew.d edit descriptor under the default scale factor 0P (the
+    0.ddd form), as gfortran writes it.
+
+    Parameters
+    ----------
+    v : float
+        The value.
+    w, d : int
+        The field's width and the digits after the point.
+
+    Returns
+    -------
+    str
+        The field, right-justified to w characters: the leading 0 dropped
+        where the field is too narrow for it, the E dropped for an exponent
+        beyond 99, and '*' * w if it still does not fit (checked against
+        gfortran 13.3.0 on 48,204 fields, Nov 15, 2026).
+    """
+    m, x = f"{v:.{d - 1}E}".split('E')
+    sign = '-' if m.startswith('-') else ''
+    digits = m.lstrip('-').replace('.', '')
+    x = 0 if v == 0 else int(x) + 1
+    exp = f"E{x:+03d}" if abs(x) <= 99 else f"{x:+04d}"
+    text = f"{sign}0.{digits}{exp}"
+    if len(text) > w:
+        text = f"{sign}.{digits}{exp}"
+    return text.rjust(w) if len(text) <= w and abs(x) <= 999 else '*' * w
+
+
 def _l(flag):
     """Fortran's L1."""
 
@@ -73,7 +103,8 @@ def _flags_line(jcore, jenv, cmixl, eos, alok, hik, compmix):
                 n.lexcom, n.ldify, n.ldifz, n.lsemic, n.lovstc, n.lovste,
                 n.lovstm, n.lrot, n.linstb, n.ljdot0, n.ldisk))
             + f"{n.tdisk:18.10E}{n.pdisk:18.10E}{n.wmax:18.10E} "
-            + "".join(_l(v) + " " for v in (
+            # The last 1X writes nothing: no item follows it in the record.
+            + " ".join(_l(v) for v in (
                 n.lstore, n.lstatm, n.lstenv, n.lstmod, n.lstphys,
                 n.lstrot)))
 
@@ -157,7 +188,7 @@ def putstore(hcomp: np.ndarray, hd: np.ndarray, hl: np.ndarray, hp: np.ndarray, 
                 jcore, jenv, cmixl, eos, alok, hik, compmix))
             iounits_mod.write(istor, _FMT1014)
             ccout_mod.lphhd = False   # the physics header only once
-        stitch(hcomp, hr, hp, hd, hs, ht, hl, hs1, omega, eta2, hi, r0, hjm,
+        families.stitch()(hcomp, hr, hp, hd, hs, ht, hl, hs1, omega, eta2, hi, r0, hjm,  # OOP atmosphere
                fp, ft, teffl, hstot, bl, m, lc, model, cmixl)
         return
 
@@ -220,7 +251,7 @@ def putstore(hcomp: np.ndarray, hd: np.ndarray, hl: np.ndarray, hp: np.ndarray, 
                     f"{hl[i]:24.16E}{hp[i]:18.14f} {ht[i]:18.14f} "
                     f"{hd[i]:18.14f}{omega[i]:24.16E} {_l(lc[i])}"
                     + "".join(f"{hcomp[j, i]:12.9f}" for j in range(1, 4))
-                    + "".join(f"{hcomp[j, i]:16.8E}" for j in range(4, 16))
+                    + "".join(_e0p(hcomp[j, i], 16, 8) for j in range(4, 16))
                     + "  ")
 
             # Additional physics (FORMAT 63) (Fortran lines 304–316).
@@ -239,14 +270,14 @@ def putstore(hcomp: np.ndarray, hd: np.ndarray, hl: np.ndarray, hp: np.ndarray, 
                      f"{vals[3]:12.4E}{vals[4]:12.4E}{vals[5]:12.4E}"
                      f"{vals[6]:9.5f}"
                      + "".join(f" {v:9.5f}" for v in vals[7:12])
-                     + "".join(f"{v:12.4E}" for v in vals[12:17])
-                     + "".join(f"{v:13.5E}" for v in vals[17:20]))
+                     + "".join(_e0p(v, 12, 4) for v in vals[12:17])
+                     + "".join(_e0p(v, 13, 5) for v in vals[17:20]))
 
             # Additional rotation info (FORMAT 64) (Fortran lines 317–328).
             if n.lstrot and n.lrot:
                 fm = math.exp(c.cln * hs[i])
-                duma = c.cc13 * omega[i]**2 / (cg * fm) * 5.0 / (2.0 + eta2[i])
-                a = duma * r0[i]**3
+                duma = c.cc13 * (omega[i] * omega[i]) / (cg * fm) * 5.0 / (2.0 + eta2[i])
+                a = duma * ((r0[i] * r0[i]) * r0[i])
                 rpoleq = (1.0 - a) / (1.0 + 0.5 * a)
                 vtot = t2.ves[i] + t2.vgsf[i] + t2.vss[i]
                 rot = [a, rpoleq, fp[i], ft[i], hjm[i], hi[i],
@@ -254,8 +285,8 @@ def putstore(hcomp: np.ndarray, hd: np.ndarray, hl: np.ndarray, hp: np.ndarray, 
                        vtot]
             else:
                 rot = [0.0] * 11
-            line += ("".join(f"{v:14.6E}" for v in rot[:7])
-                     + "".join(f"{v:11.3E}" for v in rot[7:]))
+            line += ("".join(_e0p(v, 14, 6) for v in rot[:7])
+                     + "".join(_e0p(v, 11, 3) for v in rot[7:]))
             iounits_mod.write(istor, line)
 
     # The envelope and atmosphere (Fortran lines 340–349).

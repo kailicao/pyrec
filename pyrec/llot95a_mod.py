@@ -5,6 +5,17 @@ Translates: llot95a_mod.f#LLOT95A_MOD (7be4133)
 
 Routines that USE LLOT95A_MOD import this module and write
 ``llot95a_mod.<name>``. Arrays keep Fortran's index order, index 0 unused.
+
+Variables
+---------
+tgr : log T grid (ll95tbl)
+xxg : X values of the tables (initializer)
+r0gr : log R grid (ll95tbl)
+zzg : Z values of the tables (initializer)
+cappa2 : log kappa, every table (ll95tbl)
+numxm : number of X tables per Z (initializer; read nowhere)
+nz : offset of each Z's tables in cappa2's first index (initializer)
+
 """
 
 import numpy as np

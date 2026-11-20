@@ -8,6 +8,30 @@ Module-level names, as in the Fortran module, in lower case. Routines that
 USE PULSE2_MOD import this module and write ``pulse2_mod.<name>``.
 Set by qenv and qatm, read by envint. coefft also writes qp, qt and qtl,
 which are its own working variables in the Fortran (see the page).
+
+Variables
+---------
+qqdp : dln rho / dln P
+qqed : energy generation's derivatives (set to 0)
+qqet
+qqod : opacity's derivatives in rho and T
+qqot
+qdel : nabla
+qdela : nabla_ad
+qqcp : c_P
+qrmu
+qtl : log T
+qpl : log P
+qdl : log rho
+qo : opacity
+qol : log opacity (read nowhere: unused?)
+qt : T
+qp : P
+qqdt : dln rho / dln T
+qemu
+qd : rho
+qfs : set to 1 by envint and qenv
+
 """
 
 # The current point's physics (Fortran lines 24–43).

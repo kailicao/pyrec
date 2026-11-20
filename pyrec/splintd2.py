@@ -1,8 +1,17 @@
 """Python version of splintd2.f (YREC 7be4133): cubic-spline interpolation at
-one point, with arrays of the fixed size JSON (SPLINT's algorithm)."""
+one point, with arrays of the fixed size JSON (Numerical Recipes' SPLINT).
 
-from pyrec import iounits_mod
+Functions
+---------
+splintd2 : The value at one point (the routine; its kernel when accel.USE_NUMBA).
+_splintd2_nb : splintd2's Numba kernel, the same operations compiled, with a status for the stop.
+
+"""
+
 import numpy as np
+
+from pyrec import accel
+from pyrec import iounits_mod
 
 
 def splintd2(xa: np.ndarray, ya: np.ndarray, n: int, y2a: np.ndarray, x: float, y: float, klo: int,
@@ -13,11 +22,32 @@ def splintd2(xa: np.ndarray, ya: np.ndarray, n: int, y2a: np.ndarray, x: float, 
 
     Translates: splintd2.f#SPLINTD2 (7be4133)
 
-    Arguments: xa[1..n] (increasing), ya[1..n]; n (at most JSON);
-    y2a[1..n]; x; y, klo and khi, set only (klo and khi are reset on
-    entry). Returns (y, klo, khi), with klo, khi the bracketing indices.
+    Parameters
+    ----------
+    xa, ya : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+        The table xa[1..n] (increasing), ya[1..n].
+    n : int
+        The number of points (at most JSON).
+    y2a : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+        The second derivatives y2a[1..n], from SPLINC.
+    x : float
+        The abscissa.
+    y, klo, khi : float, int, int
+        Set only (klo and khi are reset on entry).
+
+    Returns
+    -------
+    y : float
+        The spline's value at x.
+    klo, khi : int
+        The bracketing indices.
 
     """
+    if accel.USE_NUMBA:
+        r = _splintd2_nb(xa, ya, n, y2a, x)
+        if r[3] == 0:
+            return r[0], r[1], r[2]
+        # Two abscissas coincide: the plain code writes the message and stops.
 
     # Bisection for the bracketing interval (Fortran lines 33–43).
     klo = 1
@@ -42,5 +72,30 @@ def splintd2(xa: np.ndarray, ya: np.ndarray, n: int, y2a: np.ndarray, x: float, 
     a = (xa[khi] - x) / h
     b = (x - xa[klo]) / h
     y = (a * ya[klo] + b * ya[khi]
-         + ((a ** 3 - a) * y2a[klo] + (b ** 3 - b) * y2a[khi]) * (h ** 2) / 6.0)
+         + (((a * a) * a - a) * y2a[klo] + ((b * b) * b - b) * y2a[khi]) * (h * h) / 6.0)
     return y, klo, khi
+
+
+@accel.njit(_nrt=False)
+def _splintd2_nb(xa: np.ndarray, ya: np.ndarray, n: int, y2a: np.ndarray, x: float) -> tuple[float, int, int, int]:
+    """splintd2's kernel: the same operations, compiled; arguments as splintd2's. Returns (y, klo, khi, status):
+    status 1 where two abscissas coincide (the plain code's message and stop)."""
+    # Bisection for the bracketing interval (Fortran lines 33–43).
+    klo = 1
+    khi = n
+    while khi - klo > 1:
+        k = (khi + klo) // 2
+        if xa[k] > x:
+            khi = k
+        else:
+            klo = k
+    # Two abscissas coincide: the status (Fortran lines 44–53).
+    h = xa[khi] - xa[klo]
+    if h == 0.0:
+        return 0.0, klo, khi, 1
+    # The cubic spline's value (Fortran lines 54–57).
+    a = (xa[khi] - x) / h
+    b = (x - xa[klo]) / h
+    y = (a * ya[klo] + b * ya[khi]
+         + (((a * a) * a - a) * y2a[klo] + ((b * b) * b - b) * y2a[khi]) * (h * h) / 6.0)
+    return y, klo, khi, 0

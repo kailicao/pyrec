@@ -1,14 +1,37 @@
 """Python version of mix.f (YREC 7be4133): the composition over one time
-step (burning, mixing, semiconvection, settling, deuterium)."""
+step (burning, mixing, semiconvection, settling, deuterium).
+
+Functions
+---------
+mix_zone_line : The line of format 110 (the mixed zones), as gfortran writes it.
+mix_zones_mean : Each convection zone mixed to its mass-weighted mean (DO 100).
+mix_clean : The abundances clipped to [0, 1], Z and Y renormalized (DO 180).
+mix_burn : The burning rates and the implicit or explicit burning over the zones (Fortran lines 173–351).
+mix_dburn : Deuterium burning over the zones (Fortran lines 481–505).
+mix : The composition over one step (the routine).
+
+`mix_burn` and `mix_dburn` run as one compiled chain each when accel.USE_NUMBA (`_mix_burn_nb`, calling the kernels
+of rates, deutrate, kemcom with simeqc, and eqburn; `_mix_dburn_nb`, calling dburn's), so that a call of mix costs
+two kernel calls instead of a Python call for every shell (rates, deutrate) and zone (kemcom, eqburn, dburn).
+
+"""
 
 import math
 
 import numpy as np
 
+from pyrec import accel
 from pyrec import constants_mod
 from pyrec import deuter_mod
+from pyrec import dburn as dburn_m
+from pyrec import deutrate as deutrate_m
+from pyrec import eqburn as eqburn_m
+from pyrec import kemcom as kemcom_m
+from pyrec import rates as rates_m
 from pyrec import dimensions_mod
+from pyrec import families  # OOP netcomp: the stage families
 from pyrec import iounits_mod
+from pyrec import libmvec
 from pyrec import nmlpar_mod
 from pyrec.convec import convec
 from pyrec.dburn import dburn
@@ -45,6 +68,95 @@ mrzone = np.zeros((14, 3), dtype=int)
 lcc = np.zeros(JSON + 1, dtype=bool)
 
 
+# --- Utilities (each routine its own copies) --------------------------------------------------------------------
+
+
+def mix_zone_line(mxzone: np.ndarray, nzone: int) -> str:
+    """FORMAT(' ZONES MIXED IN ORDER--',12('(',I5,',',I5,') ')) for zones 1..nzone (Fortran lines 401–402).
+
+    gfortran writes a group's character edits up to its next data edit descriptor: with fewer than 12 zones, the
+    line ends in the next group's '(' (a format's processing stops only at a data edit descriptor, as oversh.py's
+    zone lines). MXZONE has 12 rows, so the format never reverts to a second record.
+
+    Parameters
+    ----------
+    mxzone : np.ndarray, shape: `(13, 3)`, dtype: ``int``
+        The zones' first and last shells (index 0 unused).
+    nzone : int
+        The number of zones, 1-12.
+
+    Returns
+    -------
+    str
+        The line, without its newline.
+
+    """
+    line = " ZONES MIXED IN ORDER--" + "".join(f"({mxzone[i, 1]:5d},{mxzone[i, 2]:5d}) " for i in range(1, nzone + 1))
+    if nzone % 12:
+        line += "("
+    return line
+
+
+def mix_zones_mean(hcomp: np.ndarray, hs2: np.ndarray, mxzone: np.ndarray, nzone: int, nspec: int,
+                   xsum: np.ndarray) -> None:
+    """Mix each convection zone (shells I1..I2) to its mass-weighted mean (DO 100, Fortran lines 369–397).
+
+    Parameters
+    ----------
+    hcomp : np.ndarray, shape: `(16, JSON + 1)`, dtype: ``float64``
+        The abundances, species 1..nspec set in place over each zone.
+    hs2 : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+        The shell masses.
+    mxzone : np.ndarray, shape: `(13, 3)`, dtype: ``int``
+        The zones' first and last shells.
+    nzone, nspec : int
+        The numbers of zones and of species.
+    xsum : np.ndarray, shape: `(16,)`, dtype: ``float64``
+        Work array (mix's SAVE'd XSUM), set in place.
+
+    """
+    for j in range(1, nzone + 1):  # DO 100
+        i1 = mxzone[j, 1]
+        i2 = mxzone[j, 2]
+        if i1 != 1 and i1 >= i2:
+            continue
+        wtsum = 0.0
+        for i in range(1, nspec + 1):
+            xsum[i] = 0.0
+        for jj in range(i1, i2 + 1):
+            wtsum = wtsum + hs2[jj]
+            for i in range(1, nspec + 1):
+                xsum[i] = xsum[i] + hcomp[i, jj] * hs2[jj]
+        for i in range(1, nspec + 1):
+            xsum[i] = xsum[i] / wtsum
+        for jj in range(i1, i2 + 1):
+            for i in range(1, nspec + 1):
+                hcomp[i, jj] = xsum[i]
+
+
+def mix_clean(hcomp: np.ndarray, m: int, nspec: int) -> None:
+    """Clip the abundances to [0, 1], cap Z at 1 - X - 3He, and set Y to the rest (DO 180, Fortran lines 468–475).
+
+    Parameters
+    ----------
+    hcomp : np.ndarray, shape: `(16, JSON + 1)`, dtype: ``float64``
+        The abundances, set in place for shells 1..m.
+    m, nspec : int
+        The numbers of shells and of species.
+
+    """
+    for i in range(1, m + 1):  # DO 180
+        for j in range(1, nspec + 1):
+            hcomp[j, i] = max(hcomp[j, i], 0.0)
+            hcomp[j, i] = min(hcomp[j, i], 1.0)
+        hcomp[3, i] = min(hcomp[3, i], 1.0 - hcomp[1, i] - hcomp[4, i])
+        hcomp[2, i] = 1.0 - hcomp[1, i] - hcomp[3, i] - hcomp[4, i]
+
+
+_mix_zones_mean_nb = accel.njit(mix_zones_mean, _nrt=False)
+_mix_clean_nb = accel.njit(mix_clean, _nrt=False)
+
+
 def mix(delts: float, hcomp: np.ndarray, hd: np.ndarray, hl: np.ndarray, hp: np.ndarray, hr: np.ndarray, hs: np.ndarray,
         hs1: np.ndarray, hs2: np.ndarray, hstot: float, ht: np.ndarray, itlvl: int, lc: np.ndarray, m: int,
         ddage: float, jcore: int, jenv: int, mxzone: np.ndarray, mxzon0: np.ndarray, teffl: float,
@@ -71,7 +183,6 @@ def mix(delts: float, hcomp: np.ndarray, hd: np.ndarray, hl: np.ndarray, hp: np.
 
     c = constants_mod
     nml = nmlpar_mod
-    drate = deuter_mod.drate
 
     # NSPEC: the number of species tracked (Fortran lines 115–120).
     if nml.lexcom:
@@ -98,13 +209,153 @@ def mix(delts: float, hcomp: np.ndarray, hd: np.ndarray, hl: np.ndarray, hp: np.
         # A variant using a fraction of the peak luminosity is commented out in
         # the Fortran (MHP 1/95).
     else:
-        for j in range(1, m + 1):
-            lcc[j] = lc[j]
+        lcc[1:m + 1] = lc[1:m + 1]  # (a copy, as the Fortran's loop)
 
     # Convection zones with and without overshoot (Fortran lines 170–171).
     jcore, jenv, nrzone, nzone, nzone0 = convec(
         hcomp, hd, hp, hr, hs, ht, lcc, m, mrzone, mxzone, mxzon0,
         jcore, jenv, 0, 0, 0)
+
+    # Burning rates and burning (Fortran lines 173–351).
+    _net = families.stage("network")  # OOP netcomp: the network family's burn, on a State-like view
+    _net.burn(families.view(composition=hcomp, log_density=hd, log_temperature=ht, mass_between_centers=hs2,
+                            n_shells=m, n_radiative_zones=nrzone, radiative_zones=mrzone, n_mixed_zones=nzone,
+                            mixed_zones=mxzone), None, delts, level=itlvl)
+
+    # Semiconvection, if applicable (Fortran lines 353–359).
+    if nml.lsemic:
+        if itlvl > 1:
+            nzone = sconvec(delts, hcomp, hd, hl, hp, hr, hs, ht, m, mxzone,
+                            nzone, teffl, cmixl)
+
+    # Mix each convection zone (shells I1..I2) to its mass-weighted mean
+    # (Fortran lines 360–398).
+    if nml.lsemic or itlvl == 1:
+        (_mix_zones_mean_nb if accel.USE_NUMBA else mix_zones_mean)(hcomp, hs2, mxzone, nzone, nspec, xsum)
+
+    # The mixed regions (Fortran lines 399–403).
+    if nzone >= 1:
+        iounits_mod.write(iounits_mod.ishort, mix_zone_line(mxzone, nzone))  # format 110
+
+    # Microscopic diffusion (Bahcall and Loeb) (MHP 12/89) (Fortran lines
+    # 405–465).
+    if nml.ldify:  # OOP netcomp: the diffusion family, on a State-like view
+        families.stage("diffusion")(families.view(
+            composition=hcomp, log_density=hd, log_pressure=hp, log_radius=hr, log_mass=hs, shell_mass=hs1,
+            log_total_mass=hstot, log_temperature=ht, convective=lc, n_shells=m, envelope_base_shell=jenv), None, delts)
+
+    # Clean up small anomalies (negative abundances ...) (Fortran lines
+    # 466–475).
+    (_mix_clean_nb if accel.USE_NUMBA else mix_clean)(hcomp, m, nspec)
+
+    # Reset JENV, JCORE for deep mixing, with the true flags (MHP 1/95)
+    # (Fortran lines 476–480).
+    if nml.dpenv < 1.0 and itlvl > 1:
+        jcore, jenv, nrzone, nzone, nzone0 = convec(
+            hcomp, hd, hp, hr, hs, ht, lc, m, mrzone, mxzone, mxzon0,
+            jcore, jenv, nrzone, nzone, nzone0)
+
+    # Deuterium burning (MHP 5/02) (Fortran lines 481–505).
+    if nml.lexcom:
+        _net.burn_deuterium(families.view(  # OOP netcomp: the network family's deuterium burning
+            composition=hcomp, log_temperature=ht, mass_between_centers=hs2, n_shells=m, n_radiative_zones=nrzone,
+            radiative_zones=mrzone, n_mixed_zones=nzone, mixed_zones=mxzone), None, delts)
+
+    return ddage, jcore, jenv
+
+
+def _settle(delts: float, hcomp: np.ndarray, hd: np.ndarray, hp: np.ndarray, hr: np.ndarray, hs: np.ndarray,
+            hs1: np.ndarray, hstot: float, ht: np.ndarray, lc: np.ndarray, m: int, jenv: int) -> None:
+    # The IF(LDIFY) block, labels 130-170: gravitational settling in
+    # NSTEP substeps limited by the helium settling time at the outer
+    # boundary. Reads the module-level LCC.
+    c = constants_mod
+    nml = nmlpar_mod
+
+    # Settling off below XMIN (Fortran lines 413–416).
+    # Question (see the page): settling stops for good below XMIN.
+    if hcomp[1, 1] < nml.xmin:
+        nml.ldify = False
+        return  # GOTO 170
+
+    # Fortran lines 417–420. DO 130 is vectorized: EXP is libmvec's vector
+    # exp but on an odd last iteration (Fortran line 419).
+    stot = math.exp(c.cln * hstot)
+    for i in range(1, m + 1):  # DO 130: d ln P/dr = -G m rho / (r^2 P)
+        vexp = libmvec.exp if libmvec.vector_loop(1, m, i) else math.exp
+        hqpr[i] = -vexp(c.cln * (hd[i] + c.cgl + hs[i] - 2.0 * hr[i]
+                                 - hp[i]))
+
+    # The outer boundary: the surface convection zone, or the first point
+    # (inward from JENV) where Y exceeds YMIN (Fortran lines 421–438).
+    # Question (see the page): YMIN as the documentation describes it.
+    if not lc[m]:
+        # A warning only (DBG 2/92).
+        iounits_mod.write(iounits_mod.ishort,
+                          " NO SURFACE CZ - DIFFUSION NOT MEANINGFUL")
+        return
+    for j in range(jenv, 0, -1):  # DO 140
+        if hcomp[2, j] > nml.ymin:
+            break  # GOTO 150
+    else:
+        return  # Y < YMIN for the whole star
+
+    # FM: the mass fraction above the outer point; TSCALE: the helium
+    # settling time there (Michaud et al. 1984) (Fortran lines 440–454).
+    # Question (see the page): the substep bound.
+    fm = (stot - hs1[j]) / stot
+    tscale = 4.348e21 * c.csecyr * fm / math.exp(c.cln * 1.5 * ht[j])
+    dtmax = nml.dt_gs * tscale
+    nstep = int(delts / dtmax)
+    if math.fmod(delts, dtmax) != 0.0 or nstep == 0:
+        nstep = nstep + 1
+    dt = delts / float(nstep)
+
+    # The substeps (Fortran lines 455–463).
+    # Question (see the page): LCC, not the mixed-zone flags.
+    for ns in range(1, nstep + 1):  # DO 160
+        if nml.lnewdif:
+            microdiff(dt, hcomp, hqpr, hr, hd, hs1, ht, lcc, m, stot)
+        else:
+            grsett(dt, hcomp, hqpr, hr, hd, hs1, ht, lcc, m, stot)
+
+
+def mix_burn(hcomp: np.ndarray, hd: np.ndarray, ht: np.ndarray, hs2: np.ndarray, m: int, itlvl: int, ddage: float,
+             nrzone: int, nzone: int, mxzone: np.ndarray) -> None:
+    """The burning rates at every shell above TCUT(1) and the burning over the radiative shells and the convection
+    zones: implicit (KEMCOM), or explicit at itlvl = 1 (EQBURN) (Fortran lines 173–351).
+
+    Parameters
+    ----------
+    hcomp : np.ndarray, shape: `(16, JSON + 1)`, dtype: ``float64``
+        The abundances, updated in place.
+    hd, ht, hs2 : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+        log10 rho, log10 T, and the shell masses.
+    m, itlvl : int
+        The number of shells and the iteration level.
+    ddage : float
+        The step (years).
+    nrzone, nzone : int
+        The numbers of radiative zones (mix's module array mrzone) and of convection zones.
+    mxzone : np.ndarray, shape: `(13, 3)`, dtype: ``int``
+        The convection zones' first and last shells.
+
+    Sets mix's rate arrays (hr1 ... hf2), deuter_mod.drate (and drate0 at itlvl = 1), and kemcom's and eqburn's work
+    arrays, as the routines they call.
+
+    """
+    if accel.USE_NUMBA:
+        st, ibegin, iend = _mix_burn_nb(hcomp, hd, ht, hs2, m, itlvl, ddage, nrzone, nzone, mrzone, mxzone,
+                                         *_burn_args())
+        if st != 0:
+            # KEMCOM's kernel did not converge (or SIMEQC met a zero pivot) for this zone: the plain call writes
+            # the message and stops the run, from the same state (everything before it done as the plain code).
+            kemcom(ht, ibegin, iend, hr1, hr2, hr3, hr4, hr5, hr6, hr7, hr8, hr10, hr11, hr12, hf1, hs2, hcomp, ddage)
+            raise RuntimeError(f"mix: kemcom's kernel stopped at shells {ibegin}-{iend}; its plain code did not")
+        rates_m.state_out(_rates_ssv)
+        return
+    nml = nmlpar_mod
+    drate = deuter_mod.drate
 
     # Burning rates (HR1 - HR13, HF1, HF2), down to the cutoff TCUT(1)
     # (Fortran lines 173–237).
@@ -207,133 +458,244 @@ def mix(delts: float, hcomp: np.ndarray, hd: np.ndarray, hl: np.ndarray, hp: np.
                     hcomp[5, i] = xc12
                     hcomp[9, i] = xo16
 
-    # Semiconvection, if applicable (Fortran lines 353–359).
-    if nml.lsemic:
-        if itlvl > 1:
-            nzone = sconvec(delts, hcomp, hd, hl, hp, hr, hs, ht, m, mxzone,
-                            nzone, teffl, cmixl)
 
-    # Mix each convection zone (shells I1..I2) to its mass-weighted mean
-    # (Fortran lines 360–398).
-    if nml.lsemic or itlvl == 1:
-        for j in range(1, nzone + 1):  # DO 100
-            i1 = mxzone[j, 1]
-            i2 = mxzone[j, 2]
-            if i1 != 1 and i1 >= i2:
-                continue
-            wtsum = 0.0
-            for i in range(1, nspec + 1):
-                xsum[i] = 0.0
-            for jj in range(i1, i2 + 1):
-                wtsum = wtsum + hs2[jj]
-                for i in range(1, nspec + 1):
-                    xsum[i] = xsum[i] + hcomp[i, jj] * hs2[jj]
-            for i in range(1, nspec + 1):
-                xsum[i] = xsum[i] / wtsum
-            for jj in range(i1, i2 + 1):
-                for i in range(1, nspec + 1):
-                    hcomp[i, jj] = xsum[i]
+def mix_dburn(hcomp: np.ndarray, ht: np.ndarray, hs2: np.ndarray, m: int, ddage: float, nrzone: int, nzone: int,
+              mxzone: np.ndarray) -> None:
+    """Deuterium burning over the radiative shells above TCUT(1) and the convection zones (Fortran lines 481–505).
 
-    # The mixed regions (Fortran lines 399–403).
-    if nzone >= 1:
-        zones = "".join(f"({mxzone[i, 1]:5d},{mxzone[i, 2]:5d}) "
-                        for i in range(1, nzone + 1))
-        iounits_mod.write(iounits_mod.ishort,
-                          " ZONES MIXED IN ORDER--" + zones)  # format 110
+    Parameters
+    ----------
+    hcomp : np.ndarray, shape: `(16, JSON + 1)`, dtype: ``float64``
+        The abundances; H, 3He, and D updated in place.
+    ht, hs2 : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+        log10 T and the shell masses.
+    m : int
+        The number of shells.
+    ddage : float
+        The step (years).
+    nrzone, nzone : int
+        The numbers of radiative zones (mix's module array mrzone) and of convection zones.
+    mxzone : np.ndarray, shape: `(13, 3)`, dtype: ``int``
+        The convection zones' first and last shells.
 
-    # Microscopic diffusion (Bahcall and Loeb) (MHP 12/89) (Fortran lines
-    # 405–465).
-    if nml.ldify:
-        _settle(delts, hcomp, hd, hp, hr, hs, hs1, hstot, ht, lc, m, jenv)
-
-    # Clean up small anomalies (negative abundances ...) (Fortran lines
-    # 466–475).
-    for i in range(1, m + 1):  # DO 180
-        for j in range(1, nspec + 1):
-            hcomp[j, i] = max(hcomp[j, i], 0.0)
-            hcomp[j, i] = min(hcomp[j, i], 1.0)
-        hcomp[3, i] = min(hcomp[3, i], 1.0 - hcomp[1, i] - hcomp[4, i])
-        hcomp[2, i] = 1.0 - hcomp[1, i] - hcomp[3, i] - hcomp[4, i]
-
-    # Reset JENV, JCORE for deep mixing, with the true flags (MHP 1/95)
-    # (Fortran lines 476–480).
-    if nml.dpenv < 1.0 and itlvl > 1:
-        jcore, jenv, nrzone, nzone, nzone0 = convec(
-            hcomp, hd, hp, hr, hs, ht, lc, m, mrzone, mxzone, mxzon0,
-            jcore, jenv, nrzone, nzone, nzone0)
-
-    # Deuterium burning (MHP 5/02) (Fortran lines 481–505).
+    """
+    if accel.USE_NUMBA:
+        _mix_dburn_nb(hcomp, ht, hs2, m, ddage, nrzone, nzone, mrzone, mxzone, nmlpar_mod.tcut,
+                      *dburn_m.kernel_args())
+        return
+    nml = nmlpar_mod
+    # Fortran lines 481–505.
     # Question (see the page): the units of DRATE.
-    if nml.lexcom:
+    dt = ddage * 1.0e-9
+    done = False
+    for k in range(1, nrzone + 1):
+        for j in range(mrzone[k, 1], mrzone[k, 2] + 1):
+            if ht[j] <= nml.tcut[1]:
+                done = True  # GOTO 190
+                break
+            ibegin = j
+            iend = j
+            dburn(ibegin, iend, m, hs2, hcomp, dt)
+        if done:
+            break
+    for k in range(1, nzone + 1):
+        ibegin = mxzone[k, 1]
+        iend = mxzone[k, 2]
+        dburn(ibegin, iend, m, hs2, hcomp, dt)
+
+
+_rates_ssv = np.zeros(2, dtype=np.float64)  # rates's SAVE'd F1, F3 for the chain (rates_m.state_in/state_out).
+
+
+def _burn_args() -> tuple:
+    """The arrays and module variables `_mix_burn_nb` takes after mrzone, mxzone, in its order.
+
+    Returns
+    -------
+    tuple
+        mix's rate arrays hr1 ... hr13, hf1, hf2; rates's SAVE'd F1, F3 and its module variables
+        (rates.kernel_args()); deutrate's (deutrate.kernel_args()); kemcom's (kemcom.kernel_args()); eqburn's work
+        arrays xsum, gr; nmlpar_mod.lmdot (bool), dmdt0 (float), compacc (array).
+
+    """
+    ssv = rates_m.state_in()
+    _rates_ssv[:] = ssv
+    nml = nmlpar_mod
+    return (hr1, hr2, hr3, hr4, hr5, hr6, hr7, hr8, hr9, hr10, hr11, hr12, hr13, hf1, hf2, _rates_ssv,
+            *rates_m.kernel_args(), *deutrate_m.kernel_args(), *kemcom_m.kernel_args(), eqburn_m.xsum, eqburn_m.gr,
+            bool(nml.lmdot), nml.dmdt0, nml.compacc)
+
+
+@accel.njit(_nrt=False)
+def _mix_burn_nb(hcomp, hd, ht, hs2, m, itlvl, ddage, nrzone, nzone, mrzone, mxzone,
+                 hr1, hr2, hr3, hr4, hr5, hr6, hr7, hr8, hr9, hr10, hr11, hr12, hr13, hf1, hf2, rssv,
+                 qqs0ee, qs0e, sstandard, tcut, cc13, cc23, cln, fc12, fo16, weakscreening, rwk,
+                 drate, drate0, jcz, taucz, cln_d, cc13_d, cavog,
+                 hcompp, ka, kw, kxsum, kgr, kx0, ktcut, cmin, abstol, reltol, kemmax,
+                 exsum, egr, lmdot, dmdt0, compacc) -> tuple:
+    """mix_burn's chain: its plain code's operations, compiled, calling the kernels of rates, deutrate, kemcom (with
+    simeqc's), and eqburn.
+
+    Parameters
+    ----------
+    hcomp, hd, ht, hs2, m, itlvl, ddage, nrzone, nzone : as mix_burn
+        The model, the step, and the zone counts.
+    mrzone, mxzone : np.ndarray, shapes: `(14, 3)`, `(13, 3)`, dtype: ``int``
+        The radiative and convection zones.
+    hr1 ... hr13, hf1, hf2 : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+        mix's rate arrays, set in place.
+    rssv : np.ndarray, shape: `(2,)`, dtype: ``float64``
+        rates's SAVE'd F1, F3, read and set.
+    qqs0ee ... weakscreening, rwk : rates.kernel_args()
+        rates's module variables and its kernel's work array.
+    drate ... cavog : deutrate.kernel_args()
+        deutrate's (drate, drate0 set in place).
+    hcompp ... kemmax : kemcom.kernel_args()
+        kemcom's (its work arrays set in place).
+    exsum, egr : np.ndarray, shapes: `(12,)`, `(13,)`, dtype: ``float64``
+        eqburn's work arrays.
+    lmdot : bool
+        nmlpar_mod.lmdot.
+    dmdt0 : float
+        nmlpar_mod.dmdt0.
+    compacc : np.ndarray, dtype: ``float64``
+        nmlpar_mod.compacc.
+
+    Returns
+    -------
+    tuple of int
+        (status, ibegin, iend): status 1 when kemcom's kernel stopped at the zone ibegin..iend (the caller runs the
+        plain kemcom there, which stops the run); else (0, 0, 0).
+
+    """
+    # Burning rates (HR1 - HR13, HF1, HF2), down to the cutoff TCUT(1)
+    # (Fortran lines 173–237).
+    if lmdot and dmdt0 > 0.0:
+        xh2test = max(hcomp[12, m], compacc[12])
+    else:
+        xh2test = hcomp[12, m]
+    i_cut = m + 1  # label 20: the first shell below the cutoff
+    for i in range(1, m + 1):  # DO 10
+        if ht[i] <= tcut[1]:
+            i_cut = i
+            break
+        dl = hd[i]
+        tl = ht[i]
+        x = hcomp[1, i]
+        rates_m._rates_nb(dl, tl, x, hcomp[2, i], hcomp[4, i], hcomp[5, i], hcomp[6, i], hcomp[7, i], hcomp[9, i],
+                          hcomp[11, i], i, hr1, hr2, hr3, hr4, hr5, hr6, hr7, hr8, hr9, hr10, hr11, hr12, hr13, hf1,
+                          hf2, rssv, qqs0ee, qs0e, sstandard, tcut, cc13, cc23, cln, fc12, fo16, weakscreening, rwk)
+        # The deuterium burning rate (MHP 5/02).
+        if xh2test > 1.0e-11:
+            deutrate_m._deutrate_nb(dl, tl, x, i, itlvl, drate, drate0, jcz, taucz, cln_d, cc13_d, cavog)
+        else:
+            drate[i] = 0.0
+    for ii in range(i_cut, m + 1):  # DO 21: zero rates in cooler shells
+        hr1[ii] = 0.0
+        hr2[ii] = 0.0
+        hr3[ii] = 0.0
+        hr4[ii] = 0.0
+        hr5[ii] = 0.0
+        hr6[ii] = 0.0
+        hr7[ii] = 0.0
+        hr8[ii] = 0.0
+        hr9[ii] = 0.0
+        hr10[ii] = 0.0
+        hr11[ii] = 0.0
+        hr12[ii] = 0.0
+        hr13[ii] = 0.0
+        hf1[ii] = 0.0
+        hf2[ii] = 0.0
+        drate[ii] = 0.0
+
+    # Implicit burning (Fortran lines 243–273).
+    done = False
+    for k in range(1, nrzone + 1):  # DO 40
+        for j in range(mrzone[k, 1], mrzone[k, 2] + 1):
+            if ht[j] <= tcut[1]:
+                done = True  # GOTO 45
+                break
+            if kemcom_m._kemcom_nb(ht, j, j, hr1, hr2, hr3, hr4, hr5, hr6, hr7, hr8, hr10, hr11, hr12, hf1, hs2,
+                                   hcomp, ddage, hcompp, ka, kw, kxsum, kgr, kx0, ktcut, cmin, abstol, reltol,
+                                   kemmax) != 0:
+                return 1, j, j
+        if done:
+            break
+    for k in range(1, nzone + 1):  # DO 50
+        ibegin = mxzone[k, 1]
+        iend = mxzone[k, 2]
+        if kemcom_m._kemcom_nb(ht, ibegin, iend, hr1, hr2, hr3, hr4, hr5, hr6, hr7, hr8, hr10, hr11, hr12, hf1, hs2,
+                               hcomp, ddage, hcompp, ka, kw, kxsum, kgr, kx0, ktcut, cmin, abstol, reltol,
+                               kemmax) != 0:
+            return 1, ibegin, iend
+
+    # ITLVL = 1: explicit H and He burning (Fortran lines 279–351).
+    if itlvl == 1:
         dt = ddage * 1.0e-9
         done = False
         for k in range(1, nrzone + 1):
             for j in range(mrzone[k, 1], mrzone[k, 2] + 1):
-                if ht[j] <= nml.tcut[1]:
-                    done = True  # GOTO 190
+                if ht[j] <= tcut[1]:
+                    done = True  # GOTO 60
                     break
-                ibegin = j
-                iend = j
-                dburn(ibegin, iend, m, hs2, hcomp, dt)
+                (dcdt, dodt, dxdt, dydt, xc12, xo16, x, z) = eqburn_m._eqburn_nb(
+                    hr1, hr2, hr3, hr4, hr5, hr6, hr7, hr10, hr12, hs2, ht, j, j, 0.0, 0.0, 0.0, 0.0, hcompp, exsum,
+                    egr, tcut)
+                if dxdt != 0.0:
+                    hcomp[1, j] = x + dxdt * dt
+                if dydt != 0.0:
+                    hcomp[3, j] = z - dydt * dt
+                    hcomp[5, j] = xc12 + dcdt * dt
+                    hcomp[9, j] = xo16 + dodt * dt
             if done:
                 break
+        # label 60. Convection zones.
         for k in range(1, nzone + 1):
             ibegin = mxzone[k, 1]
             iend = mxzone[k, 2]
-            dburn(ibegin, iend, m, hs2, hcomp, dt)
+            (dcdt, dodt, dxdt, dydt, xc12, xo16, x, z) = eqburn_m._eqburn_nb(
+                hr1, hr2, hr3, hr4, hr5, hr6, hr7, hr10, hr12, hs2, ht, ibegin, iend, 0.0, 0.0, 0.0, 0.0, hcompp,
+                exsum, egr, tcut)
+            if dxdt != 0.0:
+                x = x + dxdt * dt
+                for i in range(ibegin, iend + 1):
+                    hcomp[1, i] = x
+            if dydt != 0.0:
+                z = z - dydt * dt
+                xc12 = xc12 + dcdt * dt
+                xo16 = xo16 + dodt * dt
+                for i in range(ibegin, iend + 1):
+                    hcomp[3, i] = z
+                    hcomp[5, i] = xc12
+                    hcomp[9, i] = xo16
+    return 0, 0, 0
 
-    return ddage, jcore, jenv
 
+@accel.njit(_nrt=False)
+def _mix_dburn_nb(hcomp, ht, hs2, m, ddage, nrzone, nzone, mrzone, mxzone, tcut,
+                  hcompp, drate, drate0, fmassacc, compacc, lmdot, dmdt0) -> None:
+    """mix_dburn's chain: its plain code's operations, compiled, calling dburn's kernel.
 
-def _settle(delts: float, hcomp: np.ndarray, hd: np.ndarray, hp: np.ndarray, hr: np.ndarray, hs: np.ndarray,
-            hs1: np.ndarray, hstot: float, ht: np.ndarray, lc: np.ndarray, m: int, jenv: int) -> None:
-    # The IF(LDIFY) block, labels 130-170: gravitational settling in
-    # NSTEP substeps limited by the helium settling time at the outer
-    # boundary. Reads the module-level LCC.
-    c = constants_mod
-    nml = nmlpar_mod
+    Parameters
+    ----------
+    hcomp, ht, hs2, m, ddage, nrzone, nzone, mrzone, mxzone : as mix_dburn and _mix_burn_nb
+        The model, the step, and the zones.
+    tcut : np.ndarray, shape: `(6,)`, dtype: ``float64``
+        nmlpar_mod.tcut.
+    hcompp ... dmdt0 : dburn.kernel_args()
+        dburn's module variables.
 
-    # Settling off below XMIN (Fortran lines 413–416).
-    # Question (see the page): settling stops for good below XMIN.
-    if hcomp[1, 1] < nml.xmin:
-        nml.ldify = False
-        return  # GOTO 170
-
-    # Fortran lines 417–420.
-    stot = math.exp(c.cln * hstot)
-    for i in range(1, m + 1):  # DO 130: d ln P/dr = -G m rho / (r^2 P)
-        hqpr[i] = -math.exp(c.cln * (hd[i] + c.cgl + hs[i] - 2.0 * hr[i]
-                                     - hp[i]))
-
-    # The outer boundary: the surface convection zone, or the first point
-    # (inward from JENV) where Y exceeds YMIN (Fortran lines 421–438).
-    # Question (see the page): YMIN as the documentation describes it.
-    if not lc[m]:
-        # A warning only (DBG 2/92).
-        iounits_mod.write(iounits_mod.ishort,
-                          " NO SURFACE CZ - DIFFUSION NOT MEANINGFUL")
-        return
-    for j in range(jenv, 0, -1):  # DO 140
-        if hcomp[2, j] > nml.ymin:
-            break  # GOTO 150
-    else:
-        return  # Y < YMIN for the whole star
-
-    # FM: the mass fraction above the outer point; TSCALE: the helium
-    # settling time there (Michaud et al. 1984) (Fortran lines 440–454).
-    # Question (see the page): the substep bound.
-    fm = (stot - hs1[j]) / stot
-    tscale = 4.348e21 * c.csecyr * fm / math.exp(c.cln * 1.5 * ht[j])
-    dtmax = nml.dt_gs * tscale
-    nstep = int(delts / dtmax)
-    if math.fmod(delts, dtmax) != 0.0 or nstep == 0:
-        nstep = nstep + 1
-    dt = delts / float(nstep)
-
-    # The substeps (Fortran lines 455–463).
-    # Question (see the page): LCC, not the mixed-zone flags.
-    for ns in range(1, nstep + 1):  # DO 160
-        if nml.lnewdif:
-            microdiff(dt, hcomp, hqpr, hr, hd, hs1, ht, lcc, m, stot)
-        else:
-            grsett(dt, hcomp, hqpr, hr, hd, hs1, ht, lcc, m, stot)
+    """
+    dt = ddage * 1.0e-9
+    done = False
+    for k in range(1, nrzone + 1):
+        for j in range(mrzone[k, 1], mrzone[k, 2] + 1):
+            if ht[j] <= tcut[1]:
+                done = True  # GOTO 190
+                break
+            dburn_m._dburn_nb(j, j, m, hs2, hcomp, dt, hcompp, drate, drate0, fmassacc, compacc, lmdot, dmdt0)
+        if done:
+            break
+    for k in range(1, nzone + 1):
+        dburn_m._dburn_nb(mxzone[k, 1], mxzone[k, 2], m, hs2, hcomp, dt, hcompp, drate, drate0, fmassacc, compacc,
+                          lmdot, dmdt0)

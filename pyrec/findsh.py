@@ -1,11 +1,19 @@
 """Python version of findsh.f (YREC 7be4133): the edges of the
-convective core, the surface convection zone and the hydrogen shell."""
+convective core, the surface convection zone and the hydrogen shell.
 
-from pyrec import nmlpar_mod
+Functions
+---------
+findsh : The edges (plain Python; called once a model).
+
+"""
+
 import numpy as np
 
+from pyrec import nmlpar_mod
+
 # DATA: the shell ends where L grows by less than dlmin * L_surf, or X is
-# within dxmin of its surface value.
+# within dxmin of its surface value. (Fixed values, kept in lower case: the shell's branch, which reads them, is
+# not taken on the solar run, so its code stays as it was.)
 dlmin = 1.0e-5
 dxmin = 1.0e-5
 
@@ -19,11 +27,28 @@ def findsh(hcomp: np.ndarray, hl: np.ndarray, lc: np.ndarray, m: int, jcore: int
 
     Translates: findsh.f#FINDSH (7be4133)
 
-    Arguments: hcomp (abundances, row 1 is X), hl (luminosities), lc
-    (convective flags), m (number of points); jcore, jenv, jxbeg, jxend,
-    jxmid, lshell are only set.
+    Parameters
+    ----------
+    hcomp : np.ndarray, shape: `(NSPEC + 1, JSON + 1)`, dtype: ``float64``
+        The abundances (row 1 is X; index 0 unused).
+    hl : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+        The luminosities.
+    lc : np.ndarray, shape: `(JSON + 1,)`, dtype: ``bool``
+        The convective flags.
+    m : int
+        The number of points.
+    jcore, jenv, jxbeg, jxend, jxmid : int
+        Output only.
+    lshell : bool
+        Output only.
 
-    Returns (jcore, jenv, jxbeg, jxend, jxmid, lshell).
+    Returns
+    -------
+    jcore, jenv, jxbeg, jxend, jxmid : int
+        The convective core's outermost point, the surface convection zone's innermost point, and the hydrogen
+        shell's start, middle, and end (1 without a shell).
+    lshell : bool
+        Whether the hydrogen shell was looked for.
 
     """
 

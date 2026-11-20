@@ -1,11 +1,36 @@
 """Python version of hpoint.f (YREC 7be4133): rezoning the model at the
-start of each step."""
+start of each step.
+
+Functions
+---------
+hpoint : The rezoning (the routine: plain Python around the kernels below when accel.USE_NUMBA).
+_stop_insertion : FORMAT 104 and the stop, where the X or Z point insertion would run past JSON.
+_fmt_row : One row of the debug table (its FORMAT).
+_rezone_plain : The plain code from the flags to the variables on the new points (Fortran lines 190–692).
+_interp_nb : One variable moved to the new points by OSPLIN (compiled).
+_rezone_nb : _rezone_plain's kernel, with a status where the plain code stops.
+_transfer_nb : The new points copied into the model (Fortran lines 733–750).
+_masses_nb : The masses HS1 and HS2 (Fortran lines 763–773).
+
+Constants
+---------
+JSON : The arrays' declared size (dimensions_mod).
+NSPEC, NSPEC_EXCOM : IEND, the species followed, without and with LEXCOM.
+ID : The DATA ID, unused since the regrid of HCOMPM went.
+
+Variables
+---------
+omegal, hpmax, nflag, lcz, ftx, fpx, mrzone, mxzone, hfo, hko, xtab, ytab, chi, y2, ixflag : The Fortran's local
+    arrays (SAVE).
+
+"""
 
 import math
 import sys
 
 import numpy as np
 
+from pyrec import accel
 from pyrec import comp_mod
 from pyrec import constants_mod
 from pyrec import deuter_mod
@@ -13,22 +38,25 @@ from pyrec import dimensions_mod
 from pyrec import dwmax_mod
 from pyrec import entrop_mod
 from pyrec import iounits_mod
+from pyrec import libmvec
 from pyrec import nmlpar_mod
 from pyrec import oldmod_mod
 from pyrec import oldphy_mod
 from pyrec import oldrot2_mod
 from pyrec import oldrot_mod
+from pyrec import osplin as osplin_mod  # the module: its SAVE'd array M
 from pyrec import scrtch_mod
+from pyrec import splinc as splinc_mod  # the module: its SAVE'd array U
 from pyrec import temp_mod
 from pyrec.fpft import fpft
 from pyrec.getrot import getrot
 from pyrec.momi import momi
-from pyrec.osplin import osplin
+from pyrec.osplin import _osplin_nb, osplin
 from pyrec.ovrot import ovrot
-from pyrec.physic import physic
-from pyrec.splinc import splinc
-from pyrec.splintd2 import splintd2
+from pyrec.splinc import _splinc_nb, splinc
+from pyrec.splintd2 import _splintd2_nb, splintd2
 from pyrec.surfopac import surfopac
+from pyrec import families  # OOP: profiles, physic's place
 
 JSON = dimensions_mod.json
 
@@ -56,11 +84,21 @@ ixflag = np.zeros(JSON + 1, dtype=int)
 # DATA ID: the species of HCOMPM that were interpolated (index 0 unused);
 # still declared in the Fortran, unused since the regrid of HCOMPM went.
 ID = np.array([0, 1, 2, 4, 5, 6, 7, 9])
+NSPEC = 11  # IEND, the species followed ... (Fortran line 146)
+NSPEC_EXCOM = 15  # ... or with LEXCOM (Fortran line 147).
 
 
-def _stop_insertion(what, npts):
-    # FORMAT 104, written to the terminal and ISHORT, then STOP 1: the X or
-    # Z point insertion would run past JSON.
+def _stop_insertion(what: str, npts: int) -> None:
+    """FORMAT 104, written to the terminal and ISHORT, then STOP 1: the X or Z point insertion would run past JSON.
+
+    Parameters
+    ----------
+    what : str
+        'X' or 'Z'.
+    npts : int
+        The points the insertion needs.
+
+    """
     msg = (f" HPOINT: {what} POINT INSERTION NEEDS{npts:7d} POINTS; JSON IS"
            f"{JSON:7d}\n RUN STOPPED")
     print(msg)
@@ -68,8 +106,22 @@ def _stop_insertion(what, npts):
     sys.exit(1)
 
 
-def _fmt_row(i, s, p, t, r, l, x, z, o16):
-    # 1X,I3,F11.7,F8.4,F8.5,F8.4,1PE9.2,0PF6.3,2F5.3
+def _fmt_row(i: int, s: float, p: float, t: float, r: float, l: float, x: float, z: float, o16: float) -> str:
+    """One row of the debug table, FORMAT(1X,I3,F11.7,F8.4,F8.5,F8.4,1PE9.2,0PF6.3,2F5.3).
+
+    Parameters
+    ----------
+    i : int
+        The point.
+    s, p, t, r, l, x, z, o16 : float
+        log m, log P, log T, log r, L, X, Z, and O16.
+
+    Returns
+    -------
+    str
+        The row (no newline).
+
+    """
     return (f" {i:3d}{s:11.7f}{p:8.4f}{t:8.5f}{r:8.4f}{l:9.2E}"
             f"{x:6.3f}{z:5.3f}{o16:5.3f}")
 
@@ -89,29 +141,63 @@ def hpoint(m: int, hstot: float, hs: np.ndarray, hs1: np.ndarray, hs2: np.ndarra
 
     Translates: hpoint.f#HPOINT (7be4133)
 
-    Arguments: the model (hs = log m, hp, ht, hr, hl, hd, hcomp, lc, and m
-    points), hstot (log M), the envelope fit (ps, rs, estore, istore), the
-    convection and shell indices (jcore, jenv, jxbeg, lshell), model, the
-    rotation arrays (omega, eta2, r0, hi, hjm, hkerot, fp, ft, hg, qiw), the
-    totals sjtot and skerot, teffl, and cmixl (the run's mixing length,
-    passed on to physic). Arrays are changed in place, hs1 and hs2 set.
-    lreset is output only.
+    Arrays have index 0 unused and are changed in place.
 
-    Returns (m, lreset, jcore, jenv, sjtot, skerot).
+    Parameters
+    ----------
+    m : int
+        The number of points.
+    hstot : float
+        log M.
+    hs, hp, ht, hr, hl, hd : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+        The model: log m, log P, log T, log r, L, and log rho.
+    hs1, hs2 : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+        Set: the mass at each point and in each shell.
+    lc : np.ndarray, shape: `(JSON + 1,)`, dtype: ``bool``
+        The convection flags.
+    hcomp : np.ndarray, shape: `(16, JSON + 1)`, dtype: ``float64``
+        The composition.
+    ps, rs, estore : np.ndarray
+        The envelope fit's triangle: PS(3), RS(3), ESTORE(4) (index 0 unused).
+    istore : int
+        The envelope fit's store count.
+    lreset : bool
+        Output only.
+    jxbeg : int
+        The base of the finely zoned region.
+    model : int
+        The model number.
+    lshell : bool
+        Whether the H shell is flagged.
+    jcore, jenv : int
+        The edge of the convective core and the base of the convective envelope.
+    omega, eta2, r0, hi, hjm, hkerot, fp, ft, hg, qiw : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
+        The rotation arrays.
+    sjtot, skerot : float
+        The total angular momentum and rotational kinetic energy.
+    teffl, cmixl : float
+        log Teff; the run's mixing length (passed on to physic).
+
+    Returns
+    -------
+    m : int
+        The new number of points.
+    lreset : bool
+        Whether outer points were dropped or added.
+    jcore, jenv : int
+        The zones' edges on the new points.
+    sjtot, skerot : float
+        The totals, recomputed for rotating models.
 
     """
-
-    # Outputs of SPLINTD2, set before its first call.
-    y = 0.0
-    klo = khi = 0
 
     # Rezone so that the user's maximum jumps between successive points in
     # P, L, X and Z are not exceeded; flag real discontinuities. IEND is the
     # number of species followed (Fortran lines 144–147).
     lreset = False
-    iend = 11
+    iend = NSPEC
     if nmlpar_mod.lexcom:
-        iend = 15
+        iend = NSPEC_EXCOM
 
     # Outermost Henyey point colder than the minimum envelope T: drop points
     # (Fortran lines 149–167).
@@ -155,6 +241,259 @@ def hpoint(m: int, hstot: float, hs: np.ndarray, hs1: np.ndarray, hs2: np.ndarra
                               f" OUTER POINT ADDED{k:5d}{hs[k]:15.10f}  PTR"
                               f"{hp[k]:10.6f}{ht[k]:10.6f}{hr[k]:10.6f}")
         lreset = True
+
+    # The flags, the new points, and every variable on them (Fortran lines
+    # 190–692) run as one kernel (_rezone_nb); it hands back to the plain
+    # code (_rezone_plain) by its status where the run would stop, so that
+    # the plain code writes the message and stops. The kernel changes only
+    # the work arrays before those stops, which the plain code sets again.
+    status = 1
+    if accel.USE_NUMBA:
+        status, iflag, too_many, mnew, jc, je = _rezone_nb(
+            m, hs, hp, ht, hr, hl, hd, hcomp, lc, omega, jcore, jenv, jxbeg,
+            lshell, iend, nmlpar_mod.lrot, nmlpar_mod.lovste,
+            nmlpar_mod.alphae, nmlpar_mod.hpttol, JSON, nflag, chi, xtab,
+            ytab, y2, splinc_mod.u, hko, hfo, hpmax, ixflag, oldmod_mod.hss,
+            oldmod_mod.hpo, oldmod_mod.hlo, oldmod_mod.hto, oldmod_mod.hro,
+            oldmod_mod.hdo, oldmod_mod.hcompp, entrop_mod.htt0,
+            entrop_mod.hpp0, entrop_mod.hll0, entrop_mod.hrr0,
+            deuter_mod.drate0, osplin_mod.m)
+    if status == 0:
+        jcore, jenv = jc, je
+        # The texts the plain code writes on the way (Fortran lines 225 and
+        # 321–323), the unused OMEGAL, and the saved Teff and surface L.
+        if too_many:
+            iounits_mod.write(iounits_mod.ishort,
+                              " MORE THAN 100 FLAG POINTS-FIRST 100 RETAINED")
+        flags = [nflag[j] for j in range(1, iflag + 1)]
+        for k in range(0, max(len(flags), 1), 20):
+            iounits_mod.write(iounits_mod.ishort, " FLAG-POINTS"
+                              + "".join(f"{n:4d}" for n in flags[k:k + 20]))
+        if nmlpar_mod.lrot:
+            for i in range(1, m + 1):  # loop 190
+                if omega[i] > 0.0:
+                    omegal[i] = math.log10(omega[i])
+                else:
+                    omegal[i] = 0.0
+        oldmod_mod.tefflo = teffl
+        oldmod_mod.hlsuro = hl[m]
+    else:
+        mnew, jcore, jenv = _rezone_plain(
+            m, hs, hp, ht, hr, hl, hd, hcomp, lc, omega, jcore, jenv, jxbeg,
+            lshell, iend, teffl)
+    ntab = m
+    ntot = mnew
+    # Rotating models: omega, j/m, fp, ft, r0 and eta2 (Fortran lines
+    # 695–702).
+    if nmlpar_mod.lrot:
+        osplin(oldmod_mod.hss, oldrot_mod.wold, hs, omega, ntab, ntot)
+        osplin(oldmod_mod.hss, oldrot_mod.hjx, hs, hjm, ntab, ntot)
+        osplin(oldmod_mod.hss, fpx, hs, fp, ntab, ntot)
+        osplin(oldmod_mod.hss, ftx, hs, ft, ntab, ntot)
+        osplin(oldmod_mod.hss, oldrot_mod.r0x, hs, r0, ntab, ntot)
+        osplin(oldmod_mod.hss, oldrot_mod.eta2x, hs, eta2, ntab, ntot)
+
+    # The point distribution, if requested (Fortran lines 706–729).
+    if nmlpar_mod.ldebug and nmlpar_mod.npoint < 9999:
+        if model % nmlpar_mod.npoint == 0:
+            idebug = iounits_mod.idebug
+            minmin = min(m, mnew)
+            # FORMAT 910 ('1' starts a new page)
+            iounits_mod.write(idebug, "1" + " " * 20 + "OLD POINTS" + " " * 54
+                              + "NEW POINTS\n"
+                              + 2 * "   N     S        P       T       R"
+                                    "        L       X    Z   O16 ")
+            # Suspected bug (see the page): the "old points" columns X, Z and
+            # O16 hold values at the new points.
+            for i in range(1, minmin + 1):
+                iounits_mod.write(idebug, _fmt_row(
+                    i, hs[i], hp[i], ht[i], hr[i], hl[i], hko[i], hfo[i],
+                    hcomp[9, i]) + _fmt_row(
+                    i, oldmod_mod.hss[i], oldmod_mod.hpo[i],
+                    oldmod_mod.hto[i], oldmod_mod.hro[i], oldmod_mod.hlo[i],
+                    hcomp[1, i],
+                    hcomp[3, i], hcomp[9, i]))
+            if m > minmin:
+                minmin = minmin + 1
+                for i in range(minmin, m + 1):
+                    iounits_mod.write(idebug, _fmt_row(
+                        i, hs[i], hp[i], ht[i], hr[i], hl[i], hko[i],
+                        hfo[i], hcomp[9, i]))
+            elif mnew > minmin:
+                minmin = minmin + 1
+                for i in range(minmin, mnew + 1):
+                    iounits_mod.write(idebug, " " * 64 + _fmt_row(
+                        i, oldmod_mod.hss[i], oldmod_mod.hpo[i],
+                        oldmod_mod.hto[i], oldmod_mod.hro[i],
+                        oldmod_mod.hlo[i],
+                        hcomp[1, i], hcomp[3, i], hcomp[9, i]))
+
+    # Transfer the new points (Fortran lines 733–750).
+    if accel.USE_NUMBA:
+        _transfer_nb(mnew, hs, hp, ht, hr, hl, hd, oldmod_mod.hss,
+                     oldmod_mod.hpo, oldmod_mod.hto, oldmod_mod.hro,
+                     oldmod_mod.hlo, oldmod_mod.hdo)
+    else:
+        for j in range(1, mnew + 1):
+            hs[j] = oldmod_mod.hss[j]
+            hp[j] = oldmod_mod.hpo[j]
+            ht[j] = oldmod_mod.hto[j]
+            hr[j] = oldmod_mod.hro[j]
+            hl[j] = oldmod_mod.hlo[j]
+            hd[j] = oldmod_mod.hdo[j]
+    if nmlpar_mod.lrot:
+        for j in range(1, mnew + 1):  # loop 1005
+            hjm[j] = oldrot_mod.hjx[j]
+            omega[j] = oldrot_mod.wold[j]
+            fp[j] = fpx[j]
+            ft[j] = ftx[j]
+            eta2[j] = oldrot_mod.eta2x[j]
+            r0[j] = oldrot_mod.r0x[j]
+
+    # The energy generation at the start of the step (MHP 6/00) (Fortran
+    # lines 752–758).
+    # Suspected bug (see the page): HS already holds the new points here
+    # (loop 1000), while SESUM and SEG are on the old ones.
+    if nmlpar_mod.lrot or (nmlpar_mod.lexcom and nmlpar_mod.lovste):
+        osplin(oldmod_mod.hss, oldphy_mod.esumo, hs, scrtch_mod.sesum, ntab,
+               ntot)
+        for im in range(1, m + 1):
+            ytab[im] = (scrtch_mod.sesum[im] + scrtch_mod.seg[6, im]
+                        + scrtch_mod.seg[7, im])
+        osplin(oldmod_mod.hss, oldphy_mod.epso, hs, ytab, ntab, ntot)
+
+    # Fortran lines 759–761.
+    iounits_mod.write(iounits_mod.ishort, f" POINTS  OLD{m:5d}   NEW{mnew:5d}")
+    m = mnew
+
+    # Masses: HS1 = m at each point, HS2 = the mass of each shell (Fortran
+    # lines 763–773).
+    if accel.USE_NUMBA:
+        _masses_nb(m, hs, hs1, hs2, constants_mod.clndp, constants_mod.cln,
+                   hstot)
+    else:
+        clndp = constants_mod.clndp
+        ds3 = math.exp(clndp * hs[1])
+        ds2 = -ds3
+        for i in range(2, m + 1):  # loop 1030
+            ds1 = ds2
+            ds2 = ds3
+            ds3 = math.exp(clndp * hs[i])
+            hs1[i - 1] = ds2
+            hs2[i - 1] = 0.5 * (ds3 - ds1)
+        hs1[m] = ds3
+        hs2[m] = math.exp(constants_mod.cln * hstot) - 0.5 * (ds2 + ds3)
+    if nmlpar_mod.lrot:
+        # First guess of the moment of inertia (Fortran lines 776–778).
+        # gfortran -O3 vectorizes the loop: its EXP goes through libmvec
+        # (README, Conventions, Values; not run in the solar case).
+        for i in range(1, m + 1):
+            vexp = libmvec.exp if libmvec.vector_loop(1, m, i) else math.exp
+            hi[i] = constants_mod.cc23 * hs2[i] * vexp(
+                constants_mod.cln * 2.0 * hr[i])
+
+        # Overshoot (Fortran lines 780–781).
+        nrzone, nzone = ovrot(hcomp, hd, hp, hr, hs, ht, lc, m, lcz, mrzone,
+                              mxzone, 0, 0)
+
+        # The moment of inertia again, on the new points, before the
+        # rotation (JNT 2025/09/03) (Fortran line 786).
+        # Question (see the page): is this extra call still needed?
+        momi(eta2, hr, hs, hs2, 1, m, omega, r0, hi, qiw)
+
+        # Omega from the specific angular momentum HJM (Fortran line 791).
+        getrot(hd, hjm, hr, hs, hs2, lcz, m, eta2, hi, omega, qiw, r0)
+
+        # fp, ft, r0 and eta2 from omega (Fortran line 793).
+        fpft(hd, hr, hs, m, omega, eta2, fp, ft, hg, r0)
+
+        # The moment of inertia (Fortran line 796).
+        momi(eta2, hr, hs, hs2, 1, m, omega, r0, hi, qiw)
+
+        # The new total angular momentum and rotational kinetic energy
+        # (Fortran lines 798–811).
+        sumj = 0.0
+        sumke = 0.0
+        for i in range(1, m + 1):  # loop 1110
+            hj = hjm[i] * hs2[i]
+            hkerot[i] = 0.5 * omega[i] * hj
+            sumj = sumj + hj
+            sumke = sumke + hkerot[i]
+        iounits_mod.write(iounits_mod.ishort,
+                          f" TOTAL J OF STAR - PREVIOUS {sjtot:21.13E} NEW "
+                          f"{sumj:21.13E}\n TOTAL ROTATIONAL K.E. OF STAR-"
+                          f"PREVIOUS {skerot:21.13E} NEW {sumke:21.13E}")
+        sjtot = sumj
+        skerot = sumke
+
+        # Store the old model structure for use in diffusion (Fortran lines
+        # 813–823).
+        for i in range(1, m + 1):
+            oldrot_mod.wold[i] = omega[i]
+            oldrot_mod.hgo[i] = hg[i]
+            oldrot_mod.hio[i] = hi[i]
+            oldrot_mod.eta2x[i] = eta2[i]
+            oldrot_mod.r0x[i] = r0[i]
+            oldmod_mod.lco[i] = lc[i]
+            oldmod_mod.lczo[i] = lcz[i]
+            oldrot_mod.hjx[i] = hjm[i]
+
+    # The physics at the new points: for rotation, or for light elements
+    # with envelope overshoot (to locate the base of the overshoot region)
+    # (Fortran lines 828–834).
+    if nmlpar_mod.lrot or (nmlpar_mod.lexcom and nmlpar_mod.lovste):
+        families.profiles(fp, ft, hcomp, hd, hg, hl, hp, hr, hs, ht, lc, m, teffl, cmixl)  # OOP (15)
+
+        # Store what diffusion needs at the start of the step (Fortran lines
+        # 839–856).
+        for im in range(1, m + 1):
+            oldphy_mod.delro[im] = scrtch_mod.sdel[1, im]
+            oldphy_mod.delo[im] = scrtch_mod.sdel[2, im]
+            oldphy_mod.delao[im] = scrtch_mod.sdel[3, im]
+            oldphy_mod.amuo[im] = temp_mod.hamu[im]
+            oldphy_mod.oo[im] = scrtch_mod.so[im]
+            oldphy_mod.cpo[im] = temp_mod.cp[im]
+            oldphy_mod.qdto[im] = temp_mod.sqdt[im]
+            oldphy_mod.velo[im] = scrtch_mod.svel[im]
+            oldphy_mod.visco[im] = temp_mod.visc[im]
+            oldphy_mod.thdifo[im] = temp_mod.thdif[im]
+            dwmax_mod.qwrmx0[im] = dwmax_mod.qwrmax[im]
+
+        # The time evolution of the angular velocity (MHP 06/02) (Fortran
+        # lines 859–867).
+        # gfortran -O3 vectorizes the loop: its three EXPs go through
+        # libmvec (README, Conventions, Values; with no rotation, OMEGA is
+        # zero and the results do not depend on them).
+        cln = constants_mod.cln
+        for i in range(2, m + 1):
+            vexp = libmvec.exp if libmvec.vector_loop(2, m, i) else math.exp
+            dr = vexp(cln * hr[i]) - vexp(cln * hr[i - 1])
+            dw = omega[i] - omega[i - 1]
+            wmid = 0.5 * (omega[i] + omega[i - 1])
+            fac = (2.0 * (hr[i] + hr[i - 1]) - 0.5 * (hs[i] + hs[i - 1])
+                   - constants_mod.cgl)
+            oldrot2_mod.tho[i] = vexp(cln * fac) * wmid * dw / dr
+            oldrot2_mod.qwrst[i] = dw / dr
+
+    # A new surface opacity table, if needed (Fortran lines 870–875).
+    if abs(comp_mod.xnew - hcomp[1, m]) > 1.0e-8:
+        comp_mod.xnew = hcomp[1, m]
+        comp_mod.znew = hcomp[3, m]
+        surfopac(comp_mod.xnew)
+
+    return m, lreset, jcore, jenv, sjtot, skerot
+
+
+
+def _rezone_plain(m: int, hs: np.ndarray, hp: np.ndarray, ht: np.ndarray, hr: np.ndarray, hl: np.ndarray,
+                  hd: np.ndarray, hcomp: np.ndarray, lc: np.ndarray, omega: np.ndarray, jcore: int, jenv: int,
+                  jxbeg: int, lshell: bool, iend: int, teffl: float) -> tuple[int, int, int]:
+    """hpoint's plain code from the flags to the variables on the new points
+    (Fortran lines 190–692), the reference for _rezone_nb and the path
+    that writes the messages and stops. Returns (mnew, jcore, jenv)."""
+    # Outputs of SPLINTD2, set before its first call.
+    y = 0.0
+    klo = khi = 0
 
     # Flagged points, which the program does not rezone across: the edges of
     # the central and surface convection zones and of the H shell (Fortran
@@ -545,87 +884,329 @@ def hpoint(m: int, hstot: float, hs: np.ndarray, hs1: np.ndarray, hs2: np.ndarra
     osplin(oldmod_mod.hss, oldmod_mod.hto, hs, ht, ntab, ntot)
     osplin(oldmod_mod.hss, oldmod_mod.hdo, hs, hd, ntab, ntot)
 
-    # Rotating models: omega, j/m, fp, ft, r0 and eta2 (Fortran lines
-    # 695–702).
-    if nmlpar_mod.lrot:
-        osplin(oldmod_mod.hss, oldrot_mod.wold, hs, omega, ntab, ntot)
-        osplin(oldmod_mod.hss, oldrot_mod.hjx, hs, hjm, ntab, ntot)
-        osplin(oldmod_mod.hss, fpx, hs, fp, ntab, ntot)
-        osplin(oldmod_mod.hss, ftx, hs, ft, ntab, ntot)
-        osplin(oldmod_mod.hss, oldrot_mod.r0x, hs, r0, ntab, ntot)
-        osplin(oldmod_mod.hss, oldrot_mod.eta2x, hs, eta2, ntab, ntot)
 
-    # The point distribution, if requested (Fortran lines 706–729).
-    if nmlpar_mod.ldebug and nmlpar_mod.npoint < 9999:
-        if model % nmlpar_mod.npoint == 0:
-            idebug = iounits_mod.idebug
-            minmin = min(m, mnew)
-            # FORMAT 910 ('1' starts a new page)
-            iounits_mod.write(idebug, "1" + " " * 20 + "OLD POINTS" + " " * 54
-                              + "NEW POINTS\n"
-                              + 2 * "   N     S        P       T       R"
-                                    "        L       X    Z   O16 ")
-            # Suspected bug (see the page): the "old points" columns X, Z and
-            # O16 hold values at the new points.
-            for i in range(1, minmin + 1):
-                iounits_mod.write(idebug, _fmt_row(
-                    i, hs[i], hp[i], ht[i], hr[i], hl[i], hko[i], hfo[i],
-                    hcomp[9, i]) + _fmt_row(
-                    i, oldmod_mod.hss[i], oldmod_mod.hpo[i],
-                    oldmod_mod.hto[i], oldmod_mod.hro[i], oldmod_mod.hlo[i],
-                    hcomp[1, i],
-                    hcomp[3, i], hcomp[9, i]))
-            if m > minmin:
-                minmin = minmin + 1
-                for i in range(minmin, m + 1):
-                    iounits_mod.write(idebug, _fmt_row(
-                        i, hs[i], hp[i], ht[i], hr[i], hl[i], hko[i],
-                        hfo[i], hcomp[9, i]))
-            elif mnew > minmin:
-                minmin = minmin + 1
-                for i in range(minmin, mnew + 1):
-                    iounits_mod.write(idebug, " " * 64 + _fmt_row(
-                        i, oldmod_mod.hss[i], oldmod_mod.hpo[i],
-                        oldmod_mod.hto[i], oldmod_mod.hro[i],
-                        oldmod_mod.hlo[i],
-                        hcomp[1, i], hcomp[3, i], hcomp[9, i]))
+    return mnew, jcore, jenv
 
-    # Transfer the new points (Fortran lines 733–750).
+
+@accel.njit(_nrt=False)
+def _interp_nb(arr: np.ndarray, m: int, mnew: int, hss: np.ndarray, hpo: np.ndarray, hto: np.ndarray, hs: np.ndarray,
+               mw: np.ndarray) -> None:
+    """_rezone_plain's interpolate(): the old run of arr copied into HPO,
+    OSPLIN into HTO at the new points, copied back."""
+    for j in range(1, m + 1):
+        hpo[j] = arr[j]
+    _osplin_nb(hss, hto, hs, hpo, m, mnew, mw)
     for j in range(1, mnew + 1):
-        hs[j] = oldmod_mod.hss[j]
-        hp[j] = oldmod_mod.hpo[j]
-        ht[j] = oldmod_mod.hto[j]
-        hr[j] = oldmod_mod.hro[j]
-        hl[j] = oldmod_mod.hlo[j]
-        hd[j] = oldmod_mod.hdo[j]
-    if nmlpar_mod.lrot:
-        for j in range(1, mnew + 1):  # loop 1005
-            hjm[j] = oldrot_mod.hjx[j]
-            omega[j] = oldrot_mod.wold[j]
-            fp[j] = fpx[j]
-            ft[j] = ftx[j]
-            eta2[j] = oldrot_mod.eta2x[j]
-            r0[j] = oldrot_mod.r0x[j]
+        arr[j] = hto[j]
 
-    # The energy generation at the start of the step (MHP 6/00) (Fortran
-    # lines 752–758).
-    # Suspected bug (see the page): HS already holds the new points here
-    # (loop 1000), while SESUM and SEG are on the old ones.
-    if nmlpar_mod.lrot or (nmlpar_mod.lexcom and nmlpar_mod.lovste):
-        osplin(oldmod_mod.hss, oldphy_mod.esumo, hs, scrtch_mod.sesum, ntab,
-               ntot)
-        for im in range(1, m + 1):
-            ytab[im] = (scrtch_mod.sesum[im] + scrtch_mod.seg[6, im]
-                        + scrtch_mod.seg[7, im])
-        osplin(oldmod_mod.hss, oldphy_mod.epso, hs, ytab, ntab, ntot)
 
-    # Fortran lines 759–761.
-    iounits_mod.write(iounits_mod.ishort, f" POINTS  OLD{m:5d}   NEW{mnew:5d}")
-    m = mnew
+@accel.njit(_nrt=False)
+def _rezone_nb(m: int, hs: np.ndarray, hp: np.ndarray, ht: np.ndarray, hr: np.ndarray, hl: np.ndarray, hd: np.ndarray,
+               hcomp: np.ndarray, lc: np.ndarray, omega: np.ndarray, jcore: int, jenv: int, jxbeg: int, lshell: bool,
+               iend: int, lrot: bool, lovste: bool, alphae: float, hpttol: np.ndarray, json: int, nflag: np.ndarray,
+               chi: np.ndarray, xtab: np.ndarray, ytab: np.ndarray, y2: np.ndarray, u: np.ndarray, hko: np.ndarray,
+               hfo: np.ndarray, hpmax: np.ndarray, ixflag: np.ndarray, hss: np.ndarray, hpo: np.ndarray,
+               hlo: np.ndarray, hto: np.ndarray, hro: np.ndarray, hdo: np.ndarray, hcompp: np.ndarray, htt0: np.ndarray,
+               hpp0: np.ndarray, hll0: np.ndarray, hrr0: np.ndarray, drate0: np.ndarray,
+               mw: np.ndarray) -> tuple[int, int, int, int, int, int]:
+    """_rezone_plain's kernel: the same operations, compiled, with SPLINC,
+    SPLINTD2, and OSPLIN through their kernels (u and mw their SAVE'd work
+    arrays). The texts are left to the caller, and PMAX1..PMAX5, read
+    nowhere, are not computed. Returns (status, iflag, too_many, mnew,
+    jcore, jenv): status 0, or where the plain code stops, 1 (more points
+    than JSON), 2 and 3 (the X and Z insertions past JSON), 4 (two
+    abscissas coincide in SPLINTD2)."""
+    # The flagged points (Fortran lines 190–204).
+    iflag = 1
+    if jcore > 1:
+        nflag[iflag] = jcore
+        iflag = iflag + 1
+    if jenv < m and jenv > 1:
+        nflag[iflag] = jenv
+        iflag = iflag + 1
+    if lshell and jxbeg > 1:
+        nflag[iflag] = jxbeg - 1
+        iflag = iflag + 1
 
-    # Masses: HS1 = m at each point, HS2 = the mass of each shell (Fortran
-    # lines 763–773).
-    clndp = constants_mod.clndp
+    # Flags from the gradients in X, Z and log Omega (Fortran lines
+    # 205–228).
+    too_many = False
+    for i in range(2, m + 1):  # loop 120
+        if abs(hcomp[1, i] - hcomp[1, i - 1]) > hpttol[3]:
+            nflag[iflag] = i
+            iflag = iflag + 1
+        elif abs(hcomp[3, i] - hcomp[3, i - 1]) > hpttol[4]:
+            nflag[iflag] = i
+            iflag = iflag + 1
+        elif lrot:
+            wltop = math.log10(omega[i])
+            wlbot = math.log10(omega[i - 1])
+            if abs(wltop - wlbot) > hpttol[12]:
+                nflag[iflag] = i
+                iflag = iflag + 1
+        if iflag >= 100:
+            too_many = True
+            break
+
+    # The bases of the overshoot region and of the finely zoned region
+    # (Fortran lines 237–293).
+    if not too_many and lc[m] and jenv != 1:
+        if not lovste:
+            jos = jenv
+        else:
+            jos = jenv - 1
+            while jos >= 1:  # loop 191
+                if hp[jos] - hp[jenv] > alphae:
+                    break
+                jos -= 1
+            jos = jos + 1
+            if jos > 1:
+                nflag[iflag] = jos
+                iflag = iflag + 1
+        if hpttol[7] != 0.0 and jos != 1:
+            jfine = jos - 1
+            while jfine >= 1:  # loop 195
+                if hp[jfine] - hp[jenv] > hpttol[7]:
+                    break
+                jfine -= 1
+            jfine = jfine + 1
+            if jfine != jos and jfine > 1:
+                nflag[iflag] = jfine
+                iflag = iflag + 1
+
+    # The surface, the sort, and the duplicates removed (Fortran lines
+    # 294–320).
+    nflag[iflag] = m
+    if iflag != 1:
+        ldone = False
+        while not ldone:
+            ldone = True
+            for i in range(1, iflag):
+                if nflag[i + 1] < nflag[i]:
+                    t = nflag[i]
+                    nflag[i] = nflag[i + 1]
+                    nflag[i + 1] = t
+                    ldone = False
+        i = 2
+        while True:
+            if nflag[i] == nflag[i - 1]:
+                if i < iflag:
+                    for j in range(i, iflag):
+                        nflag[j] = nflag[j + 1]
+                iflag = iflag - 1
+            i = i + 1
+            if not i <= iflag:
+                break
+
+    # The first new point, the largest L, and HPMAX (Fortran lines
+    # 334–356).
+    hss[1] = hs[1]
+    hpo[1] = hp[1]
+    hlo[1] = hl[1]
+    hko[1] = hcomp[1, 1]
+    hfo[1] = hcomp[3, 1]
+    hlmax = hl[m]
+    for i in range(m - 1, 0, -1):
+        if hl[i] > hlmax:
+            hlmax = hl[i]
+    hpmax[1] = hpttol[8]
+    hpmax[2] = hpttol[9] * hlmax
+    hpmax[3] = hpttol[5]
+    hpmax[4] = hpttol[6]
+
+    # CHI (Fortran lines 364–388).
+    dm = hpttol[2]
+    dl = hpmax[2]
+    chi[1] = 1.0
+    for j in range(2, m + 1):
+        testp = hp[j] - hp[jenv]
+        if abs(testp) < hpttol[7]:
+            dp = hpttol[10]
+        elif testp > hpttol[7]:
+            dp = hpttol[11]
+        else:
+            dp = hpttol[8]
+        if hl[j] > hl[j - 1]:
+            dchi = ((hs[j] - hs[j - 1]) / dm + (hl[j] - hl[j - 1]) / dl
+                    - (hp[j] - hp[j - 1]) / dp)
+        else:
+            dchi = (hs[j] - hs[j - 1]) / dm - (hp[j] - hp[j - 1]) / dp
+        chi[j] = chi[j - 1] + dchi
+
+    # The new points, evenly in CHI between the flags (Fortran lines
+    # 389–421).
+    for j in range(1, m + 1):
+        xtab[j] = chi[j]
+        ytab[j] = hs[j]
+    _splinc_nb(xtab, ytab, y2, m, u)
+    chiprev = chi[1]
+    jprev = 1
+    mnew = 1
+    for i in range(1, iflag + 1):
+        delchi = chi[nflag[i]] - chiprev
+        npt = int(delchi) + 1
+        if mnew + npt > json:
+            return 1, iflag, too_many, mnew, jcore, jenv
+        dchi = delchi / float(npt)
+        for j in range(jprev + 1, jprev + npt + 1):
+            x = chiprev + dchi
+            y, klo, khi, st = _splintd2_nb(xtab, ytab, m, y2, x)
+            if st != 0:
+                return 4, iflag, too_many, mnew, jcore, jenv
+            hss[j] = y
+            chiprev = x
+        mnew = mnew + npt
+        jprev = mnew
+
+    # X at the new points, and the points added for its gradient (Fortran
+    # lines 430–483).
+    for j in range(1, m + 1):
+        xtab[j] = hs[j]
+        ytab[j] = hcomp[1, j]
+    _splinc_nb(xtab, ytab, y2, m, u)
+    for i in range(2, mnew + 1):
+        y, klo, khi, st = _splintd2_nb(xtab, ytab, m, y2, hss[i])
+        if st != 0:
+            return 4, iflag, too_many, mnew, jcore, jenv
+        hko[i] = y
+    if hpmax[3] > 1.0e-15:
+        ixx = 0
+        for j in range(mnew, 1, -1):
+            if hko[j] - hko[j - 1] > hpmax[3]:
+                ixx = ixx + 1
+                ixflag[ixx] = j
+        if ixx != 0:
+            mm = mnew
+            for i in range(1, ixx + 1):
+                j = ixflag[i]
+                dx = (hko[j] - hko[j - 1]) / hpmax[3]
+                nn = int(dx)
+                if mm + nn > json:
+                    return 2, iflag, too_many, mnew, jcore, jenv
+                dss = (hss[j] - hss[j - 1]) / float(nn + 1)
+                for k in range(mm + nn, j + nn - 1, -1):
+                    hss[k] = hss[k - nn]
+                for k in range(j + nn - 1, j - 2, -1):
+                    hss[k] = hss[k + 1] - dss
+                mm = mm + nn
+            mnew = mm
+
+    # Z likewise (Fortran lines 487–539).
+    for j in range(1, m + 1):
+        xtab[j] = hs[j]
+        ytab[j] = hcomp[3, j]
+    _splinc_nb(xtab, ytab, y2, m, u)
+    for i in range(2, mnew + 1):
+        y, klo, khi, st = _splintd2_nb(xtab, ytab, m, y2, hss[i])
+        if st != 0:
+            return 4, iflag, too_many, mnew, jcore, jenv
+        hfo[i] = y
+    if hpmax[4] > 1.0e-15:
+        ixx = 0
+        for j in range(mnew, 1, -1):
+            if hfo[j - 1] - hfo[j] > hpmax[4]:
+                ixx = ixx + 1
+                ixflag[ixx] = j
+        if ixx != 0:
+            mm = mnew
+            for i in range(1, ixx + 1):
+                j = ixflag[i]
+                dz = (hfo[j - 1] - hfo[j]) / hpmax[4]
+                nn = int(dz)
+                if mm + nn > json:
+                    return 3, iflag, too_many, mnew, jcore, jenv
+                dss = (hss[j] - hss[j - 1]) / float(nn + 1)
+                for k in range(mm + nn, j + nn - 1, -1):
+                    hss[k] = hss[k - nn]
+                for k in range(j + nn - 1, j - 2, -1):
+                    hss[k] = hss[k + 1] - dss
+                mm = mm + nn
+            mnew = mm
+
+    # New points too close together deleted (Fortran lines 542–556).
+    j = 1
+    hdo[j] = hss[j]
+    for jj in range(2, mnew):  # loop 810
+        if hss[jj] - hdo[j] > hpttol[1]:
+            j = j + 1
+            hdo[j] = hss[jj]
+    j = j + 1
+    hdo[j] = hss[mnew]
+    mnew = j
+    for j in range(2, mnew + 1):  # loop 820
+        hss[j] = hdo[j]
+
+    # The convection zones' edges and LC on the new points (Fortran lines
+    # 561–597).
+    if jcore > 1:
+        j = 2
+        while j <= mnew:  # loop 823
+            if hss[j] > hs[jcore]:
+                break
+            j += 1
+        jcore = j - 1
+    else:
+        jcore = 1
+    if jenv < m:
+        j = mnew - 1
+        while j >= 1:  # loop 825
+            if hss[j] < hs[jenv]:
+                break
+            j -= 1
+        jenv = j + 1
+    else:
+        jenv = mnew
+    if jcore > 1:
+        for i in range(1, jcore + 1):
+            lc[i] = True
+        jbeg = jcore + 1
+    else:
+        jbeg = 1
+    if jenv < mnew:
+        for i in range(jenv, mnew + 1):
+            lc[i] = True
+        jend = jenv - 1
+    else:
+        jend = mnew
+    if not (jend < 1 or jbeg > mnew):
+        for j in range(jbeg, jend + 1):  # loop 829
+            lc[j] = False
+
+    # Every variable on the new points (Fortran lines 602–692).
+    _interp_nb(htt0, m, mnew, hss, hpo, hto, hs, mw)
+    _interp_nb(hpp0, m, mnew, hss, hpo, hto, hs, mw)
+    _interp_nb(hll0, m, mnew, hss, hpo, hto, hs, mw)
+    _interp_nb(hrr0, m, mnew, hss, hpo, hto, hs, mw)
+    for i in range(1, iend + 1):
+        _interp_nb(hcomp[i], m, mnew, hss, hpo, hto, hs, mw)
+        _interp_nb(hcompp[i], m, mnew, hss, hpo, hto, hs, mw)
+    _interp_nb(drate0, m, mnew, hss, hpo, hto, hs, mw)
+    _osplin_nb(hss, hpo, hs, hp, m, mnew, mw)
+    _osplin_nb(hss, hro, hs, hr, m, mnew, mw)
+    _osplin_nb(hss, hlo, hs, hl, m, mnew, mw)
+    _osplin_nb(hss, hto, hs, ht, m, mnew, mw)
+    _osplin_nb(hss, hdo, hs, hd, m, mnew, mw)
+    return 0, iflag, too_many, mnew, jcore, jenv
+
+
+@accel.njit(_nrt=False)
+def _transfer_nb(mnew: int, hs: np.ndarray, hp: np.ndarray, ht: np.ndarray, hr: np.ndarray, hl: np.ndarray,
+                 hd: np.ndarray, hss: np.ndarray, hpo: np.ndarray, hto: np.ndarray, hro: np.ndarray, hlo: np.ndarray,
+                 hdo: np.ndarray) -> None:
+    """The transfer of the new points (Fortran lines 733–750), compiled."""
+    for j in range(1, mnew + 1):
+        hs[j] = hss[j]
+        hp[j] = hpo[j]
+        ht[j] = hto[j]
+        hr[j] = hro[j]
+        hl[j] = hlo[j]
+        hd[j] = hdo[j]
+
+
+@accel.njit(_nrt=False)
+def _masses_nb(m: int, hs: np.ndarray, hs1: np.ndarray, hs2: np.ndarray, clndp: float, cln: float,
+               hstot: float) -> None:
+    """The masses HS1 and HS2 (Fortran lines 763–773), compiled."""
     ds3 = math.exp(clndp * hs[1])
     ds2 = -ds3
     for i in range(2, m + 1):  # loop 1030
@@ -635,97 +1216,4 @@ def hpoint(m: int, hstot: float, hs: np.ndarray, hs1: np.ndarray, hs2: np.ndarra
         hs1[i - 1] = ds2
         hs2[i - 1] = 0.5 * (ds3 - ds1)
     hs1[m] = ds3
-    hs2[m] = math.exp(constants_mod.cln * hstot) - 0.5 * (ds2 + ds3)
-
-    if nmlpar_mod.lrot:
-        # First guess of the moment of inertia (Fortran lines 776–778).
-        for i in range(1, m + 1):
-            hi[i] = constants_mod.cc23 * hs2[i] * math.exp(
-                constants_mod.cln * 2.0 * hr[i])
-
-        # Overshoot (Fortran lines 780–781).
-        nrzone, nzone = ovrot(hcomp, hd, hp, hr, hs, ht, lc, m, lcz, mrzone,
-                              mxzone, 0, 0)
-
-        # The moment of inertia again, on the new points, before the
-        # rotation (JNT 2025/09/03) (Fortran line 786).
-        # Question (see the page): is this extra call still needed?
-        momi(eta2, hr, hs, hs2, 1, m, omega, r0, hi, qiw)
-
-        # Omega from the specific angular momentum HJM (Fortran line 791).
-        getrot(hd, hjm, hr, hs, hs2, lcz, m, eta2, hi, omega, qiw, r0)
-
-        # fp, ft, r0 and eta2 from omega (Fortran line 793).
-        fpft(hd, hr, hs, m, omega, eta2, fp, ft, hg, r0)
-
-        # The moment of inertia (Fortran line 796).
-        momi(eta2, hr, hs, hs2, 1, m, omega, r0, hi, qiw)
-
-        # The new total angular momentum and rotational kinetic energy
-        # (Fortran lines 798–811).
-        sumj = 0.0
-        sumke = 0.0
-        for i in range(1, m + 1):  # loop 1110
-            hj = hjm[i] * hs2[i]
-            hkerot[i] = 0.5 * omega[i] * hj
-            sumj = sumj + hj
-            sumke = sumke + hkerot[i]
-        iounits_mod.write(iounits_mod.ishort,
-                          f" TOTAL J OF STAR - PREVIOUS {sjtot:21.13E} NEW "
-                          f"{sumj:21.13E}\n TOTAL ROTATIONAL K.E. OF STAR-"
-                          f"PREVIOUS {skerot:21.13E} NEW {sumke:21.13E}")
-        sjtot = sumj
-        skerot = sumke
-
-        # Store the old model structure for use in diffusion (Fortran lines
-        # 813–823).
-        for i in range(1, m + 1):
-            oldrot_mod.wold[i] = omega[i]
-            oldrot_mod.hgo[i] = hg[i]
-            oldrot_mod.hio[i] = hi[i]
-            oldrot_mod.eta2x[i] = eta2[i]
-            oldrot_mod.r0x[i] = r0[i]
-            oldmod_mod.lco[i] = lc[i]
-            oldmod_mod.lczo[i] = lcz[i]
-            oldrot_mod.hjx[i] = hjm[i]
-
-    # The physics at the new points: for rotation, or for light elements
-    # with envelope overshoot (to locate the base of the overshoot region)
-    # (Fortran lines 828–834).
-    if nmlpar_mod.lrot or (nmlpar_mod.lexcom and nmlpar_mod.lovste):
-        physic(fp, ft, hcomp, hd, hg, hl, hp, hr, hs, ht, lc, m, teffl, cmixl)
-
-        # Store what diffusion needs at the start of the step (Fortran lines
-        # 839–856).
-        for im in range(1, m + 1):
-            oldphy_mod.delro[im] = scrtch_mod.sdel[1, im]
-            oldphy_mod.delo[im] = scrtch_mod.sdel[2, im]
-            oldphy_mod.delao[im] = scrtch_mod.sdel[3, im]
-            oldphy_mod.amuo[im] = temp_mod.hamu[im]
-            oldphy_mod.oo[im] = scrtch_mod.so[im]
-            oldphy_mod.cpo[im] = temp_mod.cp[im]
-            oldphy_mod.qdto[im] = temp_mod.sqdt[im]
-            oldphy_mod.velo[im] = scrtch_mod.svel[im]
-            oldphy_mod.visco[im] = temp_mod.visc[im]
-            oldphy_mod.thdifo[im] = temp_mod.thdif[im]
-            dwmax_mod.qwrmx0[im] = dwmax_mod.qwrmax[im]
-
-        # The time evolution of the angular velocity (MHP 06/02) (Fortran
-        # lines 859–867).
-        cln = constants_mod.cln
-        for i in range(2, m + 1):
-            dr = math.exp(cln * hr[i]) - math.exp(cln * hr[i - 1])
-            dw = omega[i] - omega[i - 1]
-            wmid = 0.5 * (omega[i] + omega[i - 1])
-            fac = (2.0 * (hr[i] + hr[i - 1]) - 0.5 * (hs[i] + hs[i - 1])
-                   - constants_mod.cgl)
-            oldrot2_mod.tho[i] = math.exp(cln * fac) * wmid * dw / dr
-            oldrot2_mod.qwrst[i] = dw / dr
-
-    # A new surface opacity table, if needed (Fortran lines 870–875).
-    if abs(comp_mod.xnew - hcomp[1, m]) > 1.0e-8:
-        comp_mod.xnew = hcomp[1, m]
-        comp_mod.znew = hcomp[3, m]
-        surfopac(comp_mod.xnew)
-
-    return m, lreset, jcore, jenv, sjtot, skerot
+    hs2[m] = math.exp(cln * hstot) - 0.5 * (ds2 + ds3)

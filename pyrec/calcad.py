@@ -33,6 +33,36 @@ starcz = np.zeros(JSON + 1)
 abeg0 = amin0 = amax0 = ebeg0 = emin0 = emax0 = 0.0
 
 
+def _e0p(v: float, w: int, d: int) -> str:
+    """Fortran's Ew.d edit descriptor under the default scale factor 0P (the
+    0.ddd form), as gfortran writes it.
+
+    Parameters
+    ----------
+    v : float
+        The value.
+    w, d : int
+        The field's width and the digits after the point.
+
+    Returns
+    -------
+    str
+        The field, right-justified to w characters: the leading 0 dropped
+        where the field is too narrow for it, the E dropped for an exponent
+        beyond 99, and '*' * w if it still does not fit (checked against
+        gfortran 13.3.0 on 48,204 fields, Nov 15, 2026).
+    """
+    m, x = f"{v:.{d - 1}E}".split('E')
+    sign = '-' if m.startswith('-') else ''
+    digits = m.lstrip('-').replace('.', '')
+    x = 0 if v == 0 else int(x) + 1
+    exp = f"E{x:+03d}" if abs(x) <= 99 else f"{x:+04d}"
+    text = f"{sign}0.{digits}{exp}"
+    if len(text) > w:
+        text = f"{sign}.{digits}{exp}"
+    return text.rjust(w) if len(text) <= w and abs(x) <= 999 else '*' * w
+
+
 def calcad(hr: np.ndarray, rczl: float, m: int, hd: np.ndarray, hp: np.ndarray, ht: np.ndarray, bl: float,
            fp: np.ndarray, ft: np.ndarray, hstot: float, teffl: float, hcomp: np.ndarray, dage: float, jenv: int,
            cmixl: float) -> None:
@@ -292,4 +322,4 @@ def calcad(hr: np.ndarray, rczl: float, m: int, hd: np.ndarray, hp: np.ndarray, 
                 row = (dage, starr[i], starc[i], 0.0, 0.0, acd.deladj[i],
                        gm1[i], starp[i], start[i], stard[i], starx[i])
             iounits_mod.write(iounits_mod.iclcd,
-                              " " + "".join(f"{x:16.8E}" for x in row))
+                              " " + "".join(_e0p(x, 16, 8) for x in row))  # 11E16.8, 0P

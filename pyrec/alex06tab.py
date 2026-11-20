@@ -1,5 +1,13 @@
 """Python version of alex06tab.f (YREC 7be4133): the Alexander (2006)
-low-temperature opacity table interpolated to one composition (X, Z)."""
+low-temperature opacity table interpolated to one composition (X, Z).
+
+Functions
+---------
+alex06tab : The table CAPALEX06 at alot06_mod's XE, ZE (plain Python; called when X or Z changes).
+_combine : One four-table weighted sum over all (T, R).
+_stop_composition : FORMAT 5, then STOP 1.
+
+"""
 
 import numpy as np
 
@@ -9,10 +17,10 @@ from pyrec import galot06_mod
 from pyrec import iounits_mod
 from pyrec.intrp2 import intrp2
 
-NUMX = 9
-NUMZ = 16
-NUMT = 85
-NUMD = 19
+NUMX = 9  # The tables' X values (PARAMETER).
+NUMZ = 16  # Their Z values.
+NUMT = 85  # Their temperatures.
+NUMD = 19  # Their values of log R.
 
 # SAVE: the work arrays keep their values between calls.
 qr = np.zeros(5)
@@ -20,7 +28,7 @@ fx = np.zeros(5)
 captemp = np.zeros((5, NUMT + 1, NUMD + 1))
 
 
-def _stop_composition():
+def _stop_composition() -> None:
     """FORMAT 5 to the terminal and the .short file, then STOP 1."""
 
     a = alot06_mod
@@ -31,9 +39,21 @@ def _stop_composition():
     raise SystemExit(1)    # STOP 1, the run-time error code
 
 
-def _combine(kk, kk2, kk3, kk4):
+def _combine(kk: int, kk2: int, kk3: int, kk4: int) -> np.ndarray:
     """FX(1)*T(KK) + FX(2)*T(KK2) + FX(3)*T(KK3) + FX(4)*T(KK4), over all
-    (T, R), in the Fortran's order of the sum."""
+    (T, R), in the Fortran's order of the sum (Fortran lines 83–88, 105–110).
+
+    Parameters
+    ----------
+    kk, kk2, kk3, kk4 : int
+        The four tables' indices JJ = NUMZ*(IX-1) + IZ in alot06all_mod's CAPTALEX06.
+
+    Returns
+    -------
+    np.ndarray, shape: `(NUMT, NUMD)`, dtype: ``float64``
+        The weighted sum (with this file's weights fx).
+
+    """
 
     t = alot06all_mod.captalex06
     return (fx[1] * t[kk, 1:, 1:] + fx[2] * t[kk2, 1:, 1:]

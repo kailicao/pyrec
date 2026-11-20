@@ -1,5 +1,12 @@
 """Python version of op95ztab.f (YREC 7be4133): the OPAL95 opacity tables
-at the model's fixed Z, from the full set."""
+at the model's fixed Z, from the full set.
+
+Functions
+---------
+op95ztab : CAPPA and ZTAB at the run's Z (plain Python; called once at setup).
+_fill_table : One table of CAPPA, a four-point weighted sum of CAPPA2's.
+
+"""
 
 import numpy as np
 
@@ -7,9 +14,9 @@ from pyrec import llot95_mod
 from pyrec import llot95a_mod
 from pyrec.intrp2 import intrp2
 
-NUMT = 70
-NUMD = 19
-NUMZ = 13
+NUMT = 70  # The tables' temperatures (PARAMETER).
+NUMD = 19  # Their values of log R.
+NUMZ = 13  # Their Z values.
 
 # Locals kept between calls (SAVE): IDZ2 and BB matter if label 30 is
 # reached without setting them (a suspected bug, see the page).
@@ -20,9 +27,20 @@ idz = 0
 idz2 = 0
 
 
-def _fill_table(itab, idzz, w):
+def _fill_table(itab: int, idzz: int, w: np.ndarray) -> None:
     """CAPPA(itab, j, k) = sum_n w(n) * CAPPA2(NZ(idzz+n-1)+itab, j, k),
-    summed in the Fortran's order."""
+    summed in the Fortran's order (Fortran lines 56–66, and the same loops for tables 9 and 10).
+
+    Parameters
+    ----------
+    itab : int
+        The X table, 1-10.
+    idzz : int
+        The first of the four Z tables.
+    w : np.ndarray, shape: `(5,)`, dtype: ``float64``
+        The four weights in Z (index 0 unused).
+
+    """
 
     m = llot95a_mod
     i1 = m.nz[idzz] + itab
@@ -45,7 +63,10 @@ def op95ztab(z: float) -> None:
 
     Translates: op95ztab.f#OP95ZTAB (7be4133)
 
-    Arguments: z, the desired metallicity. Returns nothing.
+    Parameters
+    ----------
+    z : float
+        The desired metallicity.
 
     """
 

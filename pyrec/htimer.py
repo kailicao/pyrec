@@ -34,6 +34,34 @@ hf1 = np.zeros(_json + 1)
 hf2 = np.zeros(_json + 1)
 
 
+def _htimer_e0p(v: float, w: int, d: int) -> str:
+    """Fortran's Ew.d edit descriptor under the default scale factor 0P (0.ddd form, two exponent digits).
+
+    Parameters
+    ----------
+    v : float
+        The value.
+    w, d : int
+        The field's width and the digits after the point.
+
+    Returns
+    -------
+    str
+        The field, right-justified to w characters ('*' * w if too narrow).
+    """
+    # The mantissa rounded once, by Python's correctly rounded E format; the leading 0 dropped where
+    # the field is too narrow, the E dropped for an exponent beyond 99, as gfortran does.
+    m, ex = f"{v:.{d - 1}E}".split('E')
+    sign = '-' if m.startswith('-') else ''
+    digits = m.lstrip('-').replace('.', '')
+    ex = 0 if v == 0 else int(ex) + 1
+    exp = f"E{ex:+03d}" if abs(ex) <= 99 else f"{ex:+04d}"
+    text = f"{sign}0.{digits}{exp}"
+    if len(text) > w:
+        text = f"{sign}.{digits}{exp}"
+    return text.rjust(w) if len(text) <= w and abs(ex) <= 999 else '*' * w
+
+
 def htimer(delts: float, deltsh: float, m: int, hd: np.ndarray, hl: np.ndarray, hs1: np.ndarray, hs2: np.ndarray,
            ht: np.ndarray, hcomp: np.ndarray, jcore: int, jxmid: int, tlumx: np.ndarray, dage: float, ddage: float,
            nk: int, hp: np.ndarray, hr: np.ndarray, omega: np.ndarray, dwmax: float, jxbeg: int,
@@ -79,7 +107,7 @@ def htimer(delts: float, deltsh: float, m: int, hd: np.ndarray, hl: np.ndarray, 
         if nml.lptime:
             if ht[1] > 7.1 and tlumx[7] < 0.0:
                 print(f'LPTIME SET FALSE - TC {ht[1]:7.4f}'
-                      f' EGRAV {tlumx[7]:10.2E}')
+                      f' EGRAV {_htimer_e0p(tlumx[7], 10, 2)}')  # format 100
                 nml.lptime = False
 
         # The structure criterion; a zero time step in the model will fritz
