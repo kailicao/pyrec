@@ -249,8 +249,8 @@ def eqstat2(tl: float, t: float, pl: float, p: float, dl: float, d: float, x: fl
     if beta < 0.0:
         # Question (see the page): the routine goes on with beta < 0.
         iounits_mod.write(iounits_mod.ishort,
-                          f" EQSTAT2: BETA is negative: TL,PL,BETA,1-BETA "
-                          f"{tl} {pl} {beta} {1.0 - beta}")
+                          " EQSTAT2: BETA is negative: TL,PL,BETA,1-BETA"  # list-directed (eqstat2.f lines 159-162)
+                          + "".join(iounits_mod.list_real(v) for v in (tl, pl, beta, 1.0 - beta)))
     betai = 1.0 / beta
     beta14 = 4.0 * betai * min(1.0, beta14)
     eta = 0.0
@@ -522,8 +522,10 @@ def _eqstat2_fast(tl: float, t: float, pl: float, p: float, dl: float, d: float,
             esac06_mod.finish(r[25], x, r[27], r[26])
         return r[:22]
     if flags & 1:
-        iounits_mod.write(iounits_mod.ishort, f" EQSTAT2: BETA is negative: TL,PL,BETA,1-BETA "
-                                              f"{tl} {pl} {float(fo[0])} {1.0 - float(fo[0])}")
+        # list-directed (eqstat2.f lines 159-162)
+        iounits_mod.write(iounits_mod.ishort, " EQSTAT2: BETA is negative: TL,PL,BETA,1-BETA"
+                                              + "".join(iounits_mod.list_real(v) for v in
+                                                        (tl, pl, float(fo[0]), 1.0 - float(fo[0]))))
     if flags & 2:
         eqsaha_mod._failure(tl, pl)
     if flags & 4:
@@ -558,17 +560,18 @@ def _eqstat2_k(tl: float, t: float, pl: float, p: float, dl: float, d: float, x:
 
 @accel.njit(inline="always", _nrt=False)
 def _eos_point(tl: float, pl: float, dl: float, x: float, z: float, comp: np.ndarray, fxion: np.ndarray, qdt: float,
-               qdp: float, lderiv: bool, latmo: bool, ksaha: int, xxdh: float, yydh: float, zzdh: float, idtscv: int,
-               idp: int, k3: int, l2: int, ssv: np.ndarray, ea: tuple) -> tuple:
+               qdp: float, qcp: float, dela: float, lderiv: bool, latmo: bool, ksaha: int, xxdh: float, yydh: float,
+               zzdh: float, idtscv: int, idp: int, k3: int, l2: int, ssv: np.ndarray, ea: tuple) -> tuple:
     """OOP eos (Nov 18, 2026): pyrec's own binding of the chains' `eos_point` (families.py): eqstat2's
-    kernel at one point, with the inputs the chains pass (T, P, the derivatives, BETA and the rest zero, as eqstat
-    and coefft pass them), the point's composition comp (HCOMP's column, shape (16,); not read by YREC's EOS, which
-    takes X and Z and the envelope's metal mixture: there for other families), eqsaha's starting guess ssv
+    kernel at one point, with the inputs the chains pass (DL, QDT, QDP, QCP, DELA; T, P, the second derivatives,
+    BETA and the rest zero, as eqstat and coefft pass them), the point's composition comp (HCOMP's column, shape
+    (16,); not read by YREC's EOS, which takes X and Z and the envelope's metal mixture: there for other families),
+    eqsaha's starting guess ssv
     (State.saha_guess in the OOP version), and ea = eqstat.eos_args() (its xxdh, yydh, zzdh replaced by the
     arguments, which coefft sets point by point with LDH). Returns _eqstat2_kv's 28 values."""
     (cln, ca3, cgas, cmkh, clni, tscut, ldifz, lscv, lopale06, ldh, etadh0, etadh1, xenv, zenv, amuenv, cdh, _, _, _,
      es, gs) = ea
-    return _eqstat2_kv(tl, 0.0, pl, 0.0, dl, 0.0, x, z, 0.0, 0.0, 0.0, fxion, 0.0, 0.0, 0.0, 0.0, qdt, qdp, 0.0, 0.0,
+    return _eqstat2_kv(tl, 0.0, pl, 0.0, dl, 0.0, x, z, 0.0, 0.0, 0.0, fxion, 0.0, 0.0, 0.0, 0.0, qdt, qdp, qcp, dela,
                        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, lderiv, latmo, ksaha, cln, ca3, cgas, cmkh, clni, tscut, ldifz,
                        lscv, lopale06, ldh, etadh0, etadh1, xenv, zenv, amuenv, cdh, xxdh, yydh, zzdh, idtscv, idp, k3,
                        l2, es, gs, ssv)

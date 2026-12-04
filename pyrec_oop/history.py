@@ -1,7 +1,15 @@
 """A run's history: one row per step, plus full snapshots (NPZ) at chosen steps.
 
-A thin stub: the rows' columns and YREC's track format (WRTOUT's .track) come
-when the output is wrapped.
+The rows hold the star's global values after each step (the State's, and a few
+derived ones: the photospheric radius, the central and surface composition), so
+that a run's tracks come as NumPy arrays (`History.column`, `history['age']`);
+YREC's own track format (WRTOUT's .track) is still written by the run as text.
+
+A row is added after the step's last stage, once the time step (HTIMER) has set the length of the *next* step,
+as main.f writes its track (HTIMER at line 1055, WRTOUT at 1078): 'step_years' and 'timestep' are that next
+step's length (at a fixed end age, the step floored to reach it), the same values as the .track file's. The step
+that produced row i is therefore row i-1's: age[i] - age[i-1] = step_years[i-1] * 1e-9 within a kind card
+(np.diff(history['age']) gives the steps taken, in Gyr).
 
 Classes
 -------
@@ -10,6 +18,9 @@ History : Per-step rows and snapshot paths.
 Constants
 ---------
 ROW_FIELDS : The State fields each row records by default.
+DERIVED_FIELDS : The values each row adds, computed from the State.
+UNITS : Each column's units.
+DESCRIPTIONS : What each column holds.
 
 """
 
@@ -22,8 +33,53 @@ import numpy as np
 
 from pyrec_oop.state import State
 
-# The State fields of a row (a sketch; YREC's .track has more, from WRTOUT).
-ROW_FIELDS = ('model_number', 'age', 'timestep', 'mass', 'log_luminosity', 'log_teff', 'n_shells')
+# The State fields of a row.
+ROW_FIELDS = ('model_number', 'kind_card', 'age', 'step_years', 'timestep', 'mass', 'log_luminosity', 'log_teff',
+              'n_shells')
+
+# The values a row adds (`_derived`).
+DERIVED_FIELDS = ('log_radius', 'radius', 'central_x', 'central_y', 'central_z', 'central_log_temperature',
+                  'central_log_density', 'central_log_pressure', 'surface_x', 'surface_y', 'surface_z')
+
+UNITS = {
+    'model_number': '', 'kind_card': '', 'age': 'Gyr', 'step_years': 'yr', 'timestep': 's', 'mass': 'M_sun',
+    'log_luminosity': 'log10 L_sun', 'log_teff': 'log10 K', 'n_shells': '', 'log_radius': 'log10 R_sun',
+    'radius': 'R_sun', 'central_x': 'mass fraction', 'central_y': 'mass fraction', 'central_z': 'mass fraction',
+    'central_log_temperature': 'log10 K', 'central_log_density': 'log10 g cm^-3',
+    'central_log_pressure': 'log10 dyn cm^-2', 'surface_x': 'mass fraction', 'surface_y': 'mass fraction',
+    'surface_z': 'mass fraction',
+}
+
+DESCRIPTIONS = {
+    'model_number': "YREC's model number after the step", 'kind_card': 'the kind card (run) the step belongs to',
+    'age': 'the age after the step',
+    'step_years': "the next step's length (DDAGE, as HTIMER sets it after this step; the .track file's), "
+                  'not the step that produced the row',
+    'timestep': "the next step's length in seconds (DELTS), as 'step_years'",
+    'mass': 'the total mass', 'log_luminosity': 'the surface luminosity', 'log_teff': 'the effective temperature',
+    'n_shells': 'the number of shells', 'log_radius': 'the photospheric radius, from L and Teff',
+    'radius': 'the photospheric radius, from L and Teff', 'central_x': 'X at the center (shell 1)',
+    'central_y': 'Y at the center', 'central_z': 'Z at the center', 'central_log_temperature': 'T at the center',
+    'central_log_density': 'the density at the center', 'central_log_pressure': 'the pressure at the center',
+    'surface_x': 'X at the surface (the last shell)', 'surface_y': 'Y at the surface', 'surface_z': 'Z at the surface',
+}
+
+
+def _derived(state: State) -> dict:
+    """The derived values of a row: the photospheric radius from L and Teff (as main.f's solar calibration
+    computes it: log R = (log L + log L_sun - log 4 pi - log sigma - 4 log Teff) / 2 - log R_sun), and the
+    central (shell 1) and surface (shell m) values."""
+
+    from pyrec import constants_mod as c
+    comp = state.composition
+    m = min(max(int(state.n_shells), 1), comp.shape[1] - 1)   # a State whose shells are not filled: its last
+    log_r = 0.5 * (state.log_luminosity + c.clsunl - c.c4pil - c.csigl - 4.0 * state.log_teff) - c.crsunl
+    return {'log_radius': float(log_r), 'radius': float(10.0 ** log_r),
+            'central_x': float(comp[1, 1]), 'central_y': float(comp[2, 1]), 'central_z': float(comp[3, 1]),
+            'central_log_temperature': float(state.log_temperature[1]),
+            'central_log_density': float(state.log_density[1]),
+            'central_log_pressure': float(state.log_pressure[1]),
+            'surface_x': float(comp[1, m]), 'surface_y': float(comp[2, m]), 'surface_z': float(comp[3, m])}
 
 
 class History:
@@ -41,8 +97,11 @@ class History:
     -------
     append : Add a step's row.
     snapshot : Save the State in NPZ and record its path.
-    column : One column as an array.
+    column : One column as an array (also history[name]).
+    names : The columns.
+    arrays : Every column as an array.
     to_npz : The table as arrays in one NPZ file.
+    from_npz : The table back from its NPZ file.
     copy : A deep copy (snapshot files are shared, not copied).
 
     """
@@ -61,7 +120,7 @@ class History:
 
         """
         row = {name: getattr(state, name) for name in ROW_FIELDS}
-        row['central_x'] = float(state.composition[1, 1])
+        row.update(_derived(state))
         row.update(values)
         self.rows.append(row)
         return row
@@ -79,11 +138,39 @@ class History:
 
         return np.array([row.get(name) for row in self.rows])
 
+    @property
+    def names(self) -> list[str]:
+        """The columns (those of the first row)."""
+
+        return list(self.rows[0]) if self.rows else []
+
+    def arrays(self) -> dict[str, np.ndarray]:
+        """Every column as an array, {name: shape (n_rows,)}."""
+
+        return {name: self.column(name) for name in self.names}
+
+    def __getitem__(self, name: str) -> np.ndarray:
+        """history['age']: one column (`column`)."""
+
+        if self.rows and name not in self.rows[0]:
+            raise KeyError(f"{name}: not a column of the history ({', '.join(self.names)})")
+        return self.column(name)
+
     def to_npz(self, path: str | Path) -> None:
         """The table, one array per column (the columns of the first row)."""
 
-        names = list(self.rows[0]) if self.rows else []
-        np.savez(path, **{name: self.column(name) for name in names})
+        np.savez(path, **self.arrays())
+
+    @classmethod
+    def from_npz(cls, path: str | Path) -> History:
+        """A history from `to_npz`'s file (its rows rebuilt; no snapshots)."""
+
+        new = cls()
+        with np.load(path, allow_pickle=False) as npz:
+            columns = {name: npz[name].tolist() for name in npz.files}
+        n = len(next(iter(columns.values()))) if columns else 0
+        new.rows = [{name: values[i] for name, values in columns.items()} for i in range(n)]
+        return new
 
     def copy(self) -> History:
         """A deep copy of the rows; snapshot files are shared."""

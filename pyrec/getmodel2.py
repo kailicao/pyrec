@@ -40,18 +40,8 @@ def _fields(line: str | None, spec: list) -> list:
         elif kind == 'i':
             out.append(int(t) if t else 0)
         else:
-            t = t.upper().replace('D', 'E')
-            if not t:
-                out.append(0.0)
-                continue
-            # One correctly rounded conversion of the whole field, as gfortran's read does (a mantissa scaled by
-            # a power of ten afterwards differs in the last bit); without a decimal point, the implied decimals
-            # go into the exponent.
-            mant, sep, expo = t.partition('E')
-            e = int(expo) if sep else 0
-            if '.' not in mant:
-                e -= item[2]
-            out.append(float(f"{mant}E{e}"))
+            # Every form Fortran reads (an exponent of three digits is written without its letter: 0.94922915-297)
+            out.append(iounits_mod.fortran_real(t, item[2] if len(item) > 2 else 0))
     return out
 
 

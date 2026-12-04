@@ -75,7 +75,7 @@ def check_eqstat_k():
         f1 = np.zeros(4)
         # OOP eos: the context, the data, the guess, the composition.
         ea = (eqstat.eos_args(), eqstat.eos_args(), eqsaha.sv, np.zeros(16))
-        stop = eqstat._eqstat_k(tl, pl, x, z, f1, True, False, ksaha, ea, ist, r)
+        stop = eqstat._eqstat_k(tl, pl, x, z, f1, True, False, ksaha, 0.0, 0.0, 0.0, 0.0, ea, ist, r)
         eqsaha.sv[...] = sv
         f2 = np.zeros(4)
         v = eqstat.eqstat(tl, 0.0, pl, 0.0, 0.0, 0.0, x, z, 0.0, 0.0, 0.0, f2, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,

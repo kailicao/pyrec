@@ -68,52 +68,32 @@ def profiles(state, physics, out: SimpleNamespace | None = None) -> None:
         arrays by default, which pyrec's VISCOS and its other readers use).
 
     """
-    from pyrec import comp2_mod, comp_mod, debhu_mod, dpmix_mod, nmlpar_mod
+    from pyrec import comp2_mod, comp_mod, dpmix_mod
     o = pyrec_out() if out is None else out
     s = state
     m = s.n_shells
     hcomp = s.composition
     sdel = o.gradients
     fxion = _saved.ionization
-    eos, opacity, convection = physics.eos, physics.opacity, physics.convection
 
-    # Step 1: the EOS, the opacity, and the gradients at every shell (physic.f lines 81-142).
-    for im in range(1, m + 1):
-        sl = s.log_mass[im]
-        tl = s.log_temperature[im]
-        pl = s.log_pressure[im]
-        rl = s.log_radius[im]
-        b = s.luminosity[im]
-        x = hcomp[1, im]
-        z = hcomp[3, im]
-        dl = s.log_density[im]
-        fpl = s.distortion_fp[im]
-        ftl = s.distortion_ft[im]
-        if nmlpar_mod.ldh:                                        # the Debye-Hueckel correction (lines 98-107)
-            debhu_mod.xxdh = hcomp[1, im]
-            debhu_mod.yydh = hcomp[2, im] + hcomp[4, im]
-            debhu_mod.zzdh = hcomp[3, im]
-            debhu_mod.zdh[1] = hcomp[5, im] + hcomp[6, im]
-            debhu_mod.zdh[2] = hcomp[7, im] + hcomp[8, im]
-            debhu_mod.zdh[3] = hcomp[9, im] + hcomp[10, im] + hcomp[11, im]
-        (t, p, dl, d, _, _, _, _, _, _, _, qdt, qdp,
-         qcp, dela, qdtt, qdtp, qat, qap, qcpt, qcpp, _saved.saha_iterations) = eos.plain(
-            tl, 0.0, pl, 0.0, dl, 0.0, x, z, 0.0, 0.0, 0.0, fxion, 0.0, 0.0,
-            0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
-            False, False, _saved.saha_iterations)
-        kappa, _, qod, qot = opacity.plain(dl, tl, x, z, fxion)
-        (dele, delr, _, _, _, vel, lconv) = convection.plain(
-            tl, t, pl, p, d, rl, sl, b, kappa, qdt, qdp, qot, qod, qcp, 0.0,
-            0.0, dela, qdtt, qdtp, qat, qap, 0.0, 0.0, 0.0, qcpt, qcpp,
-            0.0, False, False, fpl, ftl, s.log_teff, s.mixing_length, overshoot_point=im)
-        s.convective[im] = lconv
-        sdel[1, im] = delr
-        sdel[2, im] = dele
-        sdel[3, im] = dela
-        o.kappa[im] = kappa
-        o.cp[im] = qcp
-        o.dlnrho_dlnt[im] = qdt
-        o.convective_velocity[im] = vel
+    # Step 1: the EOS, the opacity, and the gradients at every shell (physic.f lines 81-142): with Numba and the
+    # installed families, through pyrec.physic's chain (Nov 20, 2026), which leaves to _shell, from the stage where it
+    # stopped, the shells its kernels do not cover; else shell by shell in _shell.
+    if _chain_ok(physics):
+        from pyrec import physic as _physic
+        im = 1
+        while im <= m:
+            stage, im, _saved.saha_iterations = _physic.chain(
+                im, m, _saved.saha_iterations, s.log_mass, s.log_temperature, s.log_pressure, s.log_radius,
+                s.luminosity, hcomp, s.log_density, s.distortion_fp, s.distortion_ft, s.log_teff, s.mixing_length,
+                s.convective, sdel, o.kappa, o.cp, o.dlnrho_dlnt, o.convective_velocity, fxion)
+            if stage == 0:
+                break
+            _shell(s, o, physics, im, stage, _physic._buf)
+            im += 1
+    else:
+        for im in range(1, m + 1):
+            _shell(s, o, physics, im)
     # physic leaves DPMIX_MOD's IOVIM at the last shell, and coefft's kernel starts from it: kept for the bits.
     dpmix_mod.iovim = m
 
@@ -125,3 +105,78 @@ def profiles(state, physics, out: SimpleNamespace | None = None) -> None:
     _shear.diffusivity_viscosity(hcomp, s.log_density, s.log_temperature, m, s.thermal_diffusivity, s.viscosity)
     _shear.stability_limit(s.log_mass, s.log_pressure, s.log_density, s.mean_gravity, s.convective, sdel[2],
                            sdel[3], m, out=s.shear_limit)
+
+
+def _shell(s, o: SimpleNamespace, physics, im: int, stage: int = 1, buf: np.ndarray | None = None) -> None:
+    """Step 1 of profiles at shell im (physic.f lines 81-142), the plain code: the Debye-Hueckel composition, the EOS,
+    the opacity, and the gradients; from `stage` on when pyrec.physic's chain did the first part (2: the EOS, with a
+    message or a status to handle here; 3: the EOS, and the opacity's kernel stopped; 4: the EOS and the opacity, and
+    TPGRAD's kernel sent the shell to the plain code), the chain's results in buf."""
+    from pyrec import accel, debhu_mod, nmlpar_mod
+    from pyrec import eqstat as eqstat_mod
+    hcomp = s.composition
+    sdel = o.gradients
+    fxion = _saved.ionization
+    eos, opacity, convection = physics.eos, physics.opacity, physics.convection
+    sl = s.log_mass[im]
+    tl = s.log_temperature[im]
+    pl = s.log_pressure[im]
+    rl = s.log_radius[im]
+    b = s.luminosity[im]
+    x = hcomp[1, im]
+    z = hcomp[3, im]
+    dl = s.log_density[im]
+    fpl = s.distortion_fp[im]
+    ftl = s.distortion_ft[im]
+    if stage <= 1 and nmlpar_mod.ldh:                         # the Debye-Hueckel correction (lines 98-107)
+        debhu_mod.xxdh = hcomp[1, im]
+        debhu_mod.yydh = hcomp[2, im] + hcomp[4, im]
+        debhu_mod.zzdh = hcomp[3, im]
+        debhu_mod.zdh[1] = hcomp[5, im] + hcomp[6, im]
+        debhu_mod.zdh[2] = hcomp[7, im] + hcomp[8, im]
+        debhu_mod.zdh[3] = hcomp[9, im] + hcomp[10, im] + hcomp[11, im]
+    if stage <= 1:
+        (t, p, dl, d, _, _, _, _, _, _, _, qdt, qdp,
+         qcp, dela, qdtt, qdtp, qat, qap, qcpt, qcpp, _saved.saha_iterations) = eos.plain(
+            tl, 0.0, pl, 0.0, dl, 0.0, x, z, 0.0, 0.0, 0.0, fxion, 0.0, 0.0,
+            0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+            False, False, _saved.saha_iterations)
+    else:
+        # The chain's EOS call (stage 2: its messages, scveos_mod's stencil, and esac06's finish first); without
+        # derivatives, eqstat returns QDTT ... QCPP as passed in, zero.
+        if stage == 2:
+            eqstat_mod.eos_tail(buf, tl, pl, x, z, fxion)
+        (t, p, dl, d, _, _, _, _, _, _, _, qdt, qdp, qcp, dela) = buf[:15].tolist()
+        qdtt = qdtp = qat = qap = qcpt = qcpp = 0.0
+        _saved.saha_iterations = int(buf[21])
+    if stage <= 2:
+        kappa, _, qod, qot = opacity.plain(dl, tl, x, z, fxion)
+    elif stage == 3:
+        # The opacity's kernel stopped (condopacp): the plain code, as getopac itself does (as coefft's _point).
+        accel.USE_NUMBA = False
+        try:
+            kappa, _, qod, qot = opacity.plain(dl, tl, x, z, fxion)
+        finally:
+            accel.USE_NUMBA = accel.HAVE_NUMBA
+    else:
+        kappa, _, qod, qot = buf[28:32].tolist()
+    (dele, delr, _, _, _, vel, lconv) = convection.plain(
+        tl, t, pl, p, d, rl, sl, b, kappa, qdt, qdp, qot, qod, qcp, 0.0,
+        0.0, dela, qdtt, qdtp, qat, qap, 0.0, 0.0, 0.0, qcpt, qcpp,
+        0.0, False, False, fpl, ftl, s.log_teff, s.mixing_length, overshoot_point=im)
+    s.convective[im] = lconv
+    sdel[1, im] = delr
+    sdel[2, im] = dele
+    sdel[3, im] = dela
+    o.kappa[im] = kappa
+    o.cp[im] = qcp
+    o.dlnrho_dlnt[im] = qdt
+    o.convective_velocity[im] = vel
+
+
+def _chain_ok(physics) -> bool:
+    """Whether step 1 runs through pyrec.physic's chain: Numba, the families passed being the installed ones (whose
+    kernels the chain calls), and their `serves` (families.chains_serve, as coefft's kernel_ok)."""
+    from pyrec import accel, families
+    return bool(accel.USE_NUMBA and physics.eos is families.eos() and physics.opacity is families.opacity()
+                and physics.convection is families.convection() and families.chains_serve())

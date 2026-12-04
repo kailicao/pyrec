@@ -37,7 +37,8 @@ from pyrec import nmlpar_mod
 from pyrec.condopacpint import _condopacpint_nb, condopacpint
 from pyrec.getalex06 import _getalex06_nb, getalex06
 from pyrec.getopal95 import _getopal95_nb, getopal95
-from pyrec.gtpurz import gtpurz
+from pyrec import gtpurz as _gtpurz_m
+from pyrec.gtpurz import _gtpurz_nb, gtpurz
 
 Z_HEBURN = 0.1  # Above this Z (and TL_HEBURN), the pure-Z table is blended in (0.1D0, Fortran line 109).
 TL_HEBURN = 7.0  # log T (K) above which, with Z > Z_HEBURN, the pure-Z table is blended in (7.0D0, line 109).
@@ -283,8 +284,10 @@ def getopac(dl: float, tl: float, x: float, z: float, o: float, ol: float, qod: 
 # condopacpint, and condopacp with cinterp3 and hunt, so that a call of getopac costs one call from Python. The
 # module arrays are passed in (changed in place); the module scalars go in small arrays (getalex06's IT and ID,
 # getopal95's ist and fst, condopacp's guesses) and are written back here. fast_path() sends every other case
-# (a new X or Z for the molecular table, the helium-burning and 4D paths, the stops, condopacp's table not yet read)
-# to the plain code.
+# (a new X or Z for the molecular table, the 4D path forced for the acoustic-depth output, the stops, condopacp's
+# table not yet read) to the plain code. OPAL 1995's 4D path (Z off the table's, as under settling) and the
+# helium-burning path (the pure-Z table, gtpurz's kernel, blended with OPAL 1995 at Z = ZIT) are in the kernel since
+# Nov 20, 2026.
 
 def fast_path(dl: float, tl: float, x: float, z: float) -> bool:
     """True when the kernel's paths serve the call (as the plain code would branch: Fortran lines 78–155, 190).
@@ -309,8 +312,9 @@ def fast_path(dl: float, tl: float, x: float, z: float) -> bool:
             return False
     if not (tl < nml.tmolmin and lgotatm):
         if z > Z_HEBURN and tl > TL_HEBURN:
-            return False
-        if z > Z_MAX or (abs(z - comp_mod.zenv) > nml.optol and not newopac_mod.l2z and not nml.lopal95):
+            if not nml.lpurez:                        # the helium-burning path's stop (in the kernel since Nov 20)
+                return False
+        elif z > Z_MAX or (abs(z - comp_mod.zenv) > nml.optol and not newopac_mod.l2z and not nml.lopal95):
             return False
         if not nml.lopal95 or not _g95.fast_path(tl, z):
             return False
@@ -350,7 +354,8 @@ def kernel(dl: float, tl: float, x: float, z: float, fxion: np.ndarray) -> tuple
     guess[2] = _cm.ir
     o, ol, qod, qot, status = _getopac_nb(dl, tl, x, z, fxion, nml.tmolmin, nml.tmolmax, nml.lcondopacp,
                                           a.capalex06, galot06_mod.tgr06, galot06_mod.r0gr06, constants_mod.cln, ga,
-                                          *_g95.kernel_args(), ist, fst, _cm.at, _cm.ar, _cm.az, _cm.akap, guess)
+                                          *_g95.kernel_args(), ist, fst, _cm.at, _cm.ar, _cm.az, _cm.akap, guess,
+                                          _gtpurz_m.data_in())
     a.it, a.id = ga.tolist()
     _g95.state_out(ist, fst)
     _cm.iz, _cm.it, _cm.ir = guess.tolist()
@@ -363,8 +368,9 @@ def _getopac_nb(dl: float, tl: float, x: float, z: float, fxion: np.ndarray, tmo
                 ga: np.ndarray, jx: np.ndarray, jd: np.ndarray, bt: np.ndarray, btt: np.ndarray, bd: np.ndarray,
                 bdd: np.ndarray, bx: np.ndarray, rlh: np.ndarray, lexh: np.ndarray, tgr: np.ndarray, r0gr: np.ndarray,
                 xxg: np.ndarray, cappa: np.ndarray, cappa2: np.ndarray, cappae: np.ndarray, ztab: np.ndarray,
-                xop95: np.ndarray, wk: np.ndarray, ist: np.ndarray, fst: np.ndarray, at: np.ndarray, ar: np.ndarray,
-                az: np.ndarray, akap: np.ndarray, guess: np.ndarray) -> tuple:
+                xop95: np.ndarray, zzg: np.ndarray, nz: np.ndarray, bz: np.ndarray, wk: np.ndarray, ist: np.ndarray,
+                fst: np.ndarray, at: np.ndarray, ar: np.ndarray, az: np.ndarray, akap: np.ndarray,
+                guess: np.ndarray, pz: tuple) -> tuple:
     """getopac's kernel on the solar run's paths (Fortran lines 78–101, 154–155, 173–222).
 
     Parameters
@@ -381,13 +387,15 @@ def _getopac_nb(dl: float, tl: float, x: float, z: float, fxion: np.ndarray, tmo
         ist, fst); getalex06's kernel uses the same work array (getalex06.NWK <= getopal95.NWK rows).
     at, ar, az, akap, guess
         condopacp's table and its saved guesses IZ, IT, IR (changed in place).
+    pz
+        The helium-burning path's data (gtpurz.data_in(): LPUREZ, gtpurz's tables and work arrays; Nov 20, 2026).
 
     Returns
     -------
     o, ol, qod, qot : float
         As getopac's.
     status : int
-        0, or condopacp's stop (the plain code reruns the call).
+        0, or a stop (condopacp's, gtpurz's, or no pure-Z table: the plain code reruns the call).
 
     """
     o = 0.0
@@ -403,8 +411,29 @@ def _getopac_nb(dl: float, tl: float, x: float, z: float, fxion: np.ndarray, tmo
         so, sol, sqod, sqot = _getalex06_nb(dl, tl, capalex06, tgr06, r0gr06, cln, ga, wk)
         lgotatm = True
     if not (tl < tmolmin and lgotatm):
-        o, ol, qod, qot = _getopal95_nb(dl, tl, x, jx, jd, bt, btt, bd, bdd, bx, rlh, lexh, tgr, r0gr, xxg, cappa,
-                                        cappa2, cappae, ztab, xop95, wk, ist, fst)
+        if z > Z_HEBURN and tl > TL_HEBURN:
+            # The helium-burning region (Fortran lines 109-138, as the plain code; Nov 20, 2026): the pure-Z
+            # table, OPAL 1995 at Z = ZIT, and the linear blend between them in Z. A stop is the plain code's.
+            if not pz.lpurez:
+                return o, ol, qod, qot, 1
+            oz, olz, qodz, qotz, st = _gtpurz_nb(dl, tl, pz.tollog, pz.zot, pz.numtz, pz.numrsz, pz.zslaoll,
+                                                 pz.zsrhol, pz.zsdorl, pz.top, pz.tr, pz.tdor, pz.dodr, pz.top1,
+                                                 pz.tt, pz.tdot, pz.u)
+            if st != 0:
+                return o, ol, qod, qot, 1
+            zit = ZIT
+            o, ol, qod, qot = _getopal95_nb(dl, tl, x, zit, jx, jd, bt, btt, bd, bdd, bx, rlh, lexh, tgr, r0gr, xxg,
+                                            cappa, cappa2, cappae, ztab, xop95, zzg, nz, bz, wk, ist, fst)
+            slope = (ol - olz) / (zit - 1.0)
+            ol = olz + (z - 1.0) * slope
+            o = 10.0 ** ol
+            slope = (qod - qodz) / (zit - 1.0)
+            qod = qodz + (z - 1.0) * slope
+            slope = (qot - qotz) / (zit - 1.0)
+            qot = qotz + (z - 1.0) * slope
+        else:
+            o, ol, qod, qot = _getopal95_nb(dl, tl, x, z, jx, jd, bt, btt, bd, bdd, bx, rlh, lexh, tgr, r0gr, xxg,
+                                            cappa, cappa2, cappae, ztab, xop95, zzg, nz, bz, wk, ist, fst)
     if lgotatm and tl <= tmolmax:
         o, ol, qod, qot = _getopac_ramp_nb(tl, tmolmin, tmolmax, o, qod, qot, so, sol, sqod, sqot)
     oc = 0.0
@@ -438,7 +467,7 @@ def _getopac_nb(dl: float, tl: float, x: float, z: float, fxion: np.ndarray, tmo
 
 OPACITY_FIELDS = ("tmolmin", "tmolmax", "lcondopacp", "cln", "capalex06", "tgr06", "r0gr06", "ga", "jx", "jd", "bt",
                   "btt", "bd", "bdd", "bx", "rlh", "lexh", "tgr", "r0gr", "xxg", "cappa", "cappa2", "cappae", "ztab",
-                  "xop95", "wk", "ist", "fst", "at", "ar", "az", "akap", "guess")
+                  "xop95", "zzg", "nz", "bz", "wk", "ist", "fst", "at", "ar", "az", "akap", "guess", "purez")
 OpacityData = collections.namedtuple("OpacityData", OPACITY_FIELDS)
 
 
@@ -454,7 +483,8 @@ def data_in(ga: np.ndarray, guess: np.ndarray) -> OpacityData:
     guess[1] = _cm.it
     guess[2] = _cm.ir
     return OpacityData(nml.tmolmin, nml.tmolmax, nml.lcondopacp, constants_mod.cln, a.capalex06, galot06_mod.tgr06,
-                       galot06_mod.r0gr06, ga, *_g95.kernel_args(), ist, fst, _cm.at, _cm.ar, _cm.az, _cm.akap, guess)
+                       galot06_mod.r0gr06, ga, *_g95.kernel_args(), ist, fst, _cm.at, _cm.ar, _cm.az, _cm.akap, guess,
+                       _gtpurz_m.data_in())
 
 
 def data_out(d: OpacityData) -> None:
@@ -469,4 +499,5 @@ def _getopac_point(dl: float, tl: float, x: float, z: float, fxion: np.ndarray, 
     """getopac's kernel on data_in()'s tuple: (O, OL, QOD, QOT, status), as _getopac_nb."""
     return _getopac_nb(dl, tl, x, z, fxion, d.tmolmin, d.tmolmax, d.lcondopacp, d.capalex06, d.tgr06, d.r0gr06, d.cln,
                        d.ga, d.jx, d.jd, d.bt, d.btt, d.bd, d.bdd, d.bx, d.rlh, d.lexh, d.tgr, d.r0gr, d.xxg, d.cappa,
-                       d.cappa2, d.cappae, d.ztab, d.xop95, d.wk, d.ist, d.fst, d.at, d.ar, d.az, d.akap, d.guess)
+                       d.cappa2, d.cappae, d.ztab, d.xop95, d.zzg, d.nz, d.bz, d.wk, d.ist, d.fst, d.at, d.ar, d.az,
+                       d.akap, d.guess, d.purez)

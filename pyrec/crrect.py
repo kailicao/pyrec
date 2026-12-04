@@ -188,9 +188,7 @@ def crrect(delts: float, m: int, niter: int, lfini: bool, large: bool, lnew: boo
         nspec = NSPEC
         if nml.lexcom:
             nspec = NSPEC_EXCOM
-        for i in range(1, m + 1):
-            for j in range(1, nspec + 1):
-                hcomp[j, i] = oldmod_mod.hcompp[j, i]
+        hcomp[1:nspec + 1, 1:m + 1] = oldmod_mod.hcompp[1:nspec + 1, 1:m + 1]   # the same copy, in one assignment
         ddage, jcore, jenv = mix(delts, hcomp, hd, hl, hp, hr, hs, hs1, hs2,
                                  hstot, ht, itlvl, lc, m, ddage, jcore, jenv,
                                  mxzone, mxzon0, teffl, cmixl)
@@ -321,9 +319,7 @@ def crrect(delts: float, m: int, niter: int, lfini: bool, large: bool, lnew: boo
             getrot(hd, hjm, hr, hs, hs2, oldmod_mod.lczo, m, eta2, hi, omega,
                    qiw, r0)
             fpft(hd, hr, hs, m, omega, eta2, fp, ft, hg, r0)
-            for i in range(1, m + 1):
-                hj = hjm[i] * hs2[i]
-                hkerot[i] = 0.5 * omega[i] * hj
+            hkerot[1:m + 1] = 0.5 * omega[1:m + 1] * (hjm[1:m + 1] * hs2[1:m + 1])
 
         # Fortran lines 308–310.
         itdone = itdone + 1

@@ -35,6 +35,14 @@ from pyrec.qenv import STAGE_DONE, STAGE_EOS, STAGE_OPAC, STAGE_START, _getopac_
 # Locals kept between calls (SAVE): TL keeps its value when KTTAU is not
 # 0, 1 or 2.
 tl = 0.0
+# QDT, QDP, QCP, DELA, also SAVE'd: QATM passes them to EQSTAT, which with
+# LATMO (EQSAHA returns before its derivatives) sets them only where SCV's
+# table, the relativistic blend, or OPAL covers the point, so elsewhere
+# they keep the values of an earlier call, and QATM stores them for output
+# (Fortran lines 86–88 and 109–117; YREC's Test_m0p3feh+0p0GS98_scv_ZAMS).
+# Its other SAVE'd EOS arguments do not reach QATM's outputs; pyrec passes
+# zeros for them, as before.
+eqsv = np.zeros(4)
 
 
 def qatm(x0: float, y: np.ndarray, dydx: np.ndarray, b: float, fpl: float, ftl: float, gl: float, latmo: bool,
@@ -118,14 +126,18 @@ def _qatm_plain(x0: float, y: np.ndarray, dydx: np.ndarray, b: float, fpl: float
         (t, p, dl, d, beta, beta1, beta14, rmu, amu, emu, eta, qdt, qdp, qcp,
          dela, qdtt, qdtp, qat, qap, qcpt, qcpp, ksaha) = eqstat(
             tl, 0.0, pl, 0.0, 0.0, 0.0, x, z, 0.0, 0.0, 0.0, fxion, 0.0, 0.0,
-            0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
-            lderiv, latmo, ksaha)
+            0.0, 0.0, eqsv[0], eqsv[1], eqsv[2], eqsv[3], 0.0, 0.0, 0.0, 0.0,
+            0.0, 0.0, lderiv, latmo, ksaha)
     else:
         if stage == STAGE_EOS:
             eqstat_mod.eos_tail(r, tl, pl, x, z, fxion)
         (t, p, dl, d, beta, beta1, beta14, rmu, amu, emu, eta, qdt, qdp, qcp, dela, qdtt, qdtp, qat, qap, qcpt,
          qcpp) = r[:21].tolist()
         ksaha = int(r[21])
+    eqsv[0] = qdt
+    eqsv[1] = qdp
+    eqsv[2] = qcp
+    eqsv[3] = dela
     if stage == STAGE_OPAC:
         # The opacity's kernel stopped (condopacp): the plain code, as getopac itself does.
         accel.USE_NUMBA = False
@@ -193,8 +205,9 @@ def get(out: np.ndarray) -> None:
                 q.qdl, q.qd, q.qo, q.qol, q.qqdp, q.qqod, q.qqot, q.qqdt, q.qdela, q.qqcp, q.qrmu, q.qemu)
 
 
-def put(out: np.ndarray, lsave: bool, tlsave: float) -> None:
-    """Write the module scalars of the kernel's last call from the chain's slots, and qatm's SAVE'd TL.
+def put(out: np.ndarray, lsave: bool, tlsave: float, eqsave: np.ndarray) -> None:
+    """Write the module scalars of the kernel's last call from the chain's slots, and qatm's SAVE'd TL, QDT, QDP,
+    QCP, and DELA.
 
     Parameters
     ----------
@@ -204,6 +217,8 @@ def put(out: np.ndarray, lsave: bool, tlsave: float) -> None:
         LSAVE or LPUMOD: the slots after the 3rd are written only then.
     tlsave : float
         TL as the last call left it.
+    eqsave : np.ndarray, shape: `(4,)`, dtype: ``float``
+        QDT, QDP, QCP, DELA as the last call left them (eqsv).
 
     """
     global tl
@@ -212,6 +227,7 @@ def put(out: np.ndarray, lsave: bool, tlsave: float) -> None:
     q = pulse2_mod
     a.taul, a.ap, a.at = v[0:3]
     tl = tlsave
+    eqsv[...] = eqsave
     if lsave:
         a.ad, a.ao = v[3:5]
         a.afxion[1], a.afxion[2], a.afxion[3] = v[5:8]
@@ -225,8 +241,8 @@ def put(out: np.ndarray, lsave: bool, tlsave: float) -> None:
 def _qatm_k(x0: float, y: np.ndarray, dydx: np.ndarray, fpl: float, gl: float, latmo: bool, lderiv: bool,
             lsave: bool, teffl: float, x: float, z: float, cf: np.ndarray, ci: np.ndarray, ctx: tuple) -> int:
     """qatm's kernel, a link of the envelope's chain (as qenv._qenv_k: dydx[1] set; KATM in ci[0], KSAHA in
-    ci[1]; the SAVE'd TL in cf[1], read and set). Returns STAGE_DONE or the stage it stopped at (STAGE_START,
-    STAGE_EOS, STAGE_OPAC)."""
+    ci[1]; the SAVE'd TL in cf[1], and QDT, QDP, QCP, DELA in cf[2:6], read and set). Returns STAGE_DONE or the
+    stage it stopped at (STAGE_START, STAGE_EOS, STAGE_OPAC)."""
     ea, eist, op, go, tpg, cons, fxion, r, out, ts = ctx
     ci[3] = ci[3] + 1
     forced = ci[3] == ts[0]
@@ -250,7 +266,7 @@ def _qatm_k(x0: float, y: np.ndarray, dydx: np.ndarray, fpl: float, gl: float, l
     fxion[1] = 0.0
     fxion[2] = 0.0
     fxion[3] = 0.0
-    if _eqstat_k(tl, pl, x, z, fxion, lderiv, latmo, ci[1], ea, eist, r):
+    if _eqstat_k(tl, pl, x, z, fxion, lderiv, latmo, ci[1], cf[2], cf[3], cf[4], cf[5], ea, eist, r):
         return STAGE_EOS
     if forced and ts[1] == STAGE_EOS:
         _eqstat_forced(ea, eist)
@@ -265,6 +281,10 @@ def _qatm_k(x0: float, y: np.ndarray, dydx: np.ndarray, fpl: float, gl: float, l
     ci[1] = int(r[21])
     ci[2] = ci[2] + 1
     cf[1] = tl
+    cf[2] = r[11]
+    cf[3] = r[12]
+    cf[4] = r[13]
+    cf[5] = r[14]
     # The module scalars, into the slots (Fortran lines 95–119).
     out[0] = taul
     out[1] = pl

@@ -29,10 +29,16 @@ test_dburn_means, test_dburn_substeps : dburn.py's.
 test_deutrate_rdeut : deutrate.py's.
 test_mix_zone_lines : mix.py's format 110, against gfortran's output.
 test_safedivexp : liburn.py's SAFEDIVEXP (not recorded: the harness cannot rename it), against the f2py extension.
+test_exp_ieee : liburn.py's exp_ieee, the Fortran's EXP past overflow (+Inf, a zero quotient), where math.exp raises.
+test_thdiff : thdiff.py's THDIFF (with ludcmp and lubksb), plain and kernel, against the whole Fortran routines.
+test_microdiff_cod_kernel : microdiff_cod.py's kernel against its plain code, on random grids and a depleted species.
+test_microdiff_run_kernel : microdiff_run.py's kernel against its plain code (with its callees'), on random grids.
+test_microdiff_mte_kernel : microdiff_mte.py's kernel against its plain code, on a random model.
 
 """
 
 import hashlib
+import math
 import os
 import shutil
 import struct
@@ -719,3 +725,193 @@ def test_safedivexp() -> None:
     for num, ex in cases:
         got, _ = ext.safedivexp(num, ex)                   # scalars are intent(in,out): returned
         assert same_bits(got, safedivexp(num, ex)), (num, ex)
+
+
+def test_exp_ieee() -> None:
+    """liburn's exp_ieee: math.exp bit for bit below overflow, +Inf past it (gfortran's EXP; liburn.f line 537 and
+    liburn2.f lines 341-345 divide by it unguarded), and NaN for NaN."""
+    from pyrec.liburn import exp_ieee
+    rng = np.random.default_rng(RNG_SEED + 61)
+    for x in list(rng.uniform(-800.0, 709.0, N_RANDOM)) + [709.78, -745.2, 0.0]:
+        assert same_bits(exp_ieee(float(x)), math.exp(float(x))), x
+    for x in (709.79, 710.0, 1.0e5, math.inf):
+        assert exp_ieee(x) == math.inf, x
+        assert same_bits(2.5 / exp_ieee(x), 0.0) and same_bits(-2.5 / exp_ieee(x), -0.0), x
+    assert math.isnan(exp_ieee(math.nan))
+
+
+# --- thdiff.py, microdiff_cod.py: the settling coefficients (Nov 20, 2026) ------------------------------------------
+
+
+def _thdiff_rows(rng, n):
+    """Rows of THDIFF's inputs as MICRODIFF_COD makes them: H, He, a third species (iron, or a light element), and
+    the electrons; mass fractions over the ranges a model meets (a depleted species at 1e-24), and Coulomb
+    logarithms from 0.1 to 10 (symmetric, as MICRODIFF_COD's)."""
+    rows = []
+    for k in range(n):
+        thea, thez = [(55.86, 26.0), (6.015, 3.0), (7.016, 3.0), (9.012, 4.0)][k % 4]
+        a = np.array([1.008, 4.004, thea, 5.486e-4])
+        z = np.array([1.0, 2.0, thez, -1.0])
+        x = np.array([rng.uniform(0.0, 0.8), rng.uniform(0.2, 1.0), 10.0 ** rng.uniform(-24, -1.5), 0.0])
+        x[0] = max(x[0], 1e-24)
+        cl = rng.uniform(0.1, 10.0, (4, 4))
+        cl = 0.5 * (cl + cl.T)
+        rows.append((a, z, x, cl))
+    return rows
+
+
+@needs_gfortran
+def test_thdiff() -> None:
+    """thdiff.py (plain, and its kernel `_thdiff_nb`, which calls the kernels of ludcmp and lubksb) against thdiff.f,
+    ludcmp.f, and lubksb.f compiled whole with the release flags, on MICRODIFF_COD's kind of inputs: AP, AT, AX, and
+    the electrons' mass fraction written into X(M), to the last bit."""
+    from pyrec import thdiff as th
+    rng = np.random.default_rng(RNG_SEED + 70)
+    rows = _thdiff_rows(rng, N_RANDOM)
+    main = "\n".join([
+        "      PROGRAM DRIVER", "      IMPLICIT NONE", "      REAL*8 A(4),Z(4),X(4),CL(4,4),AP(4),AT(4),AX(4,4)",
+        "      INTEGER K_, N_", "      READ(5,*) N_", "      DO K_ = 1, N_", "      READ(5,*) A", "      READ(5,*) Z",
+        "      READ(5,*) X", "      READ(5,*) CL", "      CALL THDIFF(4,A,Z,X,CL,AP,AT,AX)",
+        "      WRITE(6,'(*(Z16.16,1X))') AP, AT, AX, X(4)", "      END DO", "      END"]) + "\n"
+    os.makedirs(UNIT, exist_ok=True)
+    srcs = [os.path.join(YREC_SRC, f) for f in ("thdiff.f", "ludcmp.f", "lubksb.f")]
+    key = hashlib.sha1((main + "".join(open(f).read() for f in srcs) + " ".join(FFLAGS)).encode()).hexdigest()[:16]
+    exe = os.path.join(UNIT, f"thdiff_{key}")
+    if not os.path.isfile(exe):
+        with open(os.path.join(UNIT, f"thdiff_main_{key}.f"), "w") as f:
+            f.write(main)
+        objs = []
+        for src in srcs:
+            obj = f"{os.path.basename(src)[:-2]}_{key}.o"
+            subprocess.run(["gfortran", *FFLAGS, "-c", src, "-o", obj], cwd=UNIT, check=True)
+            objs.append(obj)
+        subprocess.run(["gfortran", *FFLAGS, "-c", f"thdiff_main_{key}.f"], cwd=UNIT, check=True)
+        subprocess.run(["gfortran", "-o", exe, f"thdiff_main_{key}.o", *objs], cwd=UNIT, check=True)
+    text = f"{len(rows)}\n" + "".join("\n".join(" ".join(_fmt(v) for v in np.ravel(arr, order="F")) for arr in row)
+                                      + "\n" for row in rows)
+    out = subprocess.run([exe], input=text, capture_output=True, text=True, check=True).stdout.split()
+    fort = np.array([struct.unpack(">d", bytes.fromhex(h))[0] for h in out]).reshape(len(rows), -1)
+
+    def run(fn):
+        res = []
+        for a, z, x, cl in rows:
+            a1, z1, x1 = (np.concatenate(([0.0], v)) for v in (a, z, x))
+            cl1 = np.zeros((5, 5))
+            cl1[1:, 1:] = cl
+            ap, at, ax = np.zeros(5), np.zeros(5), np.zeros((5, 5))
+            fn(4, a1, z1, x1, cl1, ap, at, ax)
+            res.append(np.concatenate((ap[1:], at[1:], ax[1:, 1:].ravel(order="F"), x1[4:5])))
+        return np.array(res)
+
+    assert same_bits(run(th.thdiff), fort)
+    assert same_bits(run(th._thdiff_nb), fort)
+
+
+def test_microdiff_cod_kernel() -> None:
+    """microdiff_cod.py's kernel `_microdiff_cod_nb` against its plain code (microdiff_cod_core) to the last bit, on
+    random equally spaced grids: the hydrogen call (j = 1, which fills the hydrogen gradient), then the metals' and a
+    light element's (j = 3, which read it), with the species absent over a stretch of points (the skipped shells,
+    whose SAVE'd coefficients carry over between calls)."""
+    from pyrec import microdiff_cod as mc
+    rng = np.random.default_rng(RNG_SEED + 71)
+    npt = 400
+    grid = {"er": np.linspace(0.01, 0.9, npt + 1), "eden": 10.0 ** rng.uniform(-2, 2, npt + 1),
+            "etem": 10.0 ** rng.uniform(5.5, 7.3, npt + 1), "ehqpr": -10.0 ** rng.uniform(-11, -8, npt + 1),
+            "edelr": rng.uniform(0.1, 0.4, npt + 1)}
+    espec = np.zeros((4, npt + 1))
+    espec[1] = rng.uniform(0.0, 0.75, npt + 1)
+    espec[2] = 0.98 - espec[1]
+    espec[3] = 10.0 ** rng.uniform(-12, -2, npt + 1)
+    espec[3, 150:220] = 0.0
+    calls = [(1.008, 1.0, 1, 1.0, 1.0), (55.86, 26.0, 3, 0.75, 0.8), (7.016, 3.0, 3, 0.75, 0.8)]
+    saved = ["atomwt", "zspec", "xfrac", "concen", "tcl", "tap", "tat", "tac", "facs", "aps", "ats", "ahs", "ads",
+             "hydcon"]
+    results = []
+    for fn in (mc.microdiff_cod_core, mc._microdiff_cod_nb):
+        st = {k: np.zeros_like(getattr(mc, k)) for k in saved}
+        ecod1, ecod2, edxdr = np.zeros(npt + 1), np.zeros(npt + 1), np.zeros(npt + 1)
+        out = []
+        for thea, thez, j, fgry, fgrz in calls:
+            sp = espec.copy()
+            fn(npt, sp, grid["er"], grid["eden"], grid["etem"], grid["ehqpr"], grid["edelr"], ecod1, ecod2, edxdr,
+               thea, thez, j, fgry, fgrz, 1.0 / 3.0, *(st[k] for k in saved))
+            out += [ecod1.copy(), ecod2.copy(), edxdr.copy(), sp]
+        results.append(np.concatenate([o.ravel() for o in out] + [st[k].ravel() for k in saved]))
+    assert same_bits(results[0], results[1])
+
+
+def _diffusion_grid(rng, npt):
+    """An equally spaced grid as MICRODIFF_MTE leaves it: radius (Rsun), mass (g), density, temperature (K),
+    dlnP/dr, the gradient, and X, Y, and a third species, at the points and the npt - 1 midpoints."""
+    g = {"er": np.linspace(0.01, 0.9, npt + 1), "em": np.linspace(1e30, 2.6e33, npt + 1),
+         "eden": 10.0 ** rng.uniform(-2, 2, npt + 1), "etem": 10.0 ** rng.uniform(5.5, 7.3, npt + 1),
+         "ehqpr": -10.0 ** rng.uniform(-11, -8, npt + 1), "edelr": rng.uniform(0.1, 0.4, npt + 1)}
+    for k in list(g):
+        g[k + "_h"] = 0.5 * (g[k] + np.roll(g[k], -1))
+    espec = np.zeros((4, npt + 1))
+    espec[1] = rng.uniform(0.6, 0.72, npt + 1)
+    espec[2] = 0.98 - espec[1]
+    espec[3] = 10.0 ** rng.uniform(-10, -2, npt + 1)
+    g["espec"], g["espec_h"] = espec, 0.5 * (espec + np.roll(espec, -1, axis=1))
+    return g
+
+
+def test_microdiff_run_kernel() -> None:
+    """microdiff_run.py's kernel `_microdiff_run_nb` (with the kernels of microdiff_cod, lax_wendrof1, lax_wendrof2,
+    get_imp_diffco, and tridiag_gs) against its plain code (microdiff_run_core with theirs) to the last bit, for
+    hydrogen and then the metals (which read the hydrogen gradient): every array it sets, each iteration's DXMAX and
+    IMAX, and its returns."""
+    from pyrec import microdiff_cod as mc
+    from pyrec import microdiff_run as mr
+    rng = np.random.default_rng(RNG_SEED + 72)
+    npt = 300
+    g = _diffusion_grid(rng, npt)
+    work = ["ed", "ed_h", "ed_orig", "ed_orig_h", "ed_p", "ed_prime", "ecod1", "ecod1_h", "ecod2", "ecod2_h",
+            "eqcod2x_h", "alpha", "a", "b", "c"]
+    saved = ["atomwt", "zspec", "xfrac", "concen", "tcl", "tap", "tat", "tac", "facs", "aps", "ats", "ahs", "ads",
+             "hydcon"]
+    results = []
+    for fn in (mr.microdiff_run_core, mr._microdiff_run_nb):
+        espec, espec_h = g["espec"].copy(), g["espec_h"].copy()
+        edxdr, edxdr_h = np.zeros(npt + 1), np.zeros(npt + 1)
+        w = {k: np.zeros_like(getattr(mr, k)) for k in work}
+        cod = tuple(np.zeros_like(getattr(mc, k)) for k in saved)
+        gz = [np.zeros(npt + 1) for _ in range(4)]
+        gama = np.zeros(npt + 1)
+        out = []
+        for thea, thez, j in ((1.008, 1.0, 1), (55.86, 26.0, 3)):
+            its_dx, its_imax = np.zeros(11), np.zeros(11, dtype=np.int64)
+            r = fn(0.89 / (npt - 1), 3.0e-4, 2.8e33, npt, g["em"], g["er"], g["eden"], g["etem"], g["ehqpr"],
+                   g["edelr"], espec, edxdr, g["em_h"], g["er_h"], g["eden_h"], g["etem_h"], g["ehqpr_h"],
+                   g["edelr_h"], espec_h, edxdr_h, thea, thez, j, 4.0 * np.pi, 10, 2.0e-7, 1.0, 1.0, 1.0 / 3.0, True,
+                   *gz, *(w[k] for k in work), gama, cod, its_dx, its_imax)
+            out += [np.array(r[:4], dtype=float), espec.copy(), espec_h.copy(), edxdr.copy(), its_dx, its_imax]
+        results.append(np.concatenate([np.ravel(o).astype(float) for o in out]
+                                      + [w[k].ravel() for k in work] + [c.ravel() for c in cod]))
+    assert same_bits(results[0], results[1])
+
+
+def test_microdiff_mte_kernel() -> None:
+    """microdiff_mte.py's kernel `_microdiff_mte_nb` against its plain code (microdiff_mte_core) to the last bit: a
+    random model of m shells mapped onto the equally spaced grid, with the light elements (LDIFLI); every array it
+    sets and its returns (DR, NPT)."""
+    from pyrec import microdiff_mte as mm
+    rng = np.random.default_rng(RNG_SEED + 73)
+    m = 400
+    hru = np.concatenate(([0.0], np.cumsum(rng.uniform(0.5, 1.5, m)) / m))
+    hs1 = np.concatenate(([0.0], np.cumsum(rng.uniform(0.5, 1.5, m)) * 1e30))
+    hcomp = np.zeros((16, m + 1))
+    hcomp[1:16] = rng.uniform(0.0, 0.7, (15, m + 1))
+    model = [hcomp, rng.uniform(-1e-9, -1e-11, m + 1), hru, hs1]
+    oden, otem = 10.0 ** rng.uniform(-2, 2, m + 1), 10.0 ** rng.uniform(5.5, 7.3, m + 1)
+    sdel = rng.uniform(0.1, 0.4, (4, m + 1))
+    cslight = np.array([0, 13, 14, 15])
+    results = []
+    for fn in (mm.microdiff_mte_core, mm._microdiff_mte_nb):
+        nj = mm.JSON + 1    # the grid arrays' size (NPT may exceed m)
+        outs = [np.zeros(nj) for _ in range(9)] + [np.zeros((4, nj))] + [np.zeros(nj) for _ in range(9)] \
+            + [np.zeros((4, nj))]
+        loc = [np.zeros(5) for _ in range(3)]
+        dr, npt = fn(3, cslight, *model, 30, m - 20, m, 0.0, 0, oden, otem, *outs, sdel, True, *loc)
+        results.append(np.concatenate([[dr, npt]] + [o.ravel() for o in outs] + [v for v in loc]))
+    assert same_bits(results[0], results[1])

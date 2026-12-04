@@ -1,7 +1,7 @@
 """The shear-stability limit on dOmega/dln r (Endal & Sofia 1978) and the thermal diffusivity and viscosity it rests
 on: physic.f's last part and its call of viscos.f, as a small module the rotation family calls (physic
-is dropped). Bit for bit with pyrec's physic: the same operations in the same order, plain Python (physic runs
-a few times a run), with pyrec's intrp2 and viscos unchanged.
+is dropped). Bit for bit with pyrec's physic: the same operations in the same order, the loop over the
+interfaces compiled (with rotation, physic's work runs at every step), with pyrec's intrp2 and viscos unchanged.
 
 Functions
 ---------
@@ -16,9 +16,10 @@ import math
 
 import numpy as np
 
+from pyrec import accel
 from pyrec import constants_mod
 from pyrec import temp_mod
-from pyrec.intrp2 import intrp2
+from pyrec.intrp2 import _intrp2_nb, intrp2
 from pyrec.viscos import viscos
 
 # The module's names -> YREC's (physic.f), for the glossary.
@@ -53,11 +54,18 @@ def stability_limit(log_mass: np.ndarray, log_pressure: np.ndarray, log_density:
         `out`.
 
     """
-    hs, hp, hd, hg, lc, m = log_mass, log_pressure, log_density, mean_gravity, convective, n_shells
-    qwrmax = np.zeros(hs.shape[0]) if out is None else out
-    hold = np.zeros(5)
-    hf = np.zeros(5)
-    cln = constants_mod.cln
+    qwrmax = np.zeros(log_mass.shape[0]) if out is None else out
+    loop = _stability_loop_nb if accel.USE_NUMBA else _stability_loop
+    loop(log_mass, log_pressure, log_density, mean_gravity, convective, nabla, nabla_ad, n_shells, qwrmax,
+         constants_mod.cln, np.zeros(5), np.zeros(5))
+    return qwrmax
+
+
+def _stability_loop(hs: np.ndarray, hp: np.ndarray, hd: np.ndarray, hg: np.ndarray, lc: np.ndarray,
+                    nabla: np.ndarray, nabla_ad: np.ndarray, m: int, qwrmax: np.ndarray, cln: float,
+                    hold: np.ndarray, hf: np.ndarray) -> None:
+    """stability_limit's loop over the interfaces (physic.f lines 147–188), under YREC's names; compiled as
+    `_stability_loop_nb`. `hold` and `hf` are work arrays of 5 elements (the four points and their weights)."""
     for im in range(2, m + 1):
         # Skip convective regions.
         if lc[im] and lc[im - 1]:
@@ -90,7 +98,10 @@ def stability_limit(log_mass: np.ndarray, log_pressure: np.ndarray, log_density:
             qwrmax[im] = 2.0 * math.sqrt(temp)
         else:
             qwrmax[im] = 0.0
-    return qwrmax
+
+
+# The loop's kernel (accel.py): the same statements, compiled, with intrp2's kernel.
+_stability_loop_nb = accel.njit_as(_stability_loop, intrp2=_intrp2_nb)
 
 
 def diffusivity_viscosity(composition: np.ndarray, log_density: np.ndarray, log_temperature: np.ndarray,

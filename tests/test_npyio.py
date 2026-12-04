@@ -13,6 +13,7 @@ test_copy_keeps_messages : With binary tables and text output, a parse's message
     kept in the copy, and written again, the same, when the copy is used.
 test_unwritable_folder : A tables folder that cannot be made: the text parsed, the run goes on, one warning.
 test_old_opened_read_only : A file opened with STATUS='OLD' cannot be written.
+test_fortran_real : A real read as gfortran reads it, in every form (iounits_mod.fortran_real).
 
 """
 
@@ -296,3 +297,27 @@ def test_old_opened_read_only(tmp_path: Path) -> None:
     finally:
         iounits_mod.close(unit)
     assert path.read_text() == " 1 2 3\n"
+
+
+# Fields and the values gfortran 13.2 reads from them with (F16.2) and list-directed (*) input (checked Nov 20, 2026,
+# by a program reading each string both ways): an exponent written without its letter, as Fortran writes one of three
+# digits; Q and D exponents; blanks ignored; implied decimals in a field without a decimal point, with an exponent or
+# without; IEEE infinity.
+_FORTRAN_REALS = [
+    ('0.94922915-297', 2, '0x1.3dd8938be4f40p-987'), ('1.5+300', 2, '0x1.1eb2d66005835p+997'),
+    ('1.5Q2', 2, '0x1.2c00000000000p+7'), ('15E1', 2, '0x1.8000000000000p+0'), ('15E1', 0, '0x1.2c00000000000p+7'),
+    ('1.5d0', 2, '0x1.8000000000000p+0'), (' 1. 5E 2', 2, '0x1.2c00000000000p+7'), ('-.5', 2, '-0x1.0000000000000p-1'),
+    ('12345', 2, '0x1.edccccccccccdp+6'), ('12345', 0, '0x1.81c8000000000p+13'),
+    ('-1.5-3', 2, '-0x1.89374bc6a7efap-10'),
+    ('7.', 2, '0x1.c000000000000p+2'), ('Inf', 2, 'inf'), ('    ', 2, '0x0.0p+0'),
+]
+
+
+@pytest.mark.parametrize("text,decimals,value", _FORTRAN_REALS)
+def test_fortran_real(text: str, decimals: int, value: str) -> None:
+    """iounits_mod.fortran_real reads every form of a real that gfortran's formatted and list-directed input reads,
+    to the same double; a field gfortran refuses (an exponent letter without digits) raises ValueError."""
+    got = iounits_mod.fortran_real(text, decimals)
+    assert (got.hex() if value != 'inf' else str(got)) == value
+    with pytest.raises(ValueError):
+        iounits_mod.fortran_real('1.5e')

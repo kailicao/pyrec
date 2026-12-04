@@ -32,8 +32,8 @@ from pyrec_oop.physics import EOSBase
 # The family's names -> YREC's (eqstat.f's arguments; scveos_mod, eos06misc_mod, debhu_mod; eqsaha.f's SAVE), for
 # the glossary.
 NAMES = {
-    # point's arguments (log_density, dlnrho_dlnt, dlnrho_dlnp: in and out, as EQSTAT's DL, QDT, QDP are; on entry
-    # the starting guess, among the results the value)
+    # point's arguments (log_density, dlnrho_dlnt, dlnrho_dlnp, cp, nabla_ad: in and out, as EQSTAT's DL, QDT, QDP,
+    # QCP, DELA are; on entry the starting guess or the value an earlier call left, among the results the value)
     "log_temperature": "TL", "log_pressure": "PL", "log_density": "DL", "x": "X", "z": "Z",
     "composition": "HCOMP(:, J)",
     "ionization": "FXION", "dlnrho_dlnt": "QDT", "dlnrho_dlnp": "QDP", "want_derivatives": "LDERIV",
@@ -65,15 +65,15 @@ class EOS(EOSBase):
     @staticmethod
     @accel.njit(inline="always", _nrt=False)
     def point(log_temperature, log_pressure, log_density, x, z, composition, ionization, dlnrho_dlnt, dlnrho_dlnp,
-              want_derivatives, in_atmosphere, saha_iterations, debye_x, debye_y, debye_z, scv_stencil_t,
-              scv_stencil_p, opal_k3, opal_l2, saha_guess, data):
+              cp, nabla_ad, want_derivatives, in_atmosphere, saha_iterations, debye_x, debye_y, debye_z,
+              scv_stencil_t, scv_stencil_p, opal_k3, opal_l2, saha_guess, data):
         """eqstat2's kernel (pyrec.eqstat2._eqstat2_kv, unchanged but for the guess) at one point, as eqstat and
         coefft call it (T, BETA, ... passed as zero): its 28 values (EOS_POINT_FIELDS). YREC's EOS reads X and Z,
         with the envelope's metal mixture (data's XENV, ZENV, AMUENV, FXENV), not `composition`."""
         (cln, ca3, cgas, cmkh, clni, tscut, ldifz, lscv, lopale06, ldh, etadh0, etadh1, xenv, zenv, amuenv, cdh, _, _,
          _, es, gs) = data
         return _eqstat2_kv(log_temperature, 0.0, log_pressure, 0.0, log_density, 0.0, x, z, 0.0, 0.0, 0.0,
-                           ionization, 0.0, 0.0, 0.0, 0.0, dlnrho_dlnt, dlnrho_dlnp, 0.0, 0.0, 0.0, 0.0,
+                           ionization, 0.0, 0.0, 0.0, 0.0, dlnrho_dlnt, dlnrho_dlnp, cp, nabla_ad, 0.0, 0.0,
                            0.0, 0.0, 0.0, 0.0, want_derivatives, in_atmosphere, saha_iterations, cln, ca3, cgas, cmkh,
                            clni, tscut, ldifz, lscv, lopale06, ldh, etadh0, etadh1, xenv, zenv, amuenv, cdh, debye_x,
                            debye_y, debye_z, scv_stencil_t, scv_stencil_p, opal_k3, opal_l2, es, gs, saha_guess)

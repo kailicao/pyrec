@@ -5,6 +5,7 @@ Functions
 liburn_mass_sums : Mass-weighted sums over the convection zone (loops 65, 68, and 70), and its kernel.
 liburn : The routine (LIBURN).
 safedivexp : KC's guard, numerator / exp(exponent) or 0 (SAFEDIVEXP).
+exp_ieee : The Fortran's EXP, +Inf past overflow where math.exp raises.
 
 Kernels (Nov 15, 2026, speed step c1: liburn's loops in plain Python took about 0.8 s of the solar run), used by
 liburn when accel.USE_NUMBA, the same operations as its plain code:
@@ -449,13 +450,14 @@ def liburn(delts: float, hcomp: np.ndarray, hr: np.ndarray, hs1: np.ndarray, hs2
                     fbe9 = 0.0
                 if ldoacc:
                     # Accreted material burns half a substep on arrival (Fortran
-                    # lines 435–447).
-                    fli6add = nmlpar_mod.compacc[13] * frac / math.exp(0.5 * dli6)
-                    fli6a = fli6a / math.exp(dli6) + fli6add
-                    fli7add = nmlpar_mod.compacc[14] * frac / math.exp(0.5 * dli7)
-                    fli7a = fli7a / math.exp(dli7) + fli7add
-                    fbe9add = nmlpar_mod.compacc[15] * frac / math.exp(0.5 * dbe9)
-                    fbe9a = fbe9a / math.exp(dbe9) + fbe9add
+                    # lines 435–447). Unguarded in the Fortran: EXP's
+                    # overflow gives +Inf and a zero quotient (exp_ieee).
+                    fli6add = nmlpar_mod.compacc[13] * frac / exp_ieee(0.5 * dli6)
+                    fli6a = fli6a / exp_ieee(dli6) + fli6add
+                    fli7add = nmlpar_mod.compacc[14] * frac / exp_ieee(0.5 * dli7)
+                    fli7a = fli7a / exp_ieee(dli7) + fli7add
+                    fbe9add = nmlpar_mod.compacc[15] * frac / exp_ieee(0.5 * dbe9)
+                    fbe9a = fbe9a / exp_ieee(dbe9) + fbe9add
 
             # Mass-weighted mean with the accreted matter (Fortran lines
             # 449–461).
@@ -532,9 +534,12 @@ def liburn(delts: float, hcomp: np.ndarray, hr: np.ndarray, hs1: np.ndarray, hs2
         hcomp[14, i] = safedivexp(hcomp[14, i], dli7)
         if hcomp[14, i] < 1.0e-24:
             hcomp[14, i] = 0.0
-        # Suspected bug (see the page): Be9 is not guarded by SAFEDIVEXP
-        # (math.exp raises OverflowError where the Fortran's EXP overflows).
-        hcomp[15, i] = hcomp[15, i] / math.exp(dbe9)
+        # Suspected bug (see the page): Be9 is not guarded by SAFEDIVEXP.
+        # Fortran line 537: past about 709.78 EXP overflows to +Inf and the
+        # quotient is 0 (IEEE; the release build traps nothing), where
+        # math.exp would raise OverflowError: found by the test suite's
+        # Test_m0p3feh+0p0GS98_base_TAMS at model 2168, Nov 20, 2026.
+        hcomp[15, i] = hcomp[15, i] / exp_ieee(dbe9)
         if hcomp[15, i] < 1.0e-24:
             hcomp[15, i] = 0.0
 
@@ -558,6 +563,21 @@ def safedivexp(numerator: float, exponent: float) -> float:
     else:
         numerator = 0.0
     return numerator
+
+
+def exp_ieee(x: float) -> float:
+    """The Fortran's EXP on a plain-Python path: math.exp, or +Inf where it overflows.
+
+    gfortran's EXP returns +Inf past about 709.78 (IEEE; YREC's release build traps nothing), where math.exp raises
+    OverflowError; below the threshold the two agree bit for bit (both glibc's exp). A NaN argument gives NaN, as in
+    the Fortran.
+
+    """
+
+    try:
+        return math.exp(x)
+    except OverflowError:
+        return math.inf
 
 
 @accel.njit(_nrt=False)

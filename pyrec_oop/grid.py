@@ -30,6 +30,7 @@ class Grid:
 
     Methods
     -------
+    from_models : A Grid of models already run.
     run : Run every model (serially; parallel processes not yet).
 
     """
@@ -41,6 +42,16 @@ class Grid:
         configs = config.expand(mode)
         self.models = [make_model(c, state.copy()) for c in configs]
         self.points = [{(g, n): c.get(g, n) for g, n, _ in axes} for c in configs]
+
+    @classmethod
+    def from_models(cls, config: Config, models: list[Model], mode: str = 'product') -> Grid:
+        """A Grid of models already run (pyrec_oop.runner.run on a configuration with axes), one per point."""
+
+        new = cls.__new__(cls)
+        new.config = config
+        new.models = models
+        new.points = [{(g, n): c.get(g, n) for g, n, _ in config.axes()} for c in config.expand(mode)]
+        return new
 
     def run(self, n_steps: int | None = None, processes: int = 1) -> list[Outcome]:
         """Run the models; their histories stay on each model (one table keyed by the axes: later)."""

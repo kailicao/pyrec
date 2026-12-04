@@ -1,7 +1,17 @@
-"""Python version of lax_wendrof1.f (YREC development, 7be4133)."""
+"""Python version of lax_wendrof1.f (YREC development, 7be4133).
 
-from pyrec import constants_mod
+Functions
+---------
+lax_wendrof1 : The routine (LAX_WENDROF1): lax_wendrof1_core on the modules' values.
+lax_wendrof1_core : Its arithmetic, the constant, the switch, and gravez_mod's arrays as arguments; with Numba,
+    compiled from the same source as `_lax_wendrof1_nb`, which microdiff_run's kernel calls (Nov 20, 2026).
+
+"""
+
 import numpy as np
+
+from pyrec import accel
+from pyrec import constants_mod
 from pyrec import dimensions_mod  # noqa: F401  (JSON, the declared size)
 from pyrec import gravez_mod
 from pyrec import nmlpar_mod
@@ -41,9 +51,19 @@ def lax_wendrof1(dt: float, ecod1: np.ndarray, em: np.ndarray, npt: int, stot: f
 
     """
 
-    ecod1z = gravez_mod.ecod1z
-    ez_h = gravez_mod.ez_h
-    dt2 = 0.5 * dt * constants_mod.c4pi
+    lax_wendrof1_core(dt, ecod1, em, npt, stot, ex_h, ldoli, constants_mod.c4pi, nmlpar_mod.ldifz, gravez_mod.ecod1z,
+                      gravez_mod.ez_h)
+
+
+def lax_wendrof1_core(dt: float, ecod1: np.ndarray, em: np.ndarray, npt: int, stot: float, ex_h: np.ndarray,
+                      ldoli: bool, c4pi: float, ldifz: bool, ecod1z: np.ndarray, ez_h: np.ndarray) -> None:
+    """LAX_WENDROF1's arithmetic, as lax_wendrof1, with C4PI, LDIFZ, and gravez_mod's arrays as arguments.
+
+    Translates: lax_wendrof1.f#LAX_WENDROF1 (7be4133)
+
+    """
+
+    dt2 = 0.5 * dt * c4pi
 
     # Central boundary condition (F_1 = 0, m_1 = 0) (Fortran lines 43–47).
     emass = em[2]
@@ -63,7 +83,7 @@ def lax_wendrof1(dt: float, ecod1: np.ndarray, em: np.ndarray, npt: int, stot: f
     ex_h[npt - 1] = dex_h
 
     # Metal diffusion (Fortran lines 59–74).
-    if nmlpar_mod.ldifz and not ldoli:
+    if ldifz and not ldoli:
         emass = em[2]
         dez_h = dt2 * ecod1z[2] / emass
         ez_h[1] = dez_h
@@ -74,3 +94,6 @@ def lax_wendrof1(dt: float, ecod1: np.ndarray, em: np.ndarray, npt: int, stot: f
         emass = stot - em[npt - 1]
         dez_h = -dt2 * ecod1z[npt - 1] / emass
         ez_h[npt - 1] = dez_h
+
+
+_lax_wendrof1_nb = accel.njit(lax_wendrof1_core, _nrt=False)

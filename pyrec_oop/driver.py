@@ -42,6 +42,11 @@ from pyrec_oop.model import Model, Outcome, StepFailed, yrec_stops
 from pyrec_oop.numerics import Numerics
 from pyrec_oop.physics import Physics
 
+# The configuration of the run under way (pyrec_oop.runner sets it around pyrec's main), given to the driver's Model
+# at its creation, so that the schema's own settings (run.retry_failed_step) reach the running Model; None: the
+# defaults (a run from the namelists).
+RUN_CONFIG: Config | None = None
+
 # YREC's name (main.f's locals) -> the State field.
 _F = {yrec: name for name, yrec in bridge.MAIN_FIELDS}
 
@@ -149,7 +154,8 @@ class YRECDriver:
 
     def __init__(self) -> None:
         self.storage = bridge.PyrecStorage(None)
-        self.model = Model(Config(), None, Physics.yrec(), Numerics.yrec(), storage=self.storage)
+        self.model = Model(RUN_CONFIG if RUN_CONFIG is not None else Config(), None, Physics.yrec(), Numerics.yrec(),
+                           storage=self.storage)
         self.model.controls = [YRECControl(self)]
         self.model.stops = yrec_stops()
         self.model.outputs = [yrec_output]

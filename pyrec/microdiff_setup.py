@@ -5,9 +5,11 @@ import math
 
 import numpy as np
 
+from pyrec import accel
 from pyrec import confac_mod
 from pyrec import constants_mod
 from pyrec import iounits_mod
+from pyrec import libmvec
 from pyrec import nmlpar_mod
 
 
@@ -100,14 +102,25 @@ def microdiff_setup(dt: float, hqpr: np.ndarray, hr: np.ndarray, hd: np.ndarray,
     # Conversion factors; the time unit includes a factor of 2.2 from
     # ln Lambda (Fortran lines 140–148).
     confac_mod.con_rad = 1.0 / crsun_bah
-    confac_mod.con_mass = 1.0e-2 * confac_mod.con_rad**3
+    # CON_RAD**3 as gfortran computes it, x*(x*x) (README, Values).
+    confac_mod.con_mass = 1.0e-2 * (confac_mod.con_rad * (confac_mod.con_rad * confac_mod.con_rad))
     confac_mod.con_temp = 1.0e-7
     confac_mod.con_time = 2.7e13 * csecyr_bah
 
     # Convert to Bahcall and Loeb's units (Fortran lines 149–159).
+    # gfortran -O3 vectorizes this loop and the next: libmvec's exp on the pairs of points, the scalar exp on an odd
+    # last one (Fortran lines 152–153 and 164–165; objdump of the release build's microdiff_setup.o, Nov 20, 2026).
+    # With Numba, the two loops run as one kernel, the same operations (_convert_nb; Dec 2, 2026).
+    if accel.USE_NUMBA:
+        _convert_nb(m, cln, hr, ht, hd, hs1, hqpr, hru, htu, oden, otem, confac_mod.con_rad, confac_mod.con_temp,
+                    confac_mod.con_mass)
+        dt = dt / confac_mod.con_time
+        stot = stot * confac_mod.con_mass
+        return dt, stot, ibegin, iend, lallcz
     for i in range(1, m + 1):             # loop 50
-        hru[i] = math.exp(cln * hr[i]) * confac_mod.con_rad
-        htu[i] = math.exp(cln * ht[i]) * confac_mod.con_temp
+        vexp = libmvec.exp if libmvec.vector_loop(1, m, i) else math.exp
+        hru[i] = vexp(cln * hr[i]) * confac_mod.con_rad
+        htu[i] = vexp(cln * ht[i]) * confac_mod.con_temp
         hs1[i] = hs1[i] * confac_mod.con_mass
         hqpr[i] = hqpr[i] / confac_mod.con_rad
     dt = dt / confac_mod.con_time
@@ -116,7 +129,33 @@ def microdiff_setup(dt: float, hqpr: np.ndarray, hr: np.ndarray, hd: np.ndarray,
     # Rho and T for the later transformation to the equal grid (Fortran
     # lines 160–166).
     for i in range(1, m + 1):
-        oden[i] = math.exp(cln * hd[i])
-        otem[i] = math.exp(cln * ht[i])
+        vexp = libmvec.exp if libmvec.vector_loop(1, m, i) else math.exp
+        oden[i] = vexp(cln * hd[i])
+        otem[i] = vexp(cln * ht[i])
 
     return dt, stot, ibegin, iend, lallcz
+
+
+@accel.njit
+def _convert_nb(m: int, cln: float, hr: np.ndarray, ht: np.ndarray, hd: np.ndarray, hs1: np.ndarray,
+                hqpr: np.ndarray, hru: np.ndarray, htu: np.ndarray, oden: np.ndarray, otem: np.ndarray,
+                con_rad: float, con_temp: float, con_mass: float) -> None:
+    """MICRODIFF_SETUP's two loops over the shells (Fortran lines 149–166) as a kernel: the plain loops' operations,
+    libmvec's exp on the vector lanes and the scalar exp on an odd last iteration, as gettau's kernels. cln and the
+    three factors are constants_mod's and confac_mod's; the arrays as microdiff_setup's, set in place."""
+    for i in range(1, m + 1):
+        if libmvec.vector_loop_nb(1, m, i):
+            hru[i] = libmvec.exp_nb(cln * hr[i]) * con_rad
+            htu[i] = libmvec.exp_nb(cln * ht[i]) * con_temp
+        else:
+            hru[i] = math.exp(cln * hr[i]) * con_rad
+            htu[i] = math.exp(cln * ht[i]) * con_temp
+        hs1[i] = hs1[i] * con_mass
+        hqpr[i] = hqpr[i] / con_rad
+    for i in range(1, m + 1):
+        if libmvec.vector_loop_nb(1, m, i):
+            oden[i] = libmvec.exp_nb(cln * hd[i])
+            otem[i] = libmvec.exp_nb(cln * ht[i])
+        else:
+            oden[i] = math.exp(cln * hd[i])
+            otem[i] = math.exp(cln * ht[i])

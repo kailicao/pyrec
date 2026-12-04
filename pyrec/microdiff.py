@@ -91,9 +91,8 @@ def microdiff(dt: float, hcomp: np.ndarray, hqpr: np.ndarray, hr: np.ndarray, hd
     # Copies for the settling routines (Fortran lines 112–117).
     dtu = dt
     stotu = stot
-    for i in range(1, m + 1):
-        hs1u[i] = hs1[i]
-        hqpru[i] = hqpr[i]
+    hs1u[1:m + 1] = hs1[1:m + 1]                         # the same copies, each in one assignment (Dec 2, 2026)
+    hqpru[1:m + 1] = hqpr[1:m + 1]
 
     # Units and boundaries; skip settling for fully convective models
     # (Fortran lines 118–122).
@@ -112,11 +111,11 @@ def microdiff(dt: float, hcomp: np.ndarray, hqpr: np.ndarray, hr: np.ndarray, hd
 
     # The three species of the Thoul calculation: 1 = X, 2 = Y, 3 = metal
     # (Fortran lines 137–144).
-    for i in range(1, npt):
-        espec[1, i] = ex[i]
-        espec[2, i] = ey[i]
-        espec_h[1, i] = ex_h[i]
-        espec_h[2, i] = ey_h[i]
+    if npt > 1:
+        espec[1, 1:npt] = ex[1:npt]
+        espec[2, 1:npt] = ey[1:npt]
+        espec_h[1, 1:npt] = ex_h[1:npt]
+        espec_h[2, 1:npt] = ey_h[1:npt]
     espec[1, npt] = ex[npt]
     espec[2, npt] = ey[npt]
 
@@ -127,19 +126,19 @@ def microdiff(dt: float, hcomp: np.ndarray, hqpr: np.ndarray, hr: np.ndarray, hd
         j = 1
         thea = 55.86
         thez = 26.0
-        for i in range(1, npt):
-            espec[3, i] = ez[i]
-            espec_h[3, i] = ez_h[i]
+        if npt > 1:
+            espec[3, 1:npt] = ez[1:npt]
+            espec_h[3, 1:npt] = ez_h[1:npt]
         espec[3, npt] = ez[npt]
         microdiff_run(dr, dtu, stotu, npt, em, er, eden, etem, ehqpr, edelr,
                       espec, edxdr, em_h, er_h, eden_h, etem_h, ehqpr_h,
                       edelr_h, espec_h, edxdr_h, thea, thez, j)
-        for i in range(1, npt + 1):
-            edelx[i] = espec[1, i]
+        if npt >= 1:
+            edelx[1:npt + 1] = espec[1, 1:npt + 1]
         # Restore the original hydrogen vectors.
-        for i in range(1, npt):
-            espec[1, i] = ex[i]
-            espec_h[1, i] = ex_h[i]
+        if npt > 1:
+            espec[1, 1:npt] = ex[1:npt]
+            espec_h[1, 1:npt] = ex_h[1:npt]
         espec[1, npt] = ex[npt]
 
     # Diffuse the metals, as iron (Fortran lines 187–208). Question (see the
@@ -148,15 +147,15 @@ def microdiff(dt: float, hcomp: np.ndarray, hqpr: np.ndarray, hr: np.ndarray, hd
         j = 3
         thea = 55.86
         thez = 26.0
-        for i in range(1, npt):
-            espec[3, i] = ez[i]
-            espec_h[3, i] = ez_h[i]
+        if npt > 1:
+            espec[3, 1:npt] = ez[1:npt]
+            espec_h[3, 1:npt] = ez_h[1:npt]
         espec[3, npt] = ez[npt]
         microdiff_run(dr, dtu, stotu, npt, em, er, eden, etem, ehqpr, edelr,
                       espec, edxdr, em_h, er_h, eden_h, etem_h, ehqpr_h,
                       edelr_h, espec_h, edxdr_h, thea, thez, j)
-        for i in range(1, npt + 1):
-            edelz[i] = espec[3, i]
+        if npt >= 1:
+            edelz[1:npt + 1] = espec[3, 1:npt + 1]
 
     # Diffuse the light elements, each in turn as the third species
     # (Fortran lines 213–235). Question (see the page): the metals are left
@@ -166,9 +165,9 @@ def microdiff(dt: float, hcomp: np.ndarray, hqpr: np.ndarray, hr: np.ndarray, hd
         for ii in range(1, NLIGHT + 1):
             thea = ASLIGHT[ii]
             thez = ZSLIGHT[ii]
-            for i in range(1, npt):
-                espec[3, i] = eli[ii, i]
-                espec_h[3, i] = eli_h[ii, i]
+            if npt > 1:
+                espec[3, 1:npt] = eli[ii, 1:npt]
+                espec_h[3, 1:npt] = eli_h[ii, 1:npt]
             # The Fortran's I after DO I=1,NPT-1, that is max(npt, 1),
             # equal to NPT.
             i = max(npt, 1)
@@ -176,8 +175,8 @@ def microdiff(dt: float, hcomp: np.ndarray, hqpr: np.ndarray, hr: np.ndarray, hd
             microdiff_run(dr, dtu, stotu, npt, em, er, eden, etem, ehqpr,
                           edelr, espec, edxdr, em_h, er_h, eden_h, etem_h,
                           ehqpr_h, edelr_h, espec_h, edxdr_h, thea, thez, j)
-            for i in range(1, npt + 1):
-                edelli[ii, i] = espec[3, i]
+            if npt >= 1:
+                edelli[ii, 1:npt + 1] = espec[3, 1:npt + 1]
 
     # Back to the model grid; helium by closure (Fortran lines 242–243).
     dtu, stotu = microdiff_etm(dtu, er, edelx, edelz, edelli, ibegin, iend,

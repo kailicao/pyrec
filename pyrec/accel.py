@@ -16,9 +16,12 @@ a test can set `accel.USE_NUMBA` to run either.
 Numba's check for BLAS (np.dot and np.linalg in kernels), which imports scipy.linalg, is skipped at import unless
 the environment sets PYREC_BLAS_CHECK (to any value): see _skip_blas_check.
 """
+import inspect
 import operator
 import os
+import re
 import sys
+import types
 
 try:
     import numba
@@ -55,6 +58,90 @@ if HAVE_NUMBA and not os.environ.get("PYREC_BLAS_CHECK"):
     _skip_blas_check()
 
 
+_OWN_KERNEL = re.compile(r"_ZN\d+(?:pyrec\d|pyrec_oop\d|_gen_)")  # the symbol of a function in pyrec's modules
+
+
+def _index_as_fortran() -> None:
+    """pyrec's kernels compiled without Numba's test for an index that counts from the array's end (Dec 3, 2026;
+    about 8% of a run).
+
+    Python lets `a[-1]` mean the last element, so Numba puts a test of the index's sign, and an addition of the
+    dimension's size, before every element access with a signed index. The Fortran has no such index, and neither
+    do pyrec's kernels: their indices are the Fortran's own, from 1 (element 0 unused). The test is left out of
+    the functions of pyrec's own modules (`pyrec`, `pyrec_oop`, and the generated chains), recognized by the name
+    of the function being compiled; everything else Numba compiles in the same process (its own library code, a
+    user's kernels, a family written outside pyrec) is compiled as usual. A negative index written as a constant
+    (`a[-1]`) keeps the test, so it still means what it does in Python; a computed one would read before the
+    array's start, as it would in the Fortran, and is caught by a run with NUMBA_BOUNDSCHECK=1 (README, Conventions).
+
+    This replaces one function of Numba's internals, `numba.np.arrayobj.fix_integer_index`, with a wrapper
+    around it. Where that function is missing or takes other arguments (another Numba), nothing is changed: the
+    kernels give the same results, a little slower. The environment variable PYREC_INDEX_WRAP (any value) turns
+    it off.
+    """
+    try:
+        from llvmlite import ir
+        from numba.core import types as nbtypes
+        from numba.np import arrayobj
+        original = arrayobj.fix_integer_index
+        if list(inspect.signature(original).parameters) != ["context", "builder", "idxty", "idx", "size"]:
+            return
+    except Exception:  # another Numba: leave it as it is
+        return
+
+    def fix_integer_index(context, builder, idxty, idx, size):
+        if idxty.signed and _OWN_KERNEL.match(builder.function.name):
+            end_relative = isinstance(idx, ir.Constant) and isinstance(idx.constant, int) and idx.constant < 0
+            if not end_relative:
+                return context.cast(builder, idx, idxty, nbtypes.intp)
+        return original(context, builder, idxty, idx, size)
+
+    arrayobj.fix_integer_index = fix_integer_index
+
+
+if HAVE_NUMBA and not os.environ.get("PYREC_INDEX_WRAP"):
+    _index_as_fortran()
+
+
+def _private_callees() -> None:
+    """pyrec's kernels made private to the module of each kernel that calls them, before that module is optimized
+    (Dec 3, 2026).
+
+    A kernel that calls another takes a copy of the callee's code into its own module, under a linkage that lets
+    several modules hold the same function (linkonce_odr). For such a function LLVM keeps the general calling
+    convention, in which Numba passes an array as seven values (its data pointer, shape, strides, ...): a call with
+    30 array arguments writes some 200 values to the stack, most of which the callee never reads. Nothing outside
+    the caller's module calls its copy, so the copies of pyrec's own kernels (recognized by name, as in
+    _index_as_fortran) are given internal linkage; LLVM then drops the arguments a callee does not use, passes the
+    rest in registers, and inlines more freely. The operations, and so the results, are the same.
+
+    This wraps one method of Numba's internals, `numba.core.codegen.CPUCodeLibrary._optimize_final_module`.
+    Where it is missing or takes other arguments, nothing is changed. The environment variable PYREC_SHARED_CALLEES
+    (any value) turns it off.
+    """
+    try:
+        import llvmlite.binding as ll
+        from numba.core import codegen
+        original = codegen.CPUCodeLibrary._optimize_final_module
+        shared = ll.Linkage.linkonce_odr
+        if list(inspect.signature(original).parameters) != ["self"]:
+            return
+    except Exception:  # another Numba: leave it as it is
+        return
+
+    def _optimize_final_module(self):
+        for fn in self._final_module.functions:
+            if not fn.is_declaration and fn.linkage == shared and _OWN_KERNEL.match(fn.name):
+                fn.linkage = "internal"
+        return original(self)
+
+    codegen.CPUCodeLibrary._optimize_final_module = _optimize_final_module
+
+
+if HAVE_NUMBA and not os.environ.get("PYREC_SHARED_CALLEES"):
+    _private_callees()
+
+
 def njit(f=None, **options):
     """numba.njit with the options every kernel uses (no fastmath; cached on disk; errors as NumPy gives them,
     so that a division by zero gives inf or NaN as in the Fortran); the function itself when Numba is missing.
@@ -68,6 +155,20 @@ def njit(f=None, **options):
     kwargs = dict(cache=True, fastmath=False, error_model="numpy", boundscheck=False)
     kwargs.update(options)
     return numba.njit(**kwargs)(f)
+
+
+def njit_as(f, **names):
+    """f compiled as njit compiles it, with the global names given bound to other functions (the kernels of the
+    routines f calls), so that a routine's plain body, which calls plain routines, is also its kernel's source:
+    `_thdiff_nb = accel.njit_as(thdiff, ludcmp=_ludcmp_nb, lubksb=_lubksb_nb)`. The copy keeps f's code, file, and
+    module (Numba's disk cache finds its source), its name suffixed `_nb`. f itself when Numba is missing."""
+    if not HAVE_NUMBA:
+        return f
+    g = dict(f.__globals__)
+    g.update(names)
+    h = types.FunctionType(f.__code__, g, f.__name__, f.__defaults__, f.__closure__)
+    h.__module__, h.__qualname__, h.__doc__ = f.__module__, f.__qualname__ + "_nb", f.__doc__
+    return njit(h)
 
 
 class State:

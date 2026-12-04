@@ -5,7 +5,7 @@ Functions
 ---------
 tpgrad_cubic : The mixing-length cubic solved by Newton's method (Fortran lines 160–171).
 tpgrad_derivs : The convective gradient's logarithmic derivatives (Fortran lines 197–222).
-tpgrad : The routine (its Numba kernel when accel.USE_NUMBA and no spots).
+tpgrad : The routine (its Numba kernel when accel.USE_NUMBA).
 _tpgrad_nb : The kernel; the structure's and the envelope's kernels call it directly.
 ConvectionData, data_in, _tpgrad_point : OOP convection (Nov 18, 2026): the kernel's settings as one named tuple, and
     pyrec's own binding of the chains' `convection_point` (pyrec/families.py).
@@ -194,13 +194,14 @@ def tpgrad(tl: float, t: float, pl: float, p: float, d: float, rl: float, sl: fl
     c = constants_mod
     nml = nmlpar_mod
 
-    if accel.USE_NUMBA and nml.spotf == 0.0:
+    if accel.USE_NUMBA:
         pualpha_mod.alfmlt = 0.0
         pualpha_mod.phmlt = 0.0
         pualpha_mod.cmxmlt = 0.0
         r = _tpgrad_nb(tl, t, pl, p, d, rl, sl, b, o, qdt, qdp, qot, qod, qcp, dela, qdtt, qdtp, qat, qap, qact,
                        qacp, qacr, qcpt, qcpp, lderiv, fpl, ftl, cmixl, c.cln, c.clsunl, c.cgl, c.cdelrl, c.cmixl2,
-                       c.cmixl3, c.cc13, nml.ladov, dpmix_mod.iovim, dpmix_mod.iov1, dpmix_mod.iov2, nml.tgcut)
+                       c.cmixl3, c.cc13, nml.ladov, dpmix_mod.iovim, dpmix_mod.iov1, dpmix_mod.iov2, nml.tgcut,
+                       teffl, nml.spotf, nml.spotx, nml.lsdepth)
         if r[7] == 0:
             return r[0], r[1], r[2], r[3], r[4], r[5], r[6]
         # status 1: a stop or the cubic's non-convergence, whose messages the plain code writes
@@ -322,11 +323,11 @@ def _tpgrad_nb(tl: float, t: float, pl: float, p: float, d: float, rl: float, sl
                qat: float, qap: float, qact: float, qacp: float, qacr: float, qcpt: float, qcpp: float, lderiv: bool,
                fpl: float, ftl: float, cmixl: float, cln: float, clsunl: float, cgl: float, cdelrl: float,
                cmixl2: float, cmixl3: float, cc13: float, ladov: bool, iovim: int, iov1: int, iov2: int,
-               tgcut: float) -> tuple:
-    """tpgrad's kernel without the spots (spotf = 0; the caller checks; Fortran lines 80–107, 137–222), its module
-    scalars passed in (README, Numba), callable from other kernels. Returns (dele, delr, qact, qacp, qacr, vel,
-    lconv, status): status 1 where the plain code must run instead (the negative square root's stop, the cubic's
-    non-convergence)."""
+               tgcut: float, teffl: float, spotf: float, spotx: float, lsdepth: bool) -> tuple:
+    """tpgrad's kernel (Fortran lines 80–222), the spots' correction included (lines 108–136; teffl and nmlpar_mod's
+    SPOTF, SPOTX, LSDEPTH passed in, Nov 20, 2026), its module scalars passed in (README, Numba), callable from other
+    kernels. Returns (dele, delr, qact, qacp, qacr, vel, lconv, status): status 1 where the plain code must run
+    instead (the negative square root's stop, the cubic's non-convergence)."""
     delr = o * b * math.exp(cln * (pl - sl - 4.0 * tl + clsunl - cgl + cdelrl)) * ftl / fpl
     deldel = delr - dela
     if deldel <= DELDEL_MIN:
@@ -341,6 +342,13 @@ def _tpgrad_nb(tl: float, t: float, pl: float, p: float, d: float, rl: float, sl
             qacp = qap
             qacr = 0.0
         return dele, delr, qact, qacp, qacr, VEL_ADIABATIC, True, 0
+    if spotf != 0.0:  # the spots (Fortran lines 127–135), as the plain code: scalar pow and log10, as gfortran calls
+        if lsdepth:
+            ateffl = teffl - 0.25 * math.log10(spotf * spotx**4.0 + 1.0 - spotf)
+            deepx = 1.0 - (1.0 - spotx) * (10.0**ateffl) / (10.0**tl)
+        else:
+            deepx = spotx
+        deldel = delr / (spotf * deepx**4.0 + 1.0 - spotf) - dela
     g = math.exp(cln * (cgl + sl - rl - rl))
     presht = p / (d * g)
     phi = cmixl * d * o * presht
@@ -368,19 +376,24 @@ def _tpgrad_nb(tl: float, t: float, pl: float, p: float, d: float, rl: float, sl
 # lderiv, fpl, ftl, cmixl, iovim, data)`: pyrec's own binding is _tpgrad_point below; pyrec_oop's convection family
 # binds its own static method instead (families.py, the generated chains). `data` holds the settings _tpgrad_nb takes
 # after IOVIM, read where the chains read them before (coefft._kernel, bsstep.Chain.open): constants_mod's CLN,
-# CLSUNL, CGL, CDELRL, CMIXL2, CMIXL3, CC13; nmlpar_mod's LADOV, TGCUT; dpmix_mod's IOV1, IOV2. No saved state.
+# CLSUNL, CGL, CDELRL, CMIXL2, CMIXL3, CC13; nmlpar_mod's LADOV, TGCUT, SPOTF, SPOTX,
+# LSDEPTH (the spots, Nov 20, 2026); dpmix_mod's IOV1, IOV2; and TEFFL, the chain's log Teff, which the spots read
+# (set by families.convection_args from the chain's caller; a 31st argument of `convection_point` would make CPython
+# compile its calls with *args, which Numba cannot inline). No saved state.
 
-CONVECTION_FIELDS = ("cln", "clsunl", "cgl", "cdelrl", "cmixl2", "cmixl3", "cc13", "ladov", "iov1", "iov2", "tgcut")
+CONVECTION_FIELDS = ("cln", "clsunl", "cgl", "cdelrl", "cmixl2", "cmixl3", "cc13", "ladov", "iov1", "iov2", "tgcut",
+                     "spotf", "spotx", "lsdepth", "teffl")
 ConvectionData = collections.namedtuple("ConvectionData", CONVECTION_FIELDS)
 
 
-def data_in() -> ConvectionData:
-    """_tpgrad_nb's settings after IOVIM, from the modules (no saved state: nothing to write back)."""
+def data_in(teffl: float = 0.0) -> ConvectionData:
+    """_tpgrad_nb's settings after IOVIM, from the modules (no saved state: nothing to write back), and teffl, log Teff
+    as the chain's caller passes it (read only with spots; families.convection_args sets it)."""
     c = constants_mod
     nml = nmlpar_mod
     return ConvectionData(float(c.cln), float(c.clsunl), float(c.cgl), float(c.cdelrl), float(c.cmixl2),
                           float(c.cmixl3), float(c.cc13), bool(nml.ladov), int(dpmix_mod.iov1), int(dpmix_mod.iov2),
-                          float(nml.tgcut))
+                          float(nml.tgcut), float(nml.spotf), float(nml.spotx), bool(nml.lsdepth), float(teffl))
 
 
 @accel.njit(inline="always", _nrt=False)
@@ -391,4 +404,5 @@ def _tpgrad_point(tl: float, t: float, pl: float, p: float, d: float, rl: float,
     """tpgrad's kernel on data_in()'s tuple: (dele, delr, qact, qacp, qacr, vel, lconv, status), as _tpgrad_nb."""
     return _tpgrad_nb(tl, t, pl, p, d, rl, sl, b, o, qdt, qdp, qot, qod, qcp, dela, qdtt, qdtp, qat, qap, qact, qacp,
                       qacr, qcpt, qcpp, lderiv, fpl, ftl, cmixl, cd.cln, cd.clsunl, cd.cgl, cd.cdelrl, cd.cmixl2,
-                      cd.cmixl3, cd.cc13, cd.ladov, iovim, cd.iov1, cd.iov2, cd.tgcut)
+                      cd.cmixl3, cd.cc13, cd.ladov, iovim, cd.iov1, cd.iov2, cd.tgcut, cd.teffl, cd.spotf, cd.spotx,
+                      cd.lsdepth)

@@ -5,6 +5,7 @@ Functions
 ---------
 osplin : The slopes (SLOPES), then the values (MEVAL) (the routine; its kernel when accel.USE_NUMBA).
 _osplin_nb : osplin's Numba kernel, SLOPES and MEVAL through theirs, as one chain.
+osplin_mw : osplin with the kernel's arguments, for plain cores whose kernels call _osplin_nb (mixcom, rotgrid).
 
 Constants
 ---------
@@ -59,6 +60,13 @@ def osplin(xval: np.ndarray, yval: np.ndarray, xtab: np.ndarray, ytab: np.ndarra
     # The tolerance, and the evaluation (Fortran lines 45–47).
     # Suspected bug (see the page): MEVAL's error code is ignored.
     err = meval(xval, yval, xtab, ytab, m, n, k, EPS, 0)  # noqa: F841  (unused in the Fortran too)
+
+
+def osplin_mw(xval: np.ndarray, yval: np.ndarray, xtab: np.ndarray, ytab: np.ndarray, n: int, k: int,
+              mw: np.ndarray) -> None:
+    """osplin with _osplin_nb's arguments, mw being osplin's own slope array m, for the plain cores of routines whose
+    kernels call _osplin_nb (mixcom_core, rotgrid_core)."""
+    osplin(xval, yval, xtab, ytab, n, k)
 
 
 @accel.njit(_nrt=False)

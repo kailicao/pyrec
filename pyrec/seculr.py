@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
+from pyrec import accel
 from pyrec import constants_mod
 from pyrec import dimensions_mod
 from pyrec import disk_mod
@@ -153,10 +154,8 @@ def seculr(dt: float, hd: np.ndarray, hg: np.ndarray, hi: np.ndarray, hl: np.nda
     # Angular velocity gradients, centered logarithmic derivative (label 10)
     # (Fortran lines 173–183).
     # Question (see the page): RM is the arithmetic mean of the radii.
-    for i in range(imin, imax + 1):
-        rlnc = math.log10(intvar_mod.rm[i])
-        dr1 = 1.0 / c.cln / (hr[i] - rlnc) + 1.0 / c.cln / (rlnc - hr[i - 1])
-        qwlnr[i] = 0.25 * (omega[i] - omega[i - 1]) * dr1
+    gradients = _gradients_nb if accel.USE_NUMBA else _gradients
+    gradients(imin, imax, intvar_mod.rm, hr, omega, qwlnr, c.cln)
     getqua(hd, hg, hru, omega, m)
     vfc[1:m + 1] = 0.0
 
@@ -188,24 +187,17 @@ def seculr(dt: float, hd: np.ndarray, hg: np.ndarray, hi: np.ndarray, hl: np.nda
         if it > 1:
             # New Omega: average of the initial and the latest values.
             # Question (see the page): the aim of the averaging.
-            for i in range(1, m + 1):
-                omega[i] = 0.5 * (omega[i] + wsav[i])
+            omega[1:m + 1] = 0.5 * (omega[1:m + 1] + wsav[1:m + 1])
             # New angular velocity gradients (label 30).
-            for i in range(imin, imax + 1):
-                rlnc = math.log10(intvar_mod.rm[i])
-                dr1 = (1.0 / c.cln / (hr[i] - rlnc)
-                       + 1.0 / c.cln / (rlnc - hr[i - 1]))
-                qwlnr[i] = 0.25 * (omega[i] - omega[i - 1]) * dr1
+            gradients(imin, imax, intvar_mod.rm, hr, omega, qwlnr, c.cln)
             ldo = vcirc(hr, hru, imin, imax, it, lcz, m, omega, ldo, qwlnr,
                         s.qwrmax, hv, cltot, dt, hp, faci)
             if nml.lvfc:
                 getfc(hd, hru, hv, imin, imax, omega, vfc)
             # Reset angular momentum and species 1-4 to their start values
             # (labels 40, 50).
-            for i in range(1, m + 1):
-                hjm[i] = hjmsav[i]
-                for j in range(1, 5):
-                    hcomp[j, i] = hcomps[j, i]
+            hjm[1:m + 1] = hjmsav[1:m + 1]
+            hcomp[1:5, 1:m + 1] = hcomps[1:5, 1:m + 1]
             # Remix convection zones to their proper depth (MHP 10/91).
             limix = False  # noqa: F841  (unused in the Fortran too)
             mixcz(hcomp, hs2, lcz, m)
@@ -412,3 +404,17 @@ def seculr(dt: float, hd: np.ndarray, hg: np.ndarray, hi: np.ndarray, hl: np.nda
 
     # label 9999
     return dt, lredo, iredo, hicz, omegas, lok
+
+
+def _gradients(imin: int, imax: int, rm: np.ndarray, hr: np.ndarray, omega: np.ndarray, qwlnr: np.ndarray,
+               cln: float) -> None:
+    """The angular velocity gradients of shells imin..imax, a centered logarithmic derivative (labels 10 and 30;
+    Fortran lines 173–183 and 219–226), into `qwlnr`; compiled as `_gradients_nb`."""
+    for i in range(imin, imax + 1):
+        rlnc = math.log10(rm[i])
+        dr1 = 1.0 / cln / (hr[i] - rlnc) + 1.0 / cln / (rlnc - hr[i - 1])
+        qwlnr[i] = 0.25 * (omega[i] - omega[i - 1]) * dr1
+
+
+# The gradients' kernel (accel.py): the same statements, compiled.
+_gradients_nb = accel.njit(_gradients)

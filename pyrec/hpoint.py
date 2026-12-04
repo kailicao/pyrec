@@ -387,10 +387,7 @@ def hpoint(m: int, hstot: float, hs: np.ndarray, hs1: np.ndarray, hs2: np.ndarra
         # First guess of the moment of inertia (Fortran lines 776–778).
         # gfortran -O3 vectorizes the loop: its EXP goes through libmvec
         # (README, Conventions, Values; not run in the solar case).
-        for i in range(1, m + 1):
-            vexp = libmvec.exp if libmvec.vector_loop(1, m, i) else math.exp
-            hi[i] = constants_mod.cc23 * hs2[i] * vexp(
-                constants_mod.cln * 2.0 * hr[i])
+        (_inertia_nb if accel.USE_NUMBA else _inertia)(m, hs2, hr, hi, constants_mod.cc23, constants_mod.cln)
 
         # Overshoot (Fortran lines 780–781).
         nrzone, nzone = ovrot(hcomp, hd, hp, hr, hs, ht, lc, m, lcz, mrzone,
@@ -465,15 +462,8 @@ def hpoint(m: int, hstot: float, hs: np.ndarray, hs1: np.ndarray, hs2: np.ndarra
         # libmvec (README, Conventions, Values; with no rotation, OMEGA is
         # zero and the results do not depend on them).
         cln = constants_mod.cln
-        for i in range(2, m + 1):
-            vexp = libmvec.exp if libmvec.vector_loop(2, m, i) else math.exp
-            dr = vexp(cln * hr[i]) - vexp(cln * hr[i - 1])
-            dw = omega[i] - omega[i - 1]
-            wmid = 0.5 * (omega[i] + omega[i - 1])
-            fac = (2.0 * (hr[i] + hr[i - 1]) - 0.5 * (hs[i] + hs[i - 1])
-                   - constants_mod.cgl)
-            oldrot2_mod.tho[i] = vexp(cln * fac) * wmid * dw / dr
-            oldrot2_mod.qwrst[i] = dw / dr
+        (_omega_rates_nb if accel.USE_NUMBA else _omega_rates)(m, hr, hs, omega, oldrot2_mod.tho,
+                                                               oldrot2_mod.qwrst, cln, constants_mod.cgl)
 
     # A new surface opacity table, if needed (Fortran lines 870–875).
     if abs(comp_mod.xnew - hcomp[1, m]) > 1.0e-8:
@@ -1217,3 +1207,38 @@ def _masses_nb(m: int, hs: np.ndarray, hs1: np.ndarray, hs2: np.ndarray, clndp: 
         hs2[i - 1] = 0.5 * (ds3 - ds1)
     hs1[m] = ds3
     hs2[m] = math.exp(cln * hstot) - 0.5 * (ds2 + ds3)
+
+
+def _inertia(m: int, hs2: np.ndarray, hr: np.ndarray, hi: np.ndarray, cc23: float, cln: float) -> None:
+    """The first guess of the shells' moments of inertia (Fortran lines 776–778), with libmvec's EXP where the
+    Fortran's loop is vectorized; compiled as `_inertia_nb`."""
+    for i in range(1, m + 1):
+        if _vector_loop(1, m, i):
+            hi[i] = cc23 * hs2[i] * _vexp(cln * 2.0 * hr[i])
+        else:
+            hi[i] = cc23 * hs2[i] * math.exp(cln * 2.0 * hr[i])
+
+
+def _omega_rates(m: int, hr: np.ndarray, hs: np.ndarray, omega: np.ndarray, tho: np.ndarray, qwrst: np.ndarray,
+                 cln: float, cgl: float) -> None:
+    """The quantities for the time evolution of the angular velocity (Fortran lines 859–867), with libmvec's EXP
+    where the Fortran's loop is vectorized; compiled as `_omega_rates_nb`."""
+    for i in range(2, m + 1):
+        dw = omega[i] - omega[i - 1]
+        wmid = 0.5 * (omega[i] + omega[i - 1])
+        fac = (2.0 * (hr[i] + hr[i - 1]) - 0.5 * (hs[i] + hs[i - 1])
+               - cgl)
+        if _vector_loop(2, m, i):
+            dr = _vexp(cln * hr[i]) - _vexp(cln * hr[i - 1])
+            tho[i] = _vexp(cln * fac) * wmid * dw / dr
+        else:
+            dr = math.exp(cln * hr[i]) - math.exp(cln * hr[i - 1])
+            tho[i] = math.exp(cln * fac) * wmid * dw / dr
+        qwrst[i] = dw / dr
+
+
+# The kernel's libmvec names (the ctypes function, or the scalar one without libmvec), rebound to the kernels' below.
+_vexp = libmvec.exp
+_vector_loop = libmvec.vector_loop
+_inertia_nb = accel.njit_as(_inertia, _vexp=libmvec.exp_nb, _vector_loop=libmvec.vector_loop_nb)
+_omega_rates_nb = accel.njit_as(_omega_rates, _vexp=libmvec.exp_nb, _vector_loop=libmvec.vector_loop_nb)

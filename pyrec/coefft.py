@@ -476,13 +476,13 @@ def _point(im: int, ksaha: int, args: tuple, stage: int = 1) -> int:
 # _coefft_nb runs _point's operations for points start to m, calling the kernels of eqstat2 (the EOS compiled end to
 # end), getopac, tpgrad, engeb, and reduce directly, so that a call of coefft costs one call of the kernel from
 # Python. It covers the case of the solar run, with or without the pulsation output's per-point values (kernel_ok: no
-# numerical EOS derivatives, rotation, or spots); at a point it does not cover it stops and returns the point and a
-# stage, with what it has done of that point in _buf: 1 before the point (getopac's or engeb's kernel would not serve
-# it: getopac's fast_path, the neutrino losses above TCUT(5)); 2 after the EOS, when eqstat2's kernel has a message to
-# write or a status to handle; 3 after the EOS, when getopac's kernel stopped; 4 after the EOS and the opacity, when
-# tpgrad's kernel sent the call to the plain code. _point then does the rest of the point in plain Python, and the
-# kernel resumes at the next point. On every return the module scalars the kernel kept are written back (_kernel), so
-# that the plain code sees them.
+# numerical EOS derivatives or rotation; spots and the neutrino losses above TCUT(5) since Nov 20, 2026); at a point
+# it does not cover it stops and returns the point and a stage, with what it has done of that point in _buf: 1 before
+# the point (getopac's or the network's kernel would not serve it: getopac's fast_path); 2 after the EOS, when
+# eqstat2's kernel has a message to write or a status to handle; 3 after the EOS, when getopac's kernel stopped; 4
+# after the EOS and the opacity, when tpgrad's kernel sent the call to the plain code. _point then does the rest of
+# the point in plain Python, and the kernel resumes at the next point. On every return the module scalars the kernel
+# kept are written back (_kernel), so that the plain code sees them.
 
 _buf = np.zeros(32)                      # a stopped point's results so far (stages 2-4)
 _comp = np.zeros(16)                     # OOP eos: the point's composition (HCOMP's column), for eos_point
@@ -497,10 +497,10 @@ test_stop = (-1, 0)
 
 def kernel_ok() -> bool:
     """Whether the kernel serves this call: the installed EOS's and convection's `serves` (families.chains_serve: no
-    numerical EOS derivatives or spots for the defaults), and no rotation (the paths the kernel leaves out); the
-    pulsation output's per-point values (LPULSE) are the kernel's."""
-    nml = nmlpar_mod
-    return not nml.lrot and families.chains_serve()
+    numerical EOS derivatives for the defaults); the pulsation output's per-point values (LPULSE) and the rotation
+    terms (LROT: DEROT in the luminosity equation, and SQOT, FRACNUC, SQET) are the kernel's (Nov 20, 2026; before,
+    a rotating case ran every point in the plain code)."""
+    return families.chains_serve()
 
 
 def _kernel(start: int, m: int, ksaha: int, args: tuple) -> tuple[int, int, int]:
@@ -527,7 +527,7 @@ def _kernel(start: int, m: int, ksaha: int, args: tuple) -> tuple[int, int, int]
     tgr = llot95a_mod.tgr
     opac = (nml.tmolmin, nml.tmolmax, nml.lalex06, a.ze, a.xe, cmp.zenv, nml.optol, newopac_mod.l2z, nml.lopal95,
             tgr[1], tgr[getopal95_mod.NUMT], acdpth_mod.ladon and acdpth_mod.lacout, llot95_mod.ztab,
-            nml.lcondopacp, nml.lcondopacp and cm.krun != 12345)
+            nml.lcondopacp, nml.lcondopacp and cm.krun != 12345, nml.lpurez)
     netf = families.network()                     # OOP network: the installed network family's data
     eng = netf.kernel_args()
     stage, im, ksaha, kssahax = families.chains()._coefft_nb(     # OOP pilot: the chain for the installed families
@@ -537,12 +537,13 @@ def _kernel(start: int, m: int, ksaha: int, args: tuple) -> tuple[int, int, int]
         (s.svel, s.sesum, s.seg, s.sbeta, s.seta, s.locons, s.so, s.sdel, s.sfxion, s.scp, sound_mod.gam1,
          pulse1_mod.pqdp, pulse1_mod.pqdt, fluxes_mod.fluxtot, fluxes_mod.flux),
         (nml.lpulse, pulse1_mod.pqed, pulse1_mod.pqet, pulse1_mod.pqod, pulse1_mod.pqot, pulse1_mod.pqcp,
-         pulse1_mod.prmu, pulse1_mod.pemu),
+         pulse1_mod.prmu, pulse1_mod.pemu, nml.lrot, hkerot, hkeroto, roten_mod.derot, rotder_mod.sqot,
+         rotder_mod.fracnuc, rotder_mod.sqet),
         (c.cln, c.ca3, c.cgas, c.cmkh, c.clni, c.clsunl, c.cgl, c.cdelrl, c.cmixl2, c.cmixl3, c.cc13, c.c4pil, c.clsun,
          c.clnsun, c.c4pi3l, c.cc23, c.cavog),
         (nml.tscut, nml.ldifz, nml.lscv, nml.lopale06, nml.ldh, nml.etadh0, nml.etadh1, cmp.xenv, cmp.zenv,
          cmp.amuenv, dh.cdh),
-        families.convection().kernel_args(),      # OOP convection: the installed convection family's data
+        families.convection_args(teffl),          # OOP convection: the installed convection family's data
         (nml.tcut, nml.lsnu, nml.lmdot and nml.dmdt0 > 0.0, masschg2_mod.dlogt, masschg2_mod.dlogp),
         opac, gop, eng,
         reduce_mod.q, ist, fst, _buf, esac06_mod.eos_tuple(), eqstat2_mod.eq2_tuple(), test_stop[0], test_stop[1],
@@ -585,8 +586,10 @@ def _eos_tail(tl: float, pl: float, x: float, z: float, fxion: np.ndarray) -> No
     status, rlast, t6 = int(r[25]), float(r[26]), float(r[27])
     if flags & 1:
         fo = eqstat2_mod.fo
-        iounits_mod.write(iounits_mod.ishort, f" EQSTAT2: BETA is negative: TL,PL,BETA,1-BETA "
-                                              f"{tl} {pl} {float(fo[0])} {1.0 - float(fo[0])}")
+        # list-directed (eqstat2.f lines 159-162)
+        iounits_mod.write(iounits_mod.ishort, " EQSTAT2: BETA is negative: TL,PL,BETA,1-BETA"
+                                              + "".join(iounits_mod.list_real(v) for v in
+                                                        (tl, pl, float(fo[0]), 1.0 - float(fo[0]))))
     if flags & 2:
         eqsaha_mod._failure(tl, pl)
     if flags & 4:
@@ -647,7 +650,8 @@ def _coefft_nb(start: int, m: int, ksaha: int, delts: float, hd: np.ndarray, hha
 
     The arguments: coefft's own, then the arrays and module values _kernel gathers, by group (tuples unpacked below):
     hrs (ENGEB's per-point rates), outs (the per-point outputs), pul (LPULSE and pulse1_mod's arrays for the pulsation
-    output), cons (constants_mod), eos, tpg, nuc (the settings of the EOS, TPGRAD, and the nuclear terms), opac and
+    output; LROT, HKEROT, HKEROTO, roten_mod's DEROT, and rotder_mod's SQOT, FRACNUC, SQET for rotation), cons
+    (constants_mod), eos, tpg, nuc (the settings of the EOS, TPGRAD, and the nuclear terms), opac and
     gop (getopac's tests and state), eng (engeb's kernel's arrays and settings), q (REDUCE's work matrix), ist, fst,
     buf (the state and result buffers), es and gs (esac06's and eqstat2's arrays, as the named tuples
     esac06.eos_tuple() and eqstat2.eq2_tuple(): read without reference counting, which the structures would need), and
@@ -662,10 +666,10 @@ def _coefft_nb(start: int, m: int, ksaha: int, delts: float, hd: np.ndarray, hha
     # OOP convection: tpg is the convection family's data (families.py), read by convection_point.
     tcut, lsnu, lmdot, dlogt, dlogp = nuc
     (tmolmin, tmolmax, lalex06, ze, xe, zenvo, optol, l2z, lopal95, tgr1, tgrn, ladonacout, ztab, lcondopacp,
-     nocond) = opac
+     nocond, lpurez) = opac
     (svel, sesum, seg, sbeta, seta, locons, so, sdel, sfxion, scp, gam1, pqdp, pqdt, fluxtot, flux) = outs
     (hr1, hr2, hr3, hr4, hr5, hr6, hr7, hr8, hr9, hr10, hr11, hr12, hr13, hf1, hf2) = hrs
-    lpulse, pqed, pqet, pqod, pqot, pqcp, prmu, pemu = pul
+    lpulse, pqed, pqet, pqod, pqot, pqcp, prmu, pemu, lrot, hkerot, hkeroto, derot, sqot, fracnuc, sqet = pul
     idtscv = ist[0]
     idp = ist[1]
     k3 = ist[2]
@@ -727,12 +731,13 @@ def _coefft_nb(start: int, m: int, ksaha: int, delts: float, hd: np.ndarray, hha
             ok = False
         if not (tl < tmolmin and lgotatm):
             if z > 0.1 and tl > 7.0:
-                ok = False
+                if not lpurez:              # the helium-burning path in getopac's kernel since Nov 20, 2026
+                    ok = False
             elif z > 0.12 or (abs(z - zenvo) > optol and not l2z and not lopal95):
                 ok = False
-            elif not lopal95:
+            if not lopal95:
                 ok = False
-            elif tl < tgr1 or tl > tgrn or ladonacout or abs(z - ztab) / max(ztab, 1.0e-6) > 1.0e-4:
+            elif tl < tgr1 or tl > tgrn or ladonacout:     # the 4D path (Z off ztab) in the kernel since Nov 20, 2026
                 ok = False
         if nocond:
             ok = False
@@ -757,8 +762,9 @@ def _coefft_nb(start: int, m: int, ksaha: int, delts: float, hd: np.ndarray, hha
         # OOP eos: through `eos_point` (eqstat2._eos_point, or the installed family's kernel in the generated chain).
         for k in range(comp.shape[0]):
             comp[k] = hcomp[k, im]
-        r = eos_point(tl, pl, dl, x, z, comp, fxion, qdt, qdp, True, False, ksaha, xxdh, yydh, zzdh, idtscv, idp, k3,
-                      l2, saha_guess, eosd)
+        # QCP and DELA in as zero: with LATMO false EQSAHA sets them before anything reads them.
+        r = eos_point(tl, pl, dl, x, z, comp, fxion, qdt, qdp, 0.0, 0.0, True, False, ksaha, xxdh, yydh, zzdh, idtscv,
+                      idp, k3, l2, saha_guess, eosd)
         t = r[0]
         p = r[1]
         dl = r[2]
@@ -924,6 +930,10 @@ def _coefft_nb(start: int, m: int, ksaha: int, delts: float, hd: np.ndarray, hha
                               - entr3 * qap)
             qlt = qlt + dt * (entr * (-qdt + qdtt / qdt) + entr2
                               - entr3 * qat)
+            if lrot:
+                derot[im] = (dt * (hkerot[im] - hkeroto[im])
+                             / hs2[im])
+                ql = ql - derot[im]
 
         # Fortran lines 369–372.
         cccql = clnsun * hs1[im]
@@ -998,6 +1008,17 @@ def _coefft_nb(start: int, m: int, ksaha: int, delts: float, hd: np.ndarray, hha
         gam1[im] = chrh * qcp / cv
         pqdp[im] = qdp
         pqdt[im] = qdt
+
+        # With rotation (Fortran lines 474–488).
+        if lrot:
+            sqot[im] = qot
+            if sesum[im] > 0.0:
+                etot = sesum[im]
+                egneut = seg[6, im] + seg[7, im]
+                fracnuc[im] = (etot - egneut) / etot
+            else:
+                fracnuc[im] = 0.0
+            sqet[im] = qet
 
         # For the pulsation output (Fortran lines 489–503; PQDP and PQDT again, as above).
         if lpulse:

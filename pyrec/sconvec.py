@@ -224,7 +224,7 @@ def sconvec(delts: float, hcomp: np.ndarray, hd: np.ndarray, hl: np.ndarray, hp:
                 jmc2 = ii - 1
             iounits_mod.write(
                 iounits_mod.ishort,
-                f" CZ OLD EDGE {jmc:3d} EXTENDED TO-{jmc2:3d} LIMIT="
+                f" CZ OLD EDGE {iounits_mod.iw(jmc, 3)} EXTENDED TO-{iounits_mod.iw(jmc2, 3)} LIMIT="
                 f"{'T' if lmax else 'F'} RAD.GRADS-IN/OUT"
                 f"{delr1:8.4f}{delr0:8.4f}")                # format 601
 
@@ -239,9 +239,9 @@ def sconvec(delts: float, hcomp: np.ndarray, hd: np.ndarray, hl: np.ndarray, hp:
             iounits_mod.write(
                 iounits_mod.ishort,
                 "  MIXED ZONES MERGED DUE TO SEMICONVECTION\n"
-                f"  OLD[{mxzone[j, 1]:3d}-{mxzone[j, 2]:3d}]"
-                f"[{mxzone[j + 1, 1]:3d}-{mxzone[j + 1, 2]:3d}]"
-                f" NEW[{mxzone[j, 1]:3d}-{mxzone[j + 1, 2]:3d}]")  # 93
+                f"  OLD[{iounits_mod.iw(mxzone[j, 1], 3)}-{iounits_mod.iw(mxzone[j, 2], 3)}]"
+                f"[{iounits_mod.iw(mxzone[j + 1, 1], 3)}-{iounits_mod.iw(mxzone[j + 1, 2], 3)}]"
+                f" NEW[{iounits_mod.iw(mxzone[j, 1], 3)}-{iounits_mod.iw(mxzone[j + 1, 2], 3)}]")  # 93
             # Suspected bug (see the page): the merged zone keeps zone j+1's
             # top.
             mxzone[j + 1, 1] = mxzone[j, 1]

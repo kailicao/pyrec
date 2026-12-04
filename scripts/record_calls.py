@@ -96,6 +96,10 @@ NW = 64     # the width of a name in a dump ("module.variable"); dumps written b
 
 # --- Signatures (from build_f2py.sh's files) ----------------------------------------------------------------------
 
+F2PY_NAME = {}       # {routine: the extension's name for it}: f2py renames a routine whose name it reserves (shape
+                     # to shape_bn; Nov 20, 2026), so the wrappers use the Fortran's name and a replay the extension's
+
+
 def parse_pyf(path):
     """Routines {name: (kind, [arg], {arg: decl}, [use])} and modules {name: [(var, decl)]} of an f2py signature (an
     EXTERNAL argument's decl is "external")."""
@@ -105,6 +109,8 @@ def parse_pyf(path):
         m = re.match(r"(?:[\w*]+\s+)?(subroutine|function) (\w+)(?:\((.*?)\))?", s)
         if m and not s.startswith("end"):
             kind, cur = m.group(1), m.group(2)
+            if cur.endswith("_bn") and not cur.startswith("f2py_"):    # f2py's rename of a name it reserves
+                F2PY_NAME[cur[:-3]] = cur; cur = cur[:-3]
             routines[cur] = (kind, [a.strip() for a in (m.group(3) or "").split(",") if a.strip()], {}, [])
             continue
         m = re.match(r"module (\w+)", s)
@@ -307,7 +313,25 @@ def wrapper(t, rid, routines, modules, plain):
     s += dump + [f"      CALL REC_END({rid}, RECU)", "      ENDIF"]
     for k in range(1, len(alts) + 1): s.append(f"      IF (RECALT .EQ. {k}) RETURN {k}")
     s += ["      RETURN", "      END", ""]
+    if big == "SHAPE":
+        s = no_shape(s)
     return "\n".join(s)
+
+
+def no_shape(lines):
+    """A wrapper's lines without the intrinsic SHAPE, which the wrapper of a routine named SHAPE (shape.f) cannot call
+    (gfortran: "Unexpected use of subroutine name 'shape'"): SIZE(SHAPE(x)) as RANK(x), SHAPE(x) as the extents
+    UBOUND(x)-LBOUND(x)+1 (the same values for the explicit-shape arrays recorded; Nov 20, 2026)."""
+    joined = []
+    for line in "\n".join(lines).split("\n"):
+        if line.startswith("     &") and joined: joined[-1] += line[6:]
+        else: joined.append(line)
+    out = []
+    for line in joined:
+        line = re.sub(r"SIZE\(SHAPE\((\w+)\)\)", r"RANK(\1)", line)
+        line = re.sub(r"(?<![\w])SHAPE\((\w+)\)", r"(UBOUND(\1)-LBOUND(\1)+1)", line)
+        out.append(fline(line))
+    return out
 
 
 def snapshot(mod, modules, rid):
@@ -561,7 +585,8 @@ def cmd_build(a):
         f = os.path.join(src, t["file"] + ".f")
         text = rename(open(f).read(), t["name"], routines[t["name"]][0])
         open(f, "w").write(text)
-        wrappers.append(wrapper(t, rid, routines, modules, plain_decls(os.path.join(w, "orig.pyf"))[t["name"]]))
+        plain = plain_decls(os.path.join(w, "orig.pyf"))[F2PY_NAME.get(t["name"], t["name"])]
+        wrappers.append(wrapper(t, rid, routines, modules, plain))
     open(os.path.join(src, "rec_wrappers.f"), "w").write("\n".join(wrappers))
     # main.f: the model number at the top of the model loop, and the module snapshots.
     m = open(os.path.join(src, "main.f")).read().split("\n")
@@ -995,7 +1020,8 @@ def replay(side, stem, name, d, units=(), ext=None, routines=None, io=True, call
                  else (_str(v) if v.dtype.kind in "SU" else v.item()) for v in vals]
         sb = Sandbox(side, unitset if io else [], ext=ext) if io else None
         if sb: sb.inputs.update(infiles); sb.__enter__()
-        try: r = _f2py_call(getattr(ext, f"{name}_alt" if alt else name), *with_callbacks(fargs))
+        fun = getattr(ext, f"{name}_alt" if alt else F2PY_NAME.get(name, name))
+        try: r = _f2py_call(fun, *with_callbacks(fargs))
         finally:
             if sb: sb.__exit__(None, None, None)
         r = r if isinstance(r, tuple) else (r,)
@@ -1179,7 +1205,7 @@ def cmd_compare(a):
             report.append((name, "skipped: no f2py extension (an EXTERNAL argument: build --callbacks)", {}, {}))
             continue
         sys.path.insert(0, w); ext = importlib.import_module(f"{stem}_f2py"); sys.path.pop(0)
-        files = sorted(glob.glob(os.path.join(REC, "dumps", f"{name}_m*.npz")))
+        files = sorted(glob.glob(os.path.join(REC, "dumps", f"{name}_m[0-9]*.npz")))
         if a.max: files = files[:a.max]
         if not files: report.append((name, "no dumps", {}, {})); continue
         if name.endswith("_mod"):

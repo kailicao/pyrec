@@ -1,17 +1,35 @@
 """Python version of microdiff_cod.f (YREC 7be4133): settling coefficients
-of one species on the equally spaced diffusion grid."""
+of one species on the equally spaced diffusion grid.
+
+Functions
+---------
+microdiff_cod : The routine (MICRODIFF_COD): microdiff_cod_core on the module's arrays, compiled with Numba
+    (accel.USE_NUMBA), plain otherwise.
+microdiff_cod_core : Its loops, every array and namelist value an argument; with Numba, compiled from the same
+    source as `_microdiff_cod_nb`, calling thdiff's kernel (Nov 20, 2026: in plain Python, THDIFF's 10-by-10 LU
+    solve at every grid point of every call took most of a diffusion run's time).
+
+"""
 
 import math
 
 import numpy as np
 
+from pyrec import accel
 from pyrec import constants_mod
 from pyrec import dimensions_mod
+from pyrec import libmvec
 from pyrec import nmlpar_mod
-from pyrec.thdiff import thdiff
+from pyrec.thdiff import _thdiff_nb, thdiff
 
 JSON = dimensions_mod.json
 NSPEC = 4  # DATA NSPEC/4/: H, He, the species, electrons
+# The Coulomb logarithms' loop is vectorized by gfortran -O3 (Fortran line 134: libmvec's pow and log, two lanes;
+# objdump of the release build's microdiff_cod.o, Nov 20, 2026): the plain code calls libmvec through ctypes, the
+# kernel through its external functions (libmvec.py).
+_vpow = libmvec.pow
+_vlog = libmvec.log
+_vector_loop = libmvec.vector_loop
 
 # The Fortran's local arrays. MICRODIFF_COD has SAVE, so they keep their
 # values between calls: HYDCON, filled on the hydrogen call, and the
@@ -55,6 +73,23 @@ def microdiff_cod(npt: int, espec: np.ndarray, er: np.ndarray, eden: np.ndarray,
     """
 
     nml = nmlpar_mod
+    kernel = _microdiff_cod_nb if accel.USE_NUMBA else microdiff_cod_core
+    kernel(npt, espec, er, eden, etem, ehqpr, edelr, ecod1, ecod2, edxdr, thea, thez, j, nml.fgry, nml.fgrz,
+           constants_mod.cc13, atomwt, zspec, xfrac, concen, tcl, tap, tat, tac, facs, aps, ats, ahs, ads, hydcon)
+
+
+def microdiff_cod_core(npt: int, espec: np.ndarray, er: np.ndarray, eden: np.ndarray, etem: np.ndarray,
+                       ehqpr: np.ndarray, edelr: np.ndarray, ecod1: np.ndarray, ecod2: np.ndarray, edxdr: np.ndarray,
+                       thea: float, thez: float, j: int, fgry: float, fgrz: float, cc13: float, atomwt: np.ndarray,
+                       zspec: np.ndarray, xfrac: np.ndarray, concen: np.ndarray, tcl: np.ndarray, tap: np.ndarray,
+                       tat: np.ndarray, tac: np.ndarray, facs: np.ndarray, aps: np.ndarray, ats: np.ndarray,
+                       ahs: np.ndarray, ads: np.ndarray, hydcon: np.ndarray) -> None:
+    """MICRODIFF_COD's loops, as microdiff_cod, with the namelist's FGRY and FGRZ, CC13, and the routine's SAVE'd
+    arrays (the module's) as arguments, so that the same source compiles as a kernel.
+
+    Translates: microdiff_cod.f#MICRODIFF_COD (7be4133)
+
+    """
 
     # Set up the atomic weight and charge matrices (Fortran lines 64–72).
     atomwt[1] = 1.008
@@ -117,13 +152,14 @@ def microdiff_cod(npt: int, espec: np.ndarray, er: np.ndarray, eden: np.ndarray,
         ni = 0.0
         for ii in range(1, NSPEC):
             ni = ni + concen[ii] * ne
-        ao = (0.23873 / ni)**constants_mod.cc13
+        ao = (0.23873 / ni)**cc13
 
         # Debye length LAMBDAD, and LAMBDA for the Coulomb logarithm
         # (Fortran lines 121–128).
         cz = 0.0
         for ii in range(1, NSPEC + 1):
-            cz = cz + concen[ii] * zspec[ii]**2
+            # ZSPEC(II)**2 and, below, HRU_I**2 as gfortran computes them, x*x (README, Values).
+            cz = cz + concen[ii] * (zspec[ii] * zspec[ii])
         lambdad = 6.9010 * math.sqrt(t / (ne * cz))
         lam = max(lambdad, ao)  # LAMBDA
 
@@ -131,7 +167,11 @@ def microdiff_cod(npt: int, espec: np.ndarray, er: np.ndarray, eden: np.ndarray,
         for ii in range(1, NSPEC + 1):
             for jj in range(1, NSPEC + 1):
                 xij = 2.3939e3 * t * lam / abs(zspec[ii] * zspec[jj])
-                tcl[ii, jj] = 0.81245 * math.log(1.0 + 0.18769 * xij**1.2)
+                # Vectorized by gfortran over JJ (libmvec's pow and log); with NSPEC = 4, every JJ is a lane.
+                if _vector_loop(1, NSPEC, jj):
+                    tcl[ii, jj] = 0.81245 * _vlog(1.0 + 0.18769 * _vpow(xij, 1.2))
+                else:
+                    tcl[ii, jj] = 0.81245 * math.log(1.0 + 0.18769 * xij**1.2)
 
         # The diffusion coefficients (Fortran lines 137–140).
         thdiff(NSPEC, atomwt, zspec, xfrac, tcl, tap, tat, tac)
@@ -141,11 +181,11 @@ def microdiff_cod(npt: int, espec: np.ndarray, er: np.ndarray, eden: np.ndarray,
         # Question (see the page): FGRZ also scales the light elements (j = 3).
         hru_i = er[i]
         htu_i = t * con_temp
-        fac = hru_i**2 * htu_i**2.5 / ln_lambda
+        fac = (hru_i * hru_i) * htu_i**2.5 / ln_lambda
         if j == 1:
-            fac = nml.fgry * hru_i**2 * htu_i**2.5 / ln_lambda
+            fac = fgry * (hru_i * hru_i) * htu_i**2.5 / ln_lambda
         if j == 3:
-            fac = nml.fgrz * hru_i**2 * htu_i**2.5 / ln_lambda
+            fac = fgrz * (hru_i * hru_i) * htu_i**2.5 / ln_lambda
 
         # The first diffusion terms for hydrogen, the third for the others;
         # stored so that the hydrogen gradient can be finished first
@@ -192,3 +232,7 @@ def microdiff_cod(npt: int, espec: np.ndarray, er: np.ndarray, eden: np.ndarray,
         # The coefficients (Fortran lines 213–214).
         ecod1[i] = fac * (ehqpr[i] * (ap + at) + dlncdr * ah) * espec[j, i]
         ecod2[i] = fac * ad
+
+
+_microdiff_cod_nb = accel.njit_as(microdiff_cod_core, thdiff=_thdiff_nb, _vpow=libmvec.pow_nb, _vlog=libmvec.log_nb,
+                                  _vector_loop=libmvec.vector_loop_nb)

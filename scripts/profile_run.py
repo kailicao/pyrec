@@ -63,7 +63,8 @@ from pathlib import Path
 
 # The routines on the solar run's path (gcov; tests/results.md, Nov 14, 2026, The path), by group: the queue's groups,
 # with the rezoning split from the structure, the starting model and the table readers counted as setup, and the
-# writers as output (Nov 15, 2026).
+# writers as output (Nov 15, 2026); the settling of the test suite's diffusion cases, and op954d, the opacity's
+# interpolation in Z (Nov 20, 2026).
 GROUPS = {
     "eos": ["eqbound06.eqbound06", "eqrelv.eqrelv", "eqsaha.eqsaha", "eqscve.eqscve", "eqscvg.eqscvg",
             "eqstat.eqstat", "eqstat2.eqstat2", "esac06.esac06", "gmass06.gmass06", "mu.mu", "oeqos06.oeqos06",
@@ -71,7 +72,7 @@ GROUPS = {
     "opacity": ["alex06tab.alex06tab", "condopacp.cinterp3", "condopacp.condopacp", "condopacp.hunt",
                 "condopacpint.condopacpint", "getalex06.getalex06", "getopac.getopac", "getopal95.getopal95",
                 "inter3.inter3", "interp.interp", "intrp2.intrp2", "op952d.op952d", "op953d.op953d",
-                "op95xtab.op95xtab", "surfopac.surfopac"],
+                "op95xtab.op95xtab", "surfopac.surfopac", "op954d.op954d"],
     "envelope": ["bsstep.bsstep", "envint.envint", "gettau.gettau", "hra.hra", "kspline.kspline",
                  "ksplint.ksplint", "mmid.mmid", "qatm.qatm", "qenv.qenv", "ratext.ratext", "stitch.stitch",
                  "surfbc.surfbc", "tauintnew.tauintnew", "tpgrad.tpgrad"],
@@ -88,6 +89,10 @@ GROUPS = {
               "readcoeos06.readcoeos06", "remap.remap", "rscale.rscale", "setscv.setscv",
               "setupopac.setupopac", "setups.setups", "starin.starin", "version.setversion",
               "zsulaol.zsulaol"],
+    "diffusion": ["microdiff.microdiff", "microdiff_setup.microdiff_setup", "microdiff_mte.microdiff_mte",
+                  "microdiff_run.microdiff_run", "microdiff_etm.microdiff_etm", "microdiff_cod.microdiff_cod",
+                  "thdiff.thdiff", "lax_wendrof1.lax_wendrof1", "lax_wendrof2.lax_wendrof2",
+                  "get_imp_diffco.get_imp_diffco", "tridiag_gs.tridiag_gs"],
     "output": ["putmodel2.putmodel2", "putstore.putstore", "wrthead.wrthead", "wrtlst.wrtlst",
                "wrtout.wrtout"],
 }

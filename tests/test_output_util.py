@@ -25,9 +25,14 @@ test_e0_helpers : the eleven 0P helpers against gfortran's Ew.d.
 test_wrtout_e : wrtout._e (1P, and 0P on fields wide enough) against gfortran.
 test_putmodel2_e1 : putmodel2._e1 against gfortran's 1PEw.d (two-digit exponents, fields wide enough).
 test_e0_column : putmodel2._e0_column equals _e0 field by field.
+test_e0_block : putmodel2._e0_block equals _e0(x, 16, 8) field by field, or declines (None) where _e0's other branches
+    apply.
+test_format60_kernel : putmodel2's kernel for the shell table (_format60, _fixed_field, _e_field) equals the %-formats
+    and _e0 field by field, exact ties and the values beside a power of ten included, or declines.
 
 """
 
+import math
 import os
 import shutil
 import subprocess
@@ -187,3 +192,113 @@ def test_e0_column():
     column = x + x + [0.0, -0.0, 0.0]
     for w, d in ((16, 8), (11, 5)):
         assert putmodel2._e0_column(column, w, d) == [putmodel2._e0(v, w, d) for v in column]
+
+
+def test_e0_block():
+    """_e0_block (the shell table's 0PE16.8 columns at once, Nov 20, 2026) equals _e0(x, 16, 8) field by field, zeros
+    of both signs and roundings up to the next decade included; it declines (None) for an exponent of three digits
+    or a result beyond E+99, which _e0's other branches write."""
+    rng = np.random.default_rng(20261120)
+    x = values()
+    x = x[np.abs(x) < 9.0e97]
+    x = x[(x == 0) | (np.abs(x) > 1.0e-99)]
+    extra = [0.0, -0.0, 9.99999995e-5, -9.99999995e-5, 9.999999949e-5, 1.0, -1.0, 0.1, 1.0e-99, -1.0e-99, 5.0e97]
+    more = (rng.normal(size=120000) * 10.0 ** rng.uniform(-94.0, 94.0, 120000)).tolist()
+    flat = np.array(x.tolist() + extra + more)
+    flat = flat[: flat.size // 12 * 12]
+    a = flat.reshape(-1, 12).T.copy()                       # 12 columns, a shell per column of a.T
+    got = putmodel2._e0_block(a)
+    assert got == ["".join(putmodel2._e0(v, 16, 8) for v in row) for row in a.T.tolist()]
+    for v in (1.0e-101, -1.0e-101, 9.99999999e98, 1.0e99):
+        assert putmodel2._e0_block(np.array([[v]])) is None
+
+
+def test_format60_kernel():
+    """putmodel2's kernel for the shell table (Dec 2, 2026) writes each field as the %-formats and _e0 do: F18.14,
+    F12.9, 1PE24.16, and 0PE16.8, on random values, zeros of both signs, exact ties (dyadic values and odd halves of
+    the last digit), and the values beside each power of ten; it declines (False, None) only what they write
+    differently or it does not cover. Whole tables too, against FORMAT_60 row by row."""
+    from pyrec import accel
+    if not accel.USE_NUMBA:
+        pytest.skip("the kernel needs Numba")
+    rng = np.random.default_rng(20261202)
+    t, out = putmodel2._work60, np.zeros((1, 32), dtype=np.uint8)
+
+    def text(w):
+        return out[0, :w].tobytes().decode("ascii")
+
+    def check(values):
+        for x in values:
+            for w, d in ((18, 14), (12, 9)):
+                want = "%*.*f" % (w, d, x) if math.isfinite(x) else ""
+                if putmodel2._fixed_field(out, 0, 0, w, d, x, t):
+                    assert text(w) == want, (x, w, d)
+                else:
+                    assert not math.isfinite(x) or len(want) > w or abs(x) >= 1.0e4, (x, w, d)
+            if putmodel2._e_field(out, 0, 0, 24, 17, True, x, t):
+                assert text(24) == "%24.16E" % x, x
+            else:
+                assert not math.isfinite(x) or abs(x) >= 9.999999999999999e16 or abs(x) < 1.1e-99, x
+            if putmodel2._e_field(out, 0, 0, 16, 8, False, x, t):
+                assert text(16) == putmodel2._e0(x, 16, 8), x
+            else:                                            # exponents of three digits are written (Dec 3, 2026)
+                assert not math.isfinite(x) or abs(x) >= 9.9999999e7, x
+
+    edge = [0.0, 0.5, 1.5, 2.5, 0.125, 1e-14, 5e-15, 1.5e-14, 2.5e-14, 4.9999999999999996e-15, 5e-10, 1e-16,
+            0.99999999999999995, 9.999999999999999, 999.99999999999999, 9999.0, 1e4, 1e16, 9.9999999999999999e16, 1e17,
+            99999999.5, 99999999.4, 1e8, 9.99999995e7, 5e-324, 2.2250738585072014e-308, 1e-99, 9.99999995e-100,
+            1e-100, 1.7976931348623157e308, float("inf"), float("nan"), 0.1, 0.3, 1.0, 9.5, 99.5, 0.095, 2.0 ** -60,
+            3 * 2.0 ** -55, 1e22]
+    check(edge + [-v for v in edge])
+    n = 60000
+    check((rng.normal(size=n) * 10.0 ** rng.uniform(-110, 20, n)).tolist())
+    check((rng.normal(size=n) * 10.0 ** rng.uniform(-323, -95, n)).tolist())          # down to the subnormals
+    check((rng.integers(1, 2 ** 52, n) * 5e-324).tolist())                            # subnormals
+    check((10.0 ** rng.integers(-323, -98, n) * rng.choice([1, 1 - 2.0 ** -53, 1 + 2.0 ** -52], n)).tolist())
+    check(rng.uniform(-40, 40, n).tolist())
+    check((rng.integers(-10 ** 17, 10 ** 17, n) / 2.0 ** rng.integers(0, 70, n)).tolist())
+    check((10.0 ** rng.integers(-99, 17, n) * rng.choice([1, 1 - 2.0 ** -53, 1 + 2.0 ** -52], n)).tolist())
+    check(((rng.integers(0, 10 ** 9, n) * 2 + 1) / 2.0 / 10.0 ** rng.integers(0, 15, n)).tolist())
+
+    for m in (1, 7, 300):
+        k = m + 1
+        hs, hr, hp, ht, hd = (rng.uniform(-30, 40, k) for _ in range(5))
+        hl = rng.normal(size=k) * 10.0 ** rng.uniform(-12, 5, k)
+        omega = np.where(rng.random(k) < 0.5, 0.0, 10.0 ** rng.uniform(-12, -2, k))
+        hcomp = np.abs(rng.normal(size=(16, k)) * 10.0 ** rng.uniform(-40, 0, (16, k)))
+        hcomp[1:4] = rng.uniform(0, 1, (3, k))
+        hcomp[rng.random((16, k)) < 0.05] = 0.0
+        lc = rng.random(k) < 0.3
+
+        def table():
+            e0 = [[putmodel2._e0(v, 16, 8) for v in hcomp[j, 1:k].tolist()] for j in range(4, 16)]
+            rows = zip(range(1, k), hs[1:k].tolist(), hr[1:k].tolist(), hl[1:k].tolist(), hp[1:k].tolist(),
+                       ht[1:k].tolist(), hd[1:k].tolist(), omega[1:k].tolist(), [putmodel2._l1(f) for f in lc[1:k]],
+                       hcomp[1, 1:k].tolist(), hcomp[2, 1:k].tolist(), hcomp[3, 1:k].tolist(), *e0)
+            return "\n".join([putmodel2.FORMAT_60 % row for row in rows])
+
+        assert putmodel2._format60(m, hs, hr, hl, hp, ht, hd, omega, lc, hcomp) == table()
+    # Shells the kernel declines are written by the %-format, line by line, and the kernel resumes (Dec 3, 2026):
+    # exponents of three digits (a helium-burning core's abundances), in single shells, in a run of shells, and in
+    # the first and last shells.
+    hl[3] = 1.0e-120
+    hcomp[4:16, 10:60] *= 1.0e-130
+    hcomp[7, 1] = 3.0e-111
+    hcomp[15, m] = 5e-324
+    assert putmodel2._format60(m, hs, hr, hl, hp, ht, hd, omega, lc, hcomp) == table()
+    hs[5] = 1.0e6                                            # a field too narrow: the whole table to the %-formats
+    assert putmodel2._format60(m, hs, hr, hl, hp, ht, hd, omega, lc, hcomp) is None
+
+
+def test_list_real():
+    """iounits_mod.list_real against gfortran 13.2's list-directed WRITE of REAL(8) values (`write(*,*) 'X', v`),
+    recorded on OSC's Cardinal cluster (Nov 20, 2026); 200,000 random values also matched there."""
+    from pyrec.iounits_mod import list_real
+    cases = [(10.862256063373710, '   10.862256063373710     '), (-10395705.381181145, '  -10395705.381181145     '),
+             (0.0, '   0.0000000000000000     '), (-1.0, '  -1.0000000000000000     '),
+             (0.1, '  0.10000000000000001     '), (0.099999, '   9.9999000000000005E-002'),
+             (1e16, '   10000000000000000.     '), (1e17, '   1.0000000000000000E+017'),
+             (1.234e-5, '   1.2340000000000000E-005'), (-3.5e200, '  -3.5000000000000001E+200'),
+             (99999999999999999.0, '   1.0000000000000000E+017')]
+    for value, text in cases:
+        assert list_real(value) == text, (value, list_real(value), text)

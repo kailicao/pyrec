@@ -1,7 +1,16 @@
 """Python version of get_imp_diffco.f (YREC 7be4133): the implicit
-diffusion step's tridiagonal matrix, after correcting the coefficients."""
+diffusion step's tridiagonal matrix, after correcting the coefficients.
+
+Functions
+---------
+get_imp_diffco : The routine (GET_IMP_DIFFCO); with Numba, compiled from the same source as `_get_imp_diffco_nb`,
+    which microdiff_run's kernel calls (Nov 20, 2026).
+
+"""
 
 import numpy as np
+
+from pyrec import accel
 
 
 def get_imp_diffco(alpha: np.ndarray, ecod2_h: np.ndarray, ex_h: np.ndarray, eqcod2x_h: np.ndarray, a: np.ndarray,
@@ -37,3 +46,6 @@ def get_imp_diffco(alpha: np.ndarray, ecod2_h: np.ndarray, ex_h: np.ndarray, eqc
     a[npt] = -alpha[npt] * ecod2_h[npt - 1]
     b[npt] = 1.0 + alpha[npt] * ecod2_h[npt - 1]
     c[npt] = 0.0
+
+
+_get_imp_diffco_nb = accel.njit(get_imp_diffco, _nrt=False)

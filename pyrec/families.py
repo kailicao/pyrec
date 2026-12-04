@@ -5,8 +5,8 @@ OOP convection, OOP network, OOP netcomp, OOP numerics) and the opacity pilot's.
 The chains name each family's kernel as a module global, bound in the chain modules to pyrec's own kernel:
 
 - `opacity_point(dl, tl, x, z, fxion, data)` (getopac._getopac_point): coefft's loop; qenv's and qatm's kernels.
-- `eos_point(tl, pl, dl, x, z, comp, fxion, qdt, qdp, lderiv, latmo, ksaha, xxdh, yydh, zzdh, idtscv, idp, k3, l2,
-  saha_guess, data)` (eqstat2._eos_point): coefft's loop directly, the envelope's chain through eqstat._eqstat_k
+- `eos_point(tl, pl, dl, x, z, comp, fxion, qdt, qdp, qcp, dela, lderiv, latmo, ksaha, xxdh, yydh, zzdh, idtscv, idp,
+  k3, l2, saha_guess, data)` (eqstat2._eos_point): coefft's loop directly, the envelope's chain through eqstat._eqstat_k
   (OOP eos). eqsaha's starting guess (saha_guess) is State's in the OOP version; the run's array is the one pyrec's
   plain eqsaha shares (saha_guess()), which the Model's State shares (pyrec_oop.bridge).
 - `convection_point(tl, ..., lderiv, fpl, ftl, cmixl, iovim, data)` (tpgrad._tpgrad_point): coefft's loop; qenv's
@@ -66,6 +66,7 @@ CHAINS = (
     ("pyrec.bsstep", ("_bsstep_k", "_step_k")),
     ("pyrec.envint", ("_atm_loop_k", "_env_loop_k")),
     ("pyrec.coefft", ("_coefft_nb",)),
+    ("pyrec.physic", ("_physic_nb",)),                 # pyrec_oop.profiles' step 1 (Nov 20, 2026)
 )
 # The chains' global names bound to a family's kernel: name -> (family, the family's static method).
 KERNELS = {
@@ -129,7 +130,7 @@ class PyrecConvection:
         return _tpgrad.data_in()
 
     def serves(self) -> bool:
-        return nmlpar_mod.spotf == 0.0
+        return True                    # the spots (SPOTF) are in the kernel (Nov 20, 2026)
 
 
 class PyrecAtmosphere:
@@ -259,11 +260,21 @@ def stage(name: str):
 
 def chains_serve() -> bool:
     """Whether the chains' kernels serve the run's settings, as the installed EOS's and convection's `serves` say
-    (the defaults': no numerical EOS derivatives, LNUMDERIV; no spots, SPOTF). The chains' fast-path tests (qenv's
-    and coefft's kernel_ok) ask this, once a call (Nov 18, 2026). The EOS's `serves` takes a point;
-    the run-level test passes NaN for it (the defaults read no argument), so a family whose answer depends on the
-    point is not yet asked point by point."""
+    (the defaults': no numerical EOS derivatives, LNUMDERIV; the spots, SPOTF, are in the kernel since Nov 20,
+    2026). The chains' fast-path tests (qenv's and coefft's kernel_ok) ask this, once a call (Nov 18, 2026). The
+    EOS's `serves` takes a point; the run-level test passes NaN for it (the defaults read no argument), so a family
+    whose answer depends on the point is not yet asked point by point."""
     return bool(eos().serves(math.nan, math.nan, math.nan)) and bool(convection().serves())
+
+
+def convection_args(teffl: float) -> tuple:
+    """The installed convection family's data for a chain whose caller passes log Teff `teffl` (coefft's loop, the
+    envelope's chain): kernel_args(), with its `teffl` field set where the data has one (the default's: the spots'
+    correction reads it; Nov 20, 2026). OOP convection."""
+    d = convection().kernel_args()
+    if "teffl" in getattr(d, "_fields", ()):
+        d = d._replace(teffl=float(teffl))
+    return d
 
 
 def saha_guess():

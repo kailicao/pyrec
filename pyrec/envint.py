@@ -11,6 +11,7 @@ body's helpers.
 
 """
 
+import functools
 import math
 
 import numpy as np
@@ -74,6 +75,12 @@ envs1 = np.zeros(JSON + 1)
 envs2 = np.zeros(JSON + 1)
 edel1 = np.zeros(JSON + 1)
 edel2 = np.zeros(JSON + 1)
+# QDT, QDP, QCP, DELA, QDTT, QDTP, QAT, QAP, QCPT, QCPP, also SAVE'd: ENVINT
+# passes them to EQSTAT at the atmosphere's first point, which with LATMO
+# leaves them as they are except where SCV's table, the relativistic blend,
+# or OPAL sets some, so the first point's print (without LSTCH) can show an
+# earlier call's (Fortran lines 286–308).
+eqsv = np.zeros(10)
 
 
 def _e0p(v: float, w: int, d: int) -> str:
@@ -106,18 +113,100 @@ def _e0p(v: float, w: int, d: int) -> str:
     return text.rjust(w) if len(text) <= w and abs(x) <= 999 else '*' * w
 
 
+def _e0p_text(vals: list, d: int) -> str | None:
+    """The 0PEw.d fields of vals, w = d + 7 (E16.9 and E23.16, the pulsation files' widths), joined: the same text as
+    _e0p(v, d + 7, d) of each value; None where a value needs _e0p's other branches (an exponent of three digits, a
+    result beyond E+99 or E-99, inf, NaN), and the caller then formats value by value (Nov 20, 2026).
+
+    As putmodel2._e0_block: every value formatted once by C's correctly rounded 1PE(d+6).(d-1) (the mantissa _e0p
+    takes from Python's E format), in one call; the fields then rearranged as bytes, the mantissa's digits moved
+    behind "0." and the exponent raised by one (zero keeps E+00, as _e0p writes it).
+
+    """
+    n = len(vals)
+    ws = d + 6                                           # the 1P field: sign, d digits, the point, E, sign, 2 digits
+    text = f"%{ws}.{d - 1}E" * n % tuple(vals)
+    if len(text) != ws * n:
+        return None                                      # a negative value with an exponent of three digits, inf, NaN
+    src = np.frombuffer(text.encode("ascii"), dtype=np.uint8).reshape(n, ws)
+    if not (src[:, ws - 4] == 69).all():                 # 'E' where a two-digit exponent puts it
+        return None
+    w = d + 7
+    out = np.empty((n, w), dtype=np.uint8)
+    out[:, 0] = src[:, 0]                                # the sign: ' ' or '-'
+    out[:, 1] = 48                                       # '0'
+    out[:, 2] = 46                                       # '.'
+    out[:, 3] = src[:, 1]                                # the mantissa's d digits
+    out[:, 4:d + 3] = src[:, 3:d + 2]
+    out[:, d + 3] = 69                                   # 'E'
+    e = (src[:, ws - 2].astype(np.int64) - 48) * 10 + (src[:, ws - 1].astype(np.int64) - 48)
+    e = np.where(src[:, ws - 3] == 45, -e, e) + 1
+    e[np.asarray(vals, dtype=np.float64) == 0] = 0
+    if np.abs(e).max() > 99:
+        return None
+    out[:, d + 4] = np.where(e < 0, 45, 43)              # '-' or '+'
+    ae = np.abs(e)
+    out[:, d + 5] = 48 + ae // 10
+    out[:, d + 6] = 48 + ae % 10
+    return out.tobytes().decode("ascii")
+
+
+# The pulsation files' points, kept by _pulse_lines while ENVINT runs and written by _pulse_flush when it returns
+# (or stops): per unit, the (values, per_line) of each WRITE in order. The files' text is the same, record by record;
+# formatting all of a call's points at once (_e0p_text) and writing them in one call is several times faster than a
+# WRITE per point (Nov 20, 2026). Nothing else writes these units while ENVINT runs.
+_pulse_buf: dict = {}
+
+
 def _pulse_lines(unit, values, per_line):
     """Write values to a pulsation file, per_line to a line (FORMATs 5001:
     5E16.9 and 6001: 5E23.16, as 5, 5, 5, 4; 6003: 6E23.16, as 6, 6, 6,
-    4), each value in Fortran's 0P form (_e0p)."""
+    4), each value in Fortran's 0P form (_e0p). The record is kept in
+    _pulse_buf until _pulse_flush writes it."""
 
-    width, digits = (16, 9) if per_line == 0 else (23, 16)
-    per_line = per_line or 5
-    lines = []
-    for k in range(0, len(values), per_line):
-        lines.append("".join(_e0p(v, width, digits)
-                             for v in values[k:k + per_line]))
-    iounits_mod.write(unit, "\n".join(lines))
+    _pulse_buf.setdefault(unit, []).append((values, per_line))
+
+
+def _pulse_flush():
+    """Write the records _pulse_lines kept, unit by unit, in their order (as each WRITE would have)."""
+
+    while _pulse_buf:
+        unit, recs = _pulse_buf.popitem()
+        lines = []
+        for d in (9, 16):                                # E16.9 (per_line 0), E23.16 (5 or 6)
+            sel = [r for r in recs if (r[1] == 0) == (d == 9)]
+            if not sel:
+                continue
+            vals = [float(v) for r in sel for v in r[0]]
+            text = _e0p_text(vals, d)
+            if text is None:
+                text = "".join(_e0p(v, d + 7, d) for v in vals)
+            w = d + 7
+            pos = 0
+            for r in sel:
+                per = r[1] or 5
+                n = len(r[0])
+                for k in range(0, n, per):
+                    m = min(per, n - k)
+                    lines.append((r, text[pos + k * w:pos + (k + m) * w]))
+                pos += n * w
+        # Back into the records' order (the two widths are not mixed in one run, but keep the order whatever).
+        order = {id(r): i for i, r in enumerate(recs)}
+        lines.sort(key=lambda t: order[id(t[0])])
+        iounits_mod.write(unit, "\n".join(t[1] for t in lines))
+
+
+def _pulse_buffered(fn):
+    """ENVINT with its pulsation records written when it returns or stops (_pulse_flush)."""
+
+    @functools.wraps(fn)
+    def envint(*args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            if _pulse_buf:
+                _pulse_flush()
+    return envint
 
 
 def _fmt260(eg, de):
@@ -137,6 +226,7 @@ def _fmt260(eg, de):
             f"{gam1:12.8f}{q.qqdp:12.8f}")
 
 
+@_pulse_buffered
 def envint(b: float, fpl: float, ftl: float, gl: float, hstot: float, ie: int, lprt: bool, lsbc: bool, plim: float,
            rl: float, teffl: float, x: float, z: float, estore: np.ndarray, istore: int, katm: int, kenv: int,
            ksaha: int, ps: np.ndarray, rs: np.ndarray, ts: np.ndarray, lpulpt: bool, cmixl: float) -> tuple[float, int,
@@ -260,9 +350,9 @@ def envint(b: float, fpl: float, ftl: float, gl: float, hstot: float, ie: int, l
             (t, p, dl, d, beta, betai, beta14, rmu, amu, emu, eta,
              qdt, qdp, qcp, dela, qdtt, qdtp, qat, qap, qcpt, qcpp,
              ksaha) = eqstat(tl, t, pl, 0.0, 0.0, 0.0, x, z, 0.0, 0.0, 0.0,
-                             fxion, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
-                             0.0, 0.0, 0.0, 0.0, 0.0, 0.0, lderiv, latmo,
-                             ksaha)
+                             fxion, 0.0, 0.0, 0.0, 0.0, *eqsv.tolist(), lderiv,
+                             latmo, ksaha)
+            eqsv[:] = (qdt, qdp, qcp, dela, qdtt, qdtp, qat, qap, qcpt, qcpp)
             o, ol, qod, qot = getopac(dl, tl, x, z, 0.0, 0.0, 0.0, 0.0, fxion)
             x0 = pl - gl + math.log10(o)
             y[1] = pl
@@ -275,7 +365,18 @@ def envint(b: float, fpl: float, ftl: float, gl: float, hstot: float, ie: int, l
                              "           O         HII  HEII HEIII   SAHA"
                              "   KATM")                # format 10
                 beta = 1.0 - c.ca3 * ((t * t) * (t * t)) / p
-                chrh = 1.0 / qdp
+                # Fortran line 302. With LATMO (every call but pulsation
+                # output) EQSAHA leaves QDP as passed in (eqsv), and at
+                # temperatures where EQSTAT2 bypasses EQRELV (LONLYS) nothing
+                # else sets it unless SCV's table covers the point: QDP = 0
+                # without OPAL (YREC's Test_m0p3feh+0p0GS98_yaleeos_ZAMS and
+                # _scv_ZAMS), and the Fortran divides by zero (IEEE: CHRH =
+                # +Inf, then CHT, CV, GAM1 Inf or NaN; the release build traps
+                # nothing), used only in the print below, which LSTCH skips.
+                # pyrec divides as NumPy does, where Python would raise
+                # ZeroDivisionError.
+                with np.errstate(divide="ignore", invalid="ignore"):
+                    chrh = float(np.float64(1.0) / np.float64(qdp))
                 cht = -chrh * qdt
                 # Suspected bug (see the page): qcpp where qcp is meant.
                 cv = qcpp - math.exp(c.cln * (pl - dl - tl)) * (cht * cht) / chrh
@@ -326,7 +427,9 @@ def envint(b: float, fpl: float, ftl: float, gl: float, hstot: float, ie: int, l
                 # tau = 2/3 at Teff.
                 xlim = -0.176091259
             if x0 > xlim:
-                io.write(io.ishort, f" ENVINT: X0>XLIM, X0,XLIM: {x0} {xlim}")
+                # List-directed output (Fortran line 369): each REAL*8 in gfortran's G25.17E3 form, after a blank.
+                from pyrec.parmin import _nml_real
+                io.write(io.ishort, f" ENVINT: X0>XLIM, X0,XLIM: {_nml_real(x0)} {_nml_real(xlim)}")
                 io.write(io.ishort,
                          " ENVINT: get new X0 by dividing ATMD0 by 10")
                 atmdx = atmdx / 10.0
@@ -343,11 +446,13 @@ def envint(b: float, fpl: float, ftl: float, gl: float, hstot: float, ie: int, l
 
         # The integration loop (Fortran lines 382–497). With Numba, each step
         # (bsstep and the derivative after it) runs as one kernel (bsstep.Chain).
-        if _loop_ok(lprt and nml.lstatm and not nml.lstch or (lpulpt and lprt)):
-            # With Numba, the whole loop runs as one kernel (_atm_loop_k).
+        if _loop_ok(lprt and nml.lstatm and not nml.lstch):
+            # With Numba, the whole loop runs as one kernel (_atm_loop_k), the pulsation output's points kept by the
+            # kernel and written after it (Nov 20, 2026).
             x0, rl, katm, ksaha = _atm_loop(y, dydx, yscal, err, x0, h, xlim, stoler, hmax, hmin, eps, b, fpl, ftl, gl,
                                             latmo, lderiv, lprt, rl, teffl, x, z, katm, ksaha, hstot,
-                                            lprt and nml.lstatm, acd.lclcd or nml.lstch)
+                                            lprt and nml.lstatm, (lpulpt and lprt) or acd.lclcd or nml.lstch,
+                                            lpulpt and lprt)
         else:
             chain = Chain(0) if accel.USE_NUMBA and kernel_ok() else None
             for nstep in range(1, MAXSTP + 1):
@@ -570,11 +675,12 @@ def envint(b: float, fpl: float, ftl: float, gl: float, hstot: float, ie: int, l
 
         # The integration loop (Fortran lines 661–826). With Numba, each step
         # (bsstep and the derivative after it) runs as one kernel (bsstep.Chain).
-        if _loop_ok((lpulpt and lprt) or (lprt and nml.lstenv and not nml.lstch)):
-            # With Numba, the whole loop runs as one kernel (_env_loop_k).
+        if _loop_ok(lprt and nml.lstenv and not nml.lstch):
+            # With Numba, the whole loop runs as one kernel (_env_loop_k), the pulsation output's points kept by the
+            # kernel and written after it (Nov 20, 2026).
             x0, rl, kenv, ksaha, istore, llstore = _env_loop(
                 y, dydx, ystart, yscal, err, x0, h, stoler, hmax, hmin, eps, plim, ltest, lsbc, ie, ps, rs, ts, estore,
-                istore, b, fpl, ftl, gl, latmo, lderiv, lprt, rl, teffl, x, z, kenv, ksaha)
+                istore, b, fpl, ftl, gl, latmo, lderiv, lprt, rl, teffl, x, z, kenv, ksaha, lpulpt and lprt)
         else:
             chain = Chain(1) if accel.USE_NUMBA and kernel_ok() else None
             for nstep in range(1, MAXSTP + 1):
@@ -827,6 +933,13 @@ LI = 8     # the loop's integers: NSTEP, NOK (atmosphere) or NUMENV (envelope), 
 #            (atmosphere), LLSTORE, ISTORE, and the envelope's NOK and NBAD
 
 
+# The pulsation output's points, as the loop kernels keep them (one row a step, NPV values: the atmosphere's point as
+# FORMAT 5001/6001 lists it, TAUN in column 6, or the envelope's as _envelope_pulse_point does), and their count; the
+# drivers (_atm_loop, _env_loop) pass them to _pulse_lines after the kernel (_pulse_rows).
+NPV = 19
+_pv = np.zeros((MAXSTP + 2, NPV))
+_pn = np.zeros(1, dtype=np.int64)
+
 # For the tests: False runs the loops step by step (bsstep.Chain.step), as where a step writes output.
 LOOP_KERNELS = True
 
@@ -863,7 +976,7 @@ def _run_loop(chain: Chain, kernel, y: np.ndarray, dydx: np.ndarray, pre: tuple,
     lsv = bool(lsave or pulse1_mod.lpumod)
     resume = 0
     while True:
-        stage, where = kernel(resume, *pre, chain.cf, chain.ci, chain.ctx, *post)
+        stage, where = kernel(resume, *pre, chain.cf, chain.ci, chain.ctx_for(teffl), *post)
         if stage in (STAGE_DONE, STATUS_MAXSTP):
             break
         if stage == STATUS_UNDERFLOW:
@@ -882,6 +995,40 @@ def _run_loop(chain: Chain, kernel, y: np.ndarray, dydx: np.ndarray, pre: tuple,
     return stage
 
 
+def _pulse_rows(unit: int, envelope: bool) -> None:
+    """The pulsation file's points a loop kernel kept (_pv, _pn), to _pulse_lines in their order, as the plain loop
+    writes them: the atmosphere's (envelope False) as FORMAT 5001 (IPVER 1, QESUM zero in column 6) or 6001 (IPVER 2
+    or 3); the envelope's as _envelope_pulse_point (6003 with pualpha_mod's values for IPVER 3). With the points
+    written, QQED and QQET are zero, as the plain loop leaves them."""
+    n = int(_pn[0])
+    if n == 0:
+        return
+    ipver = nmlpar_mod.ipver
+    rows = _pv[:n].tolist()
+    q = pulse2_mod
+    q.qqed = 0.0
+    q.qqet = 0.0
+    if not envelope:
+        if ipver == 1:
+            for v in rows:
+                v[6] = 0.0
+                _pulse_lines(unit, v, 0)
+        elif ipver in (2, 3):
+            for v in rows:
+                _pulse_lines(unit, v, 5)
+        return
+    if ipver == 1:
+        for v in rows:
+            _pulse_lines(unit, v, 0)
+    elif ipver == 2:
+        for v in rows:
+            _pulse_lines(unit, v, 5)
+    elif ipver == 3:
+        pal = pualpha_mod
+        for v in rows:
+            _pulse_lines(unit, v[0:5] + [pal.alfmlt] + v[5:10] + [pal.phmlt] + v[10:15] + [pal.cmxmlt] + v[15:19], 6)
+
+
 def _post(chain: Chain) -> tuple:
     """The loop kernels' last arguments: bsstep's, mmid's, and ratext's state, and intpar_mod's IMAX and NUSE."""
     return (chain.bf, chain.bi, bsstep_mod._ysav, bsstep_mod._dysav, bsstep_mod._yseq, bsstep_mod._yerr, mmid_mod.ym,
@@ -891,11 +1038,14 @@ def _post(chain: Chain) -> tuple:
 def _atm_loop(y: np.ndarray, dydx: np.ndarray, yscal: np.ndarray, err: np.ndarray, x0: float, h: float, xlim: float,
               stoler: float, hmax: float, hmin: float, eps: float, b: float, fpl: float, ftl: float, gl: float,
               latmo: bool, lderiv: bool, lsave: bool, rl: float, teffl: float, x: float, z: float, katm: int,
-              ksaha: int, hstot: float, save: bool, track: bool) -> tuple[float, float, int, int]:
-    """The atmosphere's loop (Fortran lines 382–497) as one kernel, where no step writes output.
+              ksaha: int, hstot: float, save: bool, track: bool, pulse: bool = False) -> tuple[float, float, int, int]:
+    """The atmosphere's loop (Fortran lines 382–497) as one kernel, where no step writes output but the pulsation
+    file.
 
     NOK, NBAD, ERRSUM, TAUP, OP, DP, and atmstruct_mod are set as the loop leaves them, and the loop's messages
-    written. save: the structure is stored (LPRT and LSTATM); track: the optical depths' steps are (LCLCD or LSTCH).
+    written. save: the structure is stored (LPRT and LSTATM); track: the optical depths' steps are (LCLCD or LSTCH,
+    or the pulsation output); pulse: each step's point is written to the pulsation file (LPULPT and LPRT; format
+    5001 or 6001, as the plain loop writes it).
 
     Returns
     -------
@@ -921,12 +1071,17 @@ def _atm_loop(y: np.ndarray, dydx: np.ndarray, yscal: np.ndarray, err: np.ndarra
     li[3] = atm.numatm
     prm = (float(xlim), float(stoler), float(hmax), float(hmin), float(eps), float(b), float(fpl), float(ftl),
            float(gl), bool(latmo), bool(lderiv), bool(lsave or pulse1_mod.lpumod), float(teffl), float(x), float(z),
-           bool(save), bool(track), float(hstot), c.cln, c.ca3, c.clsunl, c.cgl, c.cdelrl)
+           bool(save), bool(track), float(hstot), c.cln, c.ca3, c.clsunl, c.cgl, c.cdelrl, bool(pulse), c.cgas)
+    _pn[0] = 0
     ast = (atm.atmop, atm.atmot, atm.atmod, atm.abetas, atm.agam1, atm.aqdt, atm.afxions, atm.atmoo, atm.atmocp,
-           atm.atmor, atm.adels)
+           atm.atmor, atm.adels, _pv, _pn)
     loop_k = families.chains()._atm_loop_k    # OOP pilot: the chain for the installed families (families.py)
-    status = _run_loop(chain, loop_k, y, dydx, (y, dydx, yscal, err, errsum, lf, li, prm, ast), _post(chain), b,
-                       fpl, ftl, gl, latmo, lderiv, lsave, teffl, x, z)
+    try:
+        status = _run_loop(chain, loop_k, y, dydx, (y, dydx, yscal, err, errsum, lf, li, prm, ast), _post(chain), b,
+                           fpl, ftl, gl, latmo, lderiv, lsave, teffl, x, z)
+    finally:
+        if pulse:
+            _pulse_rows(iounits_mod.iopatm, False)
     nok, nbad = int(li[1]), int(li[2])
     taup, op, dp = float(lf[4]), float(lf[5]), float(lf[6])
     atm.numatm = int(li[3])
@@ -953,8 +1108,10 @@ def _env_loop(y: np.ndarray, dydx: np.ndarray, ystart: np.ndarray, yscal: np.nda
               h: float, stoler: float, hmax: float, hmin: float, eps: float, plim: float, ltest: bool, lsbc: bool,
               ie: int, ps: np.ndarray, rs: np.ndarray, ts: np.ndarray, estore: np.ndarray, istore: int, b: float,
               fpl: float, ftl: float, gl: float, latmo: bool, lderiv: bool, lsave: bool, rl: float, teffl: float,
-              x: float, z: float, kenv: int, ksaha: int) -> tuple[float, float, int, int, int, bool]:
-    """The envelope's loop (Fortran lines 661–826) as one kernel, where no step writes output.
+              x: float, z: float, kenv: int, ksaha: int, pulse: bool = False) -> tuple[float, float, int, int, int,
+                                                                                   bool]:
+    """The envelope's loop (Fortran lines 661–826) as one kernel, where no step writes output but the pulsation
+    file (pulse: LPULPT and LPRT, each step's point written as _envelope_pulse_point writes it).
 
     NOK, NBAD, SDIF, ERRSUM, and envstruct_mod are set as the loop leaves them, and the loop's messages written.
     TAUCZENV and LSURCZ, which the loop sets and nothing reads, are left out.
@@ -982,13 +1139,19 @@ def _env_loop(y: np.ndarray, dydx: np.ndarray, ystart: np.ndarray, yscal: np.nda
     tenv = 0.5 * (nmlpar_mod.tenv0 + nmlpar_mod.tenv1)
     prm = (float(comp_mod.senv), float(stoler), float(hmax), float(hmin), float(eps), float(plim), float(tenv),
            bool(lsbc), int(ie), float(b), float(fpl), float(ftl), float(gl), bool(latmo), bool(lderiv),
-           bool(lsave or pulse1_mod.lpumod), float(teffl), float(x), float(z), float(constants_mod.cln))
+           bool(lsave or pulse1_mod.lpumod), float(teffl), float(x), float(z), float(constants_mod.cln),
+           bool(pulse), float(constants_mod.cgas))
+    _pn[0] = 0
     est = (env.envd, env.envp, env.envr, env.envs, env.envt, env.envx, env.envz, env.lcenv, env.edels, env.evels,
-           env.ebetas, env.egam1, env.eqcp, env.efxions, env.envo, env.envl, env.eqdt)
+           env.ebetas, env.egam1, env.eqcp, env.efxions, env.envo, env.envl, env.eqdt, _pv, _pn)
     loop_k = families.chains()._env_loop_k    # OOP pilot: the chain for the installed families (families.py)
-    status = _run_loop(chain, loop_k, y, dydx, (y, dydx, ystart, yscal, err, errsum, lf, li, prm, ps, rs, ts,
-                                                     estore, est), _post(chain), b, fpl, ftl, gl, latmo, lderiv,
-                       lsave, teffl, x, z)
+    try:
+        status = _run_loop(chain, loop_k, y, dydx, (y, dydx, ystart, yscal, err, errsum, lf, li, prm, ps, rs, ts,
+                                                         estore, est), _post(chain), b, fpl, ftl, gl, latmo, lderiv,
+                           lsave, teffl, x, z)
+    finally:
+        if pulse:
+            _pulse_rows(iounits_mod.iopenv, True)
     env.numenv = int(li[1])
     nok, nbad = int(li[6]), int(li[7])
     sdif = float(lf[3])
@@ -1040,8 +1203,8 @@ def _atm_loop_k(resume: int, y: np.ndarray, dydx: np.ndarray, yscal: np.ndarray,
 
     """
     (xlim, stoler, hmax, hmin, eps, b, fpl, ftl, gl, latmo, lderiv, lsave, teffl, x, z, save, track, hstot, cln, ca3,
-     clsunl, cgl, cdelrl) = prm
-    atmop, atmot, atmod, abetas, agam1, aqdt, afxions, atmoo, atmocp, atmor, adels = ast
+     clsunl, cgl, cdelrl, pulse, cgas) = prm
+    atmop, atmot, atmod, abetas, agam1, aqdt, afxions, atmoo, atmocp, atmor, adels, pv, pn = ast
     out = ctx[8]
     x0 = lf[0]
     h = lf[1]
@@ -1106,6 +1269,30 @@ def _atm_loop_k(resume: int, y: np.ndarray, dydx: np.ndarray, yscal: np.ndarray,
             op = on
             delr = out[14] * b * math.exp(cln * (out[10] - hstot - 4.0 * out[8] + clsunl - cgl + cdelrl)) * ftl / fpl
             del_ = delr if delr - out[20] <= 1.0e-6 else out[20]
+            if pulse:
+                # The pulsation file's point (Fortran lines 445–466; QQED, QESUM, QQET zero, QFS one), kept for
+                # _pulse_rows: FORMAT 5001's or 6001's list, TAUN in column 6 (QESUM's place in 5001).
+                k = pn[0]
+                pv[k, 0] = deltr
+                pv[k, 1] = 1.0
+                pv[k, 2] = b
+                pv[k, 3] = out[8]
+                pv[k, 4] = out[12]
+                pv[k, 5] = out[10]
+                pv[k, 6] = taun
+                pv[k, 7] = out[14]
+                pv[k, 8] = out[16]
+                pv[k, 9] = 0.0
+                pv[k, 10] = 0.0
+                pv[k, 11] = out[17]
+                pv[k, 12] = out[18]
+                pv[k, 13] = del_
+                pv[k, 14] = out[20]
+                pv[k, 15] = out[21]
+                pv[k, 16] = out[22]
+                pv[k, 17] = out[19]
+                pv[k, 18] = cgas * out[9] * out[13] * out[23]
+                pn[0] = k + 1
             atmor[nstep] = deltr
             adels[1, nstep] = delr
             adels[2, nstep] = del_
@@ -1151,9 +1338,9 @@ def _env_loop_k(resume: int, y: np.ndarray, dydx: np.ndarray, ystart: np.ndarray
 
     """
     (senv, stoler, hmax, hmin, eps, plim, tenv, lsbc, ie, b, fpl, ftl, gl, latmo, lderiv, lsave, teffl, x, z,
-     cln) = prm
+     cln, pulse, cgas) = prm
     (envd, envp, envr, envs, envt, envx, envz, lcenv, edels, evels, ebetas, egam1, eqcp, efxions, envo, envl,
-     eqdt) = est
+     eqdt, pv, pn) = est
     out = ctx[8]
     x0 = lf[0]
     h = lf[1]
@@ -1202,6 +1389,30 @@ def _env_loop_k(resume: int, y: np.ndarray, dydx: np.ndarray, ystart: np.ndarray
         hnext = bf[4]
         for k in range(1, 4):
             errsum[k] = errsum[k] + err[k]
+        if pulse:
+            # The pulsation file's point (Fortran lines 703–725; _envelope_pulse_point's list), kept for
+            # _pulse_rows; RL as the step's derivative left it (cf[0]).
+            k = pn[0]
+            pv[k, 0] = cf[0]
+            pv[k, 1] = out[25]
+            pv[k, 2] = b
+            pv[k, 3] = out[17]
+            pv[k, 4] = out[21]
+            pv[k, 5] = out[19]
+            pv[k, 6] = 0.0
+            pv[k, 7] = out[23]
+            pv[k, 8] = out[13]
+            pv[k, 9] = 0.0
+            pv[k, 10] = 0.0
+            pv[k, 11] = out[26]
+            pv[k, 12] = out[27]
+            pv[k, 13] = out[28]
+            pv[k, 14] = out[29]
+            pv[k, 15] = out[15]
+            pv[k, 16] = out[30]
+            pv[k, 17] = out[14]
+            pv[k, 18] = cgas * out[18] * out[22] * out[31]
+            pn[0] = k + 1
         if hdid == h:
             nok = nok + 1
         else:

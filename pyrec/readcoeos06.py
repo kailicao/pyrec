@@ -97,7 +97,7 @@ def _fields(line: str, widths: list, start: int = 0, ints: tuple = ()) -> list:
         if n in ints:
             out.append(int(text) if text else 0)
         else:
-            out.append(float(text.replace('D', 'E')) if text else 0.0)
+            out.append(iounits_mod.fortran_real(text))
         pos += w
     return out
 
@@ -117,16 +117,15 @@ _ROW_SLICES = _row_slices(ROW_WIDTHS)
 
 def _row_fields(line: str) -> list:
     """_fields(line, ROW_WIDTHS), faster (the table's 120,825 rows: 0.57 s against 0.33 s; the same values, checked
-    Nov 17, 2026): the slices are computed once, and float() reads a field with its blanks; only a blank field or a
-    D exponent takes _fields' way."""
+    Nov 17, 2026): the slices are computed once, and float() reads a field with its blanks; only a blank field, a D
+    exponent, or another of Fortran's forms takes iounits_mod.fortran_real."""
     out = []
     for s in _ROW_SLICES:
         text = line[s]
         try:
             out.append(float(text))
         except ValueError:
-            text = text.strip()
-            out.append(float(text.replace('D', 'E')) if text else 0.0)
+            out.append(iounits_mod.fortran_real(text))
     return out
 
 

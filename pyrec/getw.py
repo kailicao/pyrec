@@ -5,9 +5,11 @@ import math
 
 import numpy as np
 
+from pyrec import accel
 from pyrec import constants_mod
 from pyrec import dimensions_mod
 from pyrec import disk_mod
+from pyrec import libmvec
 from pyrec import liov_mod
 from pyrec import mdphy_mod
 from pyrec import newrat_mod
@@ -63,6 +65,12 @@ mxzon0 = np.zeros((13, 3), dtype=int)
 mrzone = np.zeros((14, 3), dtype=int)
 nrzone = 0
 nzone = 0
+# OMEGAS, SAVE'd too: SECULR takes it as an argument on every substep, but
+# GETW sets it only when the wind is on (Fortran lines 165 and 305), so with
+# LJDOT false (or no surface convection zone) the value passed is the one
+# left by an earlier call (zero before any). SECULR sets it before reading
+# it (seculr.f line 210), so the value passed never changes a result.
+omegas = 0.0
 
 
 def _print_quad(bl: float, hl: np.ndarray, hr: np.ndarray, teffl: float, hstot: float, m: int,
@@ -132,7 +140,7 @@ def getw(bl: float, delts: float, dwmax: float, fp: np.ndarray, ft: np.ndarray, 
 
     """
 
-    global nrzone, nzone
+    global nrzone, nzone, omegas
     c = constants_mod
     nml = nmlpar_mod
     o2 = oldrot2_mod
@@ -245,19 +253,14 @@ def getw(bl: float, delts: float, dwmax: float, fp: np.ndarray, ft: np.ndarray, 
             if lfirstit:
                 o2.thp[1] = o2.tho[1]
                 o2.wmst[1] = oldrot_mod.wold[1]
-                for i in range(2, m + 1):
-                    o2.qwrmst[i] = o2.qwrst[i]
-                    o2.thp[i] = o2.tho[i]
-                    o2.wmst[i] = oldrot_mod.wold[i]
+                o2.qwrmst[2:m + 1] = o2.qwrst[2:m + 1]
+                o2.thp[2:m + 1] = o2.tho[2:m + 1]
+                o2.wmst[2:m + 1] = oldrot_mod.wold[2:m + 1]
             else:
                 o2.wmst[1] = omega[1]
-                for i in range(2, m + 1):
-                    wmid = 0.5 * (omega[i] + omega[i - 1])
-                    dr = 10.0 ** hrm[i] - 10.0 ** hrm[i - 1]
-                    qw = (omega[i] - omega[i - 1]) / dr
-                    o2.thp[i] = o2.thm[i] * wmid * qw
-                    o2.qwrmst[i] = qw
-                    o2.wmst[i] = omega[i]
+                # gfortran -O3 vectorizes the loop: its two ** go through
+                # libmvec's pow (libmvec.py; Fortran line 284).
+                (_mid_rates_nb if accel.USE_NUMBA else _mid_rates)(m, omega, hrm, o2.thm, o2.thp, o2.qwrmst, o2.wmst)
 
             # The structure in the middle of the substep (Fortran lines
             # 291–301).
@@ -316,9 +319,7 @@ def getw(bl: float, delts: float, dwmax: float, fp: np.ndarray, ft: np.ndarray, 
         # The composition at the start of the next substep (Fortran lines
         # 372–379).
         if not lburs:
-            for i in range(1, m + 1):
-                for j in range(1, 12):
-                    oldmod_mod.hcompp[j, i] = hcomp[j, i]
+            oldmod_mod.hcompp[1:12, 1:m + 1] = hcomp[1:12, 1:m + 1]   # the same copy, in one assignment (Dec 2, 2026)
         lfirstit = False
 
         # Light elements: the convection zone's depth (Fortran lines
@@ -359,10 +360,8 @@ def getw(bl: float, delts: float, dwmax: float, fp: np.ndarray, ft: np.ndarray, 
             mixcz(hcomp, hs2, lczm, m)
 
             # Zero out low abundances (Fortran lines 431–435).
-            for i in range(1, m + 1):                    # labels 100, 90
-                for j in range(12, 16):
-                    if hcomp[j, i] < 1.0e-24:
-                        hcomp[j, i] = 0.0
+            low = hcomp[12:16, 1:m + 1]                  # labels 100, 90: the same test on every element, at once
+            low[low < 1.0e-24] = 0.0                     # (Dec 2, 2026)
 
             # The light elements at the start of the next substep (Fortran
             # lines 439–451).
@@ -392,3 +391,25 @@ def getw(bl: float, delts: float, dwmax: float, fp: np.ndarray, ft: np.ndarray, 
     if lprt0:                                            # label 9999
         bl = _print_quad(bl, hl, hr, teffl, hstot, m, quadru_mod.quad)
     return bl, dwmax, ljdot, jenv0
+
+
+def _mid_rates(m: int, omega: np.ndarray, hrm: np.ndarray, thm: np.ndarray, thp: np.ndarray, qwrmst: np.ndarray,
+               wmst: np.ndarray) -> None:
+    """The angular velocity's gradient in r and the quantities kept with it, by shell (Fortran lines 280–290),
+    with libmvec's pow where the Fortran's loop is vectorized; compiled as `_mid_rates_nb`."""
+    for i in range(2, m + 1):
+        wmid = 0.5 * (omega[i] + omega[i - 1])
+        if _vector_loop(2, m, i):
+            dr = _vpow(10.0, hrm[i]) - _vpow(10.0, hrm[i - 1])
+        else:
+            dr = math.pow(10.0, hrm[i]) - math.pow(10.0, hrm[i - 1])
+        qw = (omega[i] - omega[i - 1]) / dr
+        thp[i] = thm[i] * wmid * qw
+        qwrmst[i] = qw
+        wmst[i] = omega[i]
+
+
+# The kernel's libmvec names (the ctypes function, or the scalar one without libmvec), rebound to the kernels' below.
+_vpow = libmvec.pow
+_vector_loop = libmvec.vector_loop
+_mid_rates_nb = accel.njit_as(_mid_rates, _vpow=libmvec.pow_nb, _vector_loop=libmvec.vector_loop_nb)

@@ -115,8 +115,9 @@ def _eos_grid_body(eosk, hintk, log_temperature, log_pressure, x, z, composition
             fxion[3] = 0.0
             for k in range(comp.shape[0]):
                 comp[k] = composition[k, i]
-            v = eosk(log_temperature[i], log_pressure[i], 0.0, x[i], z[i], comp, fxion, 0.0, 0.0, derivatives, False,
-                     ksaha, debye[0], debye[1], debye[2], hints[0], hints[1], hints[2], hints[3], saha_guess, data)
+            v = eosk(log_temperature[i], log_pressure[i], 0.0, x[i], z[i], comp, fxion, 0.0, 0.0, 0.0, 0.0,
+                     derivatives, False, ksaha, debye[0], debye[1], debye[2], hints[0], hints[1], hints[2], hints[3],
+                     saha_guess, data)
             # The 21 values one by one: v mixes floats and ints, so it cannot be indexed in a loop (Numba).
             out[0, i] = v[0]
             out[1, i] = v[1]
@@ -163,13 +164,15 @@ class EOSBase(Family):
     point, as pyrec's compiled chains call it (coefft's loop, the envelope's qatm/qenv through eqstat._eqstat_k):
 
         point(log_temperature, log_pressure, log_density, x, z, composition, ionization, dlnrho_dlnt, dlnrho_dlnp,
-              want_derivatives, in_atmosphere, saha_iterations, debye_x, debye_y, debye_z, scv_stencil_t,
-              scv_stencil_p, opal_k3, opal_l2, saha_guess, data) -> 28 values (EOS_POINT_FIELDS)
+              cp, nabla_ad, want_derivatives, in_atmosphere, saha_iterations, debye_x, debye_y, debye_z,
+              scv_stencil_t, scv_stencil_p, opal_k3, opal_l2, saha_guess, data) -> 28 values (EOS_POINT_FIELDS)
 
     - log_temperature, log_pressure: log10 T (K), log10 P (dyn cm^-2) (YREC's TL, PL: logs keep the bits);
-      log_density, dlnrho_dlnt, dlnrho_dlnp: in and out, as YREC's DL, QDT, QDP: on entry the starting values (the
-      relativistic gas's Newton iteration starts from DL), among the results the values; x, z: the H and metal
-      mass fractions (YREC's X, Z).
+      log_density, dlnrho_dlnt, dlnrho_dlnp, cp, nabla_ad: in and out, as YREC's DL, QDT, QDP, QCP, DELA: on entry
+      the starting values (the relativistic gas's Newton iteration starts from DL) or the values an earlier call left
+      (in the atmosphere, LATMO, YREC's Saha EOS leaves QDT, QDP, QCP, DELA as they are, and SCV's table sets them
+      only where it covers the point: qatm passes its SAVE'd values), among the results the values; x, z: the H and
+      metal mass fractions (YREC's X, Z).
     - composition: np.ndarray (16,), the point's mass fractions in State.composition's layout (HCOMP(:, J): index 0
       unused, 1 X, 2 Y, 3 Z, then the tracked isotopes). coefft's loop passes the shell's column; the envelope's
       chain knows X and Z only and passes X, 1 - X - Z, Z and zeros (pyrec's narrower interface).
@@ -210,8 +213,8 @@ class EOSBase(Family):
 
     @staticmethod
     def point(log_temperature, log_pressure, log_density, x, z, composition, ionization, dlnrho_dlnt, dlnrho_dlnp,
-              want_derivatives, in_atmosphere, saha_iterations, debye_x, debye_y, debye_z, scv_stencil_t,
-              scv_stencil_p, opal_k3, opal_l2, saha_guess, data):
+              cp, nabla_ad, want_derivatives, in_atmosphere, saha_iterations, debye_x, debye_y, debye_z,
+              scv_stencil_t, scv_stencil_p, opal_k3, opal_l2, saha_guess, data):
         raise NotImplementedError("EOSBase.point: the family's hot path")
 
     @staticmethod
@@ -945,7 +948,7 @@ class ConvectionBase(Family):
         distortion_fp, distortion_ft, mixing_length, overshoot_point : array_like
             Broadcast with the inputs (overshoot_point an integer, -1 for none).
         log_teff : float
-            log10 Teff, read by the plain code only with spots.
+            log10 Teff, read only with spots (SPOTF).
         **inputs : array_like of float64
             CONVECTION_INPUTS by name (dnabla_dlnt, dnabla_dlnp, dnabla_dlnr, as passed in, default to 0),
             broadcast together.
@@ -972,6 +975,8 @@ class ConvectionBase(Family):
         status = np.zeros(n, dtype=np.int64)
         if self.serves():
             data = self.kernel_args()
+            if 'teffl' in getattr(data, '_fields', ()):          # the spots read log Teff from the data
+                data = data._replace(teffl=float(log_teff))
             if self.is_compiled:
                 f = self._evaluators.get(type(self).point)
                 if f is None:

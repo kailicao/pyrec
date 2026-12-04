@@ -20,8 +20,10 @@ from pyrec.wrtmod import wrtmod
 
 # Locals kept between calls (SAVE). ATM keeps its last value when KTTAU is
 # not 0-4; JXBEG, JXEND, LSHELL are never set (see the page, bug 3)
-# (Fortran lines 51–52, 131).
-atm = None
+# (Fortran lines 51–52, 131). ATM starts as gfortran leaves an unset SAVE'd
+# CHARACTER*4: four NUL bytes, which KTTAU = 5 (no branch, lines 135–145; the
+# page's bug 2) writes into the flags line, as the Fortran's .store shows.
+atm = '\0\0\0\0'
 jxbeg = 0
 jxend = 0
 lshell = False

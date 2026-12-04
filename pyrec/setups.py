@@ -33,7 +33,7 @@ def _fields(line, widths):
     out, pos = [], 0
     for w in widths:
         text = line[pos:pos + w].strip()
-        out.append(float(text.replace('D', 'E')) if text else 0.0)
+        out.append(iounits_mod.fortran_real(text))
         pos += w
     return out
 
@@ -146,7 +146,9 @@ def setups(falex06: str, fallard: str, fatm: str, ffermi: str, fliv95: str, fpur
     if kttau == 3 or kttau == 4:
         a = atmos2_mod
         with open(fatm) as f:
-            a.atmz = _fields(f.readline(), [11, 16])[1]   # format 200
+            # Format 200 skips 11 columns (1X,10X: the label "LOG ABUND") before
+            # its E16.8 field.
+            a.atmz = _fields(f.readline()[11:], [16])[0]   # format 200
             f.readline()
             a.atmtl[1:NT + 1] = _read_e16(f, NT, [4] * 14 + [1])  # 201
             f.readline()
@@ -162,7 +164,7 @@ def setups(falex06: str, fallard: str, fatm: str, ffermi: str, fliv95: str, fpur
         # Kurucz/Castelli atmospheres (JNT 6/14) (Fortran lines 309–357).
         a = atmos2c_mod
         with open(fatm) as f:
-            atmos2_mod.atmz = _fields(f.readline(), [11, 16])[1]  # 200
+            atmos2_mod.atmz = _fields(f.readline()[11:], [16])[0]  # 200 (1X,10X skipped)
             f.readline()
             a.atmtlc[1:NTC + 1] = _read_e16(f, NTC, [4] * 19)     # 206
             f.readline()

@@ -33,17 +33,8 @@ def _fields(line, spec):
         elif kind == 'i':
             out.append(int(t) if t else 0)
         else:
-            t = t.upper().replace('D', 'E')
-            if not t:
-                out.append(0.0)
-                continue
-            mant, sep, expo = t.partition('E')
-            value = float(mant)
-            if '.' not in mant:
-                value = value / 10.0 ** item[2]
-            if sep:
-                value = value * 10.0 ** int(expo)
-            out.append(value)
+            # Every form Fortran reads, in one correctly rounded conversion, as gfortran's read does
+            out.append(iounits_mod.fortran_real(t, item[2] if len(item) > 2 else 0))
     return out
 
 

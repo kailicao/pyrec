@@ -6,8 +6,10 @@ import math
 
 import numpy as np
 
+from pyrec import accel
 from pyrec import constants_mod
 from pyrec import egrid_mod
+from pyrec import libmvec
 from pyrec import mdphy_mod
 from pyrec import nmlpar_mod
 from pyrec import splin_mod
@@ -117,13 +119,10 @@ def mixgrid(cod2: np.ndarray, hd: np.ndarray, hl: np.ndarray, hp: np.ndarray, hr
     ntabb = ntab + 1
     xtab[ntabb] = chi[ntab]
     ytab[1] = cod2[ibeg + 1]
-    for i in range(2, ntab + 1):
-        ii = ibeg + i - 1
-        ytab[i] = cod2[ii]
+    ytab[2:ntab + 1] = cod2[ibeg + 1:ibeg + ntab]
     ytab[ntabb] = cod2[iend]
     xval[1] = chi[1]
-    for i in range(2, ntot + 1):
-        xval[i] = echi[i] - 0.5 * dchi
+    xval[2:ntot + 1] = echi[2:ntot + 1] - 0.5 * dchi
     osplin(xval, ecod2, xtab, ytab, ntabb, ntot)
 
     # log10 of rho r^2 dchi/dr, with FAC = 4 pi rho r^2 (Fortran lines
@@ -132,19 +131,48 @@ def mixgrid(cod2: np.ndarray, hd: np.ndarray, hl: np.ndarray, hp: np.ndarray, hr
     dm = hpttol[2]
     dl = hpttol[9] * hl[m] * c.clsun
     dp = hpttol[11]
+    factors = _factors_nb if accel.USE_NUMBA else _factors
+    factors(ibeg, ntab, chi, hd, hr, hs, hs1, hp, mdphy_mod.epsm, xtab, ytab, c.c4pi, c.cln, c.cgl, dm, dl, dp)
+    osplin(xval, yval, xtab, ytab, ntab, ntot)
+
+    # The multiplicative factors (Fortran lines 161–164); gfortran -O3
+    # vectorizes the loop: its EXP goes through libmvec (libmvec.py).
+    (_scale_nb if accel.USE_NUMBA else _scale)(ntot, ecod2, yval, c.cln)
+
+    return ldum2
+
+
+def _factors(ibeg: int, ntab: int, chi: np.ndarray, hd: np.ndarray, hr: np.ndarray, hs: np.ndarray,
+             hs1: np.ndarray, hp: np.ndarray, epsm: np.ndarray, xtab: np.ndarray, ytab: np.ndarray, c4pi: float,
+             cln: float, cgl: float, dm: float, dl: float, dp: float) -> None:
+    """log10 of rho r^2 dchi/dr at the region's model points, into `ytab`, with chi into `xtab` (Fortran lines
+    144–159); compiled as `_factors_nb`."""
     for i in range(1, ntab + 1):
         ii = ibeg + i - 1
         xtab[i] = chi[i]
-        fac = c.c4pi * math.exp(c.cln * (hd[ii] + 2.0 * hr[ii]))
+        fac = c4pi * math.exp(cln * (hd[ii] + 2.0 * hr[ii]))
         # Question (see the page): the comment omits P in the last term.
-        qchir = (fac / (c.cln * dm * hs1[ii]) + fac * mdphy_mod.epsm[ii] / dl
-                 + math.exp(c.cln * (c.cgl + hd[ii] + hs[ii] - hp[ii]
-                                     - 2.0 * hr[ii])) / (c.cln * dp))
+        qchir = (fac / (cln * dm * hs1[ii]) + fac * epsm[ii] / dl
+                 + math.exp(cln * (cgl + hd[ii] + hs[ii] - hp[ii]
+                                   - 2.0 * hr[ii])) / (cln * dp))
         ytab[i] = hd[ii] + math.log10(qchir) + 2.0 * hr[ii]
-    osplin(xval, yval, xtab, ytab, ntab, ntot)
 
-    # The multiplicative factors (Fortran lines 161–164).
+
+# The kernel (accel.py): the same statements, compiled.
+_factors_nb = accel.njit(_factors)
+
+
+def _scale(ntot: int, ecod2: np.ndarray, yval: np.ndarray, cln: float) -> None:
+    """The coefficients times the multiplicative factors (Fortran lines 161–164), with libmvec's EXP where the
+    Fortran's loop is vectorized; compiled as `_scale_nb`."""
     for i in range(1, ntot + 1):
-        ecod2[i] = ecod2[i] * math.exp(c.cln * yval[i])
+        if _vector_loop(1, ntot, i):
+            ecod2[i] = ecod2[i] * _vexp(cln * yval[i])
+        else:
+            ecod2[i] = ecod2[i] * math.exp(cln * yval[i])
 
-    return ldum2
+
+# The kernel's libmvec names (the ctypes function, or the scalar one without libmvec), rebound to the kernels' below.
+_vexp = libmvec.exp
+_vector_loop = libmvec.vector_loop
+_scale_nb = accel.njit_as(_scale, _vexp=libmvec.exp_nb, _vector_loop=libmvec.vector_loop_nb)

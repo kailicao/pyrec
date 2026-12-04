@@ -1,14 +1,27 @@
 """Python version of midmod.f (YREC 7be4133): the structure at an
 intermediate time of a model step, for the angular-momentum transport
-loop."""
+loop.
+
+Functions
+---------
+midmod : The routine; with accel.USE_NUMBA, its own loops run compiled (`_midmod_interp_nb`, `_midmod_guess_nb`;
+    Nov 20, 2026).
+midmod_interp : The loops of Fortran lines 125–191, the modules as arguments.
+midmod_guess : The first guess before GETROT (lines 486–493).
+_receding_cz : The block LNEWCZ would run (never: unused?).
+
+"""
 
 import math
+from collections import namedtuple
 
 import numpy as np
 
+from pyrec import accel
 from pyrec import constants_mod
 from pyrec import deuter_mod
 from pyrec import dimensions_mod
+from pyrec import libmvec
 from pyrec import mdphy_mod
 from pyrec import nmlpar_mod
 from pyrec import oldmod_mod
@@ -73,77 +86,24 @@ def midmod(delts: float, dt: float, fx: float, hcomp: np.ndarray, hd: np.ndarray
     c = constants_mod
     nml = nmlpar_mod
     om_ = oldmod_mod
-    op = oldphy_mod
-    md = mdphy_mod
-    sc = scrtch_mod
-    tp = temp_mod
 
     # The number of species (Fortran lines 118–119).
     iend = 11
     if nml.lexcom:
         iend = 15
 
-    # On the first diffusion step, start from the old composition; save the
-    # radius, convective state and DELA - DELR of the prior step (MHP 06/02)
-    # (Fortran lines 125–141).
-    if lfirstit:
-        for j in range(1, m + 1):  # DO 20
-            lcp[j] = om_.lco[j]
-            hrp[j] = om_.hro[j]
-            ddelp[j] = op.delao[j] - op.delro[j]
-            md.amum[j] = op.amuo[j]
-            for i in range(1, iend + 1):
-                hcomp[i, j] = om_.hcompp[i, j]
+    # On the first diffusion step, start from the old composition; save the radius, convective state and DELA - DELR
+    # of the prior step (MHP 06/02); then interpolate in the model variables and the auxiliary physics, and flag the
+    # shells that change state (Fortran lines 125–191: midmod_interp).
+    if accel.USE_NUMBA:
+        lnewcz = _midmod_interp_nb(m, iend, lfirstit, fx, dt / delts, hcomp, hd, hl, hp, hr, ht, hg, lc, hdm, hlm,
+                                   hpm, hrm, htm, hgm, lcm, oldrot_mod.hgo, lcp, hrp, ddelp, ddeln, lchg,
+                                   *_groups_nb())
     else:
-        for j in range(1, m + 1):
-            hrp[j] = hrm[j]
-            ddelp[j] = ddeln[j]
-            lcp[j] = lcm[j]
-
-    # Interpolate in the model variables and the auxiliary physics; AMUM is
-    # incremented, which comes to the same (see the page) (Fortran lines
-    # 142–169).
-    lnewcz = False
+        lnewcz = midmod_interp(m, iend, lfirstit, fx, dt / delts, hcomp, hd, hl, hp, hr, ht, hg, lc, hdm, hlm, hpm,
+                               hrm, htm, hgm, lcm, oldrot_mod.hgo, lcp, hrp, ddelp, ddeln, lchg, oldmod_mod,
+                               oldphy_mod, mdphy_mod, scrtch_mod, temp_mod)
     fac2 = dt / delts
-    for j in range(1, m + 1):  # DO 40
-        hdm[j] = om_.hdo[j] + fx * (hd[j] - om_.hdo[j])
-        hlm[j] = om_.hlo[j] + fx * (hl[j] - om_.hlo[j])
-        hpm[j] = om_.hpo[j] + fx * (hp[j] - om_.hpo[j])
-        hrm[j] = om_.hro[j] + fx * (hr[j] - om_.hro[j])
-        htm[j] = om_.hto[j] + fx * (ht[j] - om_.hto[j])
-        hgm[j] = oldrot_mod.hgo[j] + fx * (hg[j] - oldrot_mod.hgo[j])
-        md.delam[j] = op.delao[j] + fx * (sc.sdel[3, j] - op.delao[j])
-        md.delm[j] = op.delo[j] + fx * (sc.sdel[2, j] - op.delo[j])
-        md.delrm[j] = op.delro[j] + fx * (sc.sdel[1, j] - op.delro[j])
-        md.esumm[j] = op.esumo[j] + fx * (sc.sesum[j] - op.esumo[j])
-        md.viscm[j] = op.visco[j] + fx * (tp.visc[j] - op.visco[j])
-        md.thdifm[j] = op.thdifo[j] + fx * (tp.thdif[j] - op.thdifo[j])
-        md.cpm[j] = op.cpo[j] + fx * (tp.cp[j] - op.cpo[j])
-        md.qdtm[j] = op.qdto[j] + fx * (tp.sqdt[j] - op.qdto[j])
-        md.om[j] = op.oo[j] + fx * (sc.so[j] - op.oo[j])
-        md.amum[j] = md.amum[j] + fac2 * (tp.hamu[j] - op.amuo[j])
-        # The total energy generation: nuclear plus the gravitational terms (MHP 6/00).
-        temp = sc.sesum[j] + sc.seg[6, j] + sc.seg[7, j]
-        md.epsm[j] = op.epso[j] + fx * (temp - op.epso[j])
-
-    # Shells that change state over the step are convective if
-    # DELA < DELR at the intermediate time (Fortran lines 174–191).
-    # Question (see the page): the Schwarzschild criterion here.
-    for i in range(1, m + 1):  # DO 50
-        ddeln[i] = md.delam[i] - md.delrm[i]
-        if lc[i] == lcp[i]:
-            lcm[i] = lc[i]
-            md.velm[i] = op.velo[i] + fx * (sc.svel[i] - op.velo[i])
-            lchg[i] = False
-        else:
-            lchg[i] = True
-            lnewcz = True
-            if md.delam[i] < md.delrm[i]:
-                lcm[i] = True
-                md.velm[i] = max(op.velo[i], sc.svel[i])
-            else:
-                lcm[i] = False
-                md.velm[i] = 0.0
 
     # Receding convection zones: unused? (see the page), since this reset
     # comes first (Fortran lines 192–318).
@@ -160,9 +120,7 @@ def midmod(delts: float, dt: float, fx: float, hcomp: np.ndarray, hd: np.ndarray
     # (MHP 6/00), and save the composition (Fortran lines 326–333).
     rotmix(dt, hcomp, hs2, htm, m, mrzone, mxzone, nrzone, nzone,
            hstot, hdm, hs, hrm, hpm, lczm, hs1)
-    for i in range(1, m + 1):
-        for j in range(1, iend + 1):
-            hcomps[j, i] = hcomp[j, i]
+    hcomps[1:iend + 1, 1:m + 1] = hcomp[1:iend + 1, 1:m + 1]      # the same copy, in one assignment (Dec 2, 2026)
 
     # Deuterium burning (MHP 05/02): the rates over the substep (Fortran
     # lines 335–347).
@@ -242,10 +200,9 @@ def midmod(delts: float, dt: float, fx: float, hcomp: np.ndarray, hd: np.ndarray
     # overturn time is not computed here (MHP 3/09). IMPJMOD = 1 is the same
     # as LSOLID (JNT 09/25).
     if not nml.lsolid and nml.impjmod != 1:
-        for i in range(1, m + 1):
-            him[i] = c.cc23 * math.exp(c.cln * 2.0 * hrm[i])
-            omegam[i] = hjm[i] / him[i]
-            him[i] = hs2[i] * him[i]
+        # gfortran -O3 vectorizes the loop: its EXP goes through libmvec
+        # (libmvec.py; Fortran lines 492–493).
+        (_midmod_guess_nb if accel.USE_NUMBA else midmod_guess)(m, c.cc23, c.cln, hrm, hjm, hs2, him, omegam)
         getrot(hdm, hjm, hrm, hs, hs2, lczm, m, eta2m, him, omegam, qiwm,
                r0m)
 
@@ -272,6 +229,103 @@ def midmod(delts: float, dt: float, fx: float, hcomp: np.ndarray, hd: np.ndarray
 
     return (fx, hicz, hsbot, hstop, imin, imax, lallcz, lczsur, nrzone,
             nzone)
+
+
+def midmod_interp(m: int, iend: int, lfirstit: bool, fx: float, fac2: float, hcomp: np.ndarray, hd: np.ndarray,
+                  hl: np.ndarray, hp: np.ndarray, hr: np.ndarray, ht: np.ndarray, hg: np.ndarray, lc: np.ndarray,
+                  hdm: np.ndarray, hlm: np.ndarray, hpm: np.ndarray, hrm: np.ndarray, htm: np.ndarray,
+                  hgm: np.ndarray, lcm: np.ndarray, hgo: np.ndarray, lcp: np.ndarray, hrp: np.ndarray,
+                  ddelp: np.ndarray, ddeln: np.ndarray, lchg: np.ndarray, om_, op, md, sc, tp) -> bool:
+    """MIDMOD's first loops (Fortran lines 125–191), as midmod runs them: the old composition and the prior step's
+    radius, convective state, and DELA - DELR on the first diffusion step (else the last substep's); the model
+    variables and the auxiliary physics interpolated to the fraction fx of the step (AMUM by fac2 = DT/DELTS); the
+    shells that change state. The modules (om_: oldmod_mod, op: oldphy_mod, md: mdphy_mod, sc: scrtch_mod, tp:
+    temp_mod) are arguments, namedtuples of their fields in the kernel (`_midmod_interp_nb`); hgo is oldrot_mod's.
+
+    Translates: midmod.f#MIDMOD (7be4133)
+
+    Returns LNEWCZ, whether a shell changed state (which midmod then resets: unused?).
+
+    """
+
+    # On the first diffusion step, start from the old composition; save the
+    # radius, convective state and DELA - DELR of the prior step (MHP 06/02)
+    # (Fortran lines 125–141).
+    if lfirstit:
+        for j in range(1, m + 1):  # DO 20
+            lcp[j] = om_.lco[j]
+            hrp[j] = om_.hro[j]
+            ddelp[j] = op.delao[j] - op.delro[j]
+            md.amum[j] = op.amuo[j]
+            for i in range(1, iend + 1):
+                hcomp[i, j] = om_.hcompp[i, j]
+    else:
+        for j in range(1, m + 1):
+            hrp[j] = hrm[j]
+            ddelp[j] = ddeln[j]
+            lcp[j] = lcm[j]
+
+    # Interpolate in the model variables and the auxiliary physics; AMUM is
+    # incremented, which comes to the same (see the page) (Fortran lines
+    # 142–169).
+    lnewcz = False
+    for j in range(1, m + 1):  # DO 40
+        hdm[j] = om_.hdo[j] + fx * (hd[j] - om_.hdo[j])
+        hlm[j] = om_.hlo[j] + fx * (hl[j] - om_.hlo[j])
+        hpm[j] = om_.hpo[j] + fx * (hp[j] - om_.hpo[j])
+        hrm[j] = om_.hro[j] + fx * (hr[j] - om_.hro[j])
+        htm[j] = om_.hto[j] + fx * (ht[j] - om_.hto[j])
+        hgm[j] = hgo[j] + fx * (hg[j] - hgo[j])
+        md.delam[j] = op.delao[j] + fx * (sc.sdel[3, j] - op.delao[j])
+        md.delm[j] = op.delo[j] + fx * (sc.sdel[2, j] - op.delo[j])
+        md.delrm[j] = op.delro[j] + fx * (sc.sdel[1, j] - op.delro[j])
+        md.esumm[j] = op.esumo[j] + fx * (sc.sesum[j] - op.esumo[j])
+        md.viscm[j] = op.visco[j] + fx * (tp.visc[j] - op.visco[j])
+        md.thdifm[j] = op.thdifo[j] + fx * (tp.thdif[j] - op.thdifo[j])
+        md.cpm[j] = op.cpo[j] + fx * (tp.cp[j] - op.cpo[j])
+        md.qdtm[j] = op.qdto[j] + fx * (tp.sqdt[j] - op.qdto[j])
+        md.om[j] = op.oo[j] + fx * (sc.so[j] - op.oo[j])
+        md.amum[j] = md.amum[j] + fac2 * (tp.hamu[j] - op.amuo[j])
+        # The total energy generation: nuclear plus the gravitational terms (MHP 6/00).
+        temp = sc.sesum[j] + sc.seg[6, j] + sc.seg[7, j]
+        md.epsm[j] = op.epso[j] + fx * (temp - op.epso[j])
+
+    # Shells that change state over the step are convective if
+    # DELA < DELR at the intermediate time (Fortran lines 174–191).
+    # Question (see the page): the Schwarzschild criterion here.
+    for i in range(1, m + 1):  # DO 50
+        ddeln[i] = md.delam[i] - md.delrm[i]
+        if lc[i] == lcp[i]:
+            lcm[i] = lc[i]
+            md.velm[i] = op.velo[i] + fx * (sc.svel[i] - op.velo[i])
+            lchg[i] = False
+        else:
+            lchg[i] = True
+            lnewcz = True
+            if md.delam[i] < md.delrm[i]:
+                lcm[i] = True
+                md.velm[i] = max(op.velo[i], sc.svel[i])
+            else:
+                lcm[i] = False
+                md.velm[i] = 0.0
+    return lnewcz
+
+
+def midmod_guess(m: int, cc23: float, cln: float, hrm: np.ndarray, hjm: np.ndarray, hs2: np.ndarray, him: np.ndarray,
+                 omegam: np.ndarray) -> None:
+    """The first guess before GETROT (Fortran lines 486–493): I/M = 2/3 r**2 of thin spherical shells, Omega = J/I,
+    and I; the source of `_midmod_guess_nb`.
+
+    Translates: midmod.f#MIDMOD (7be4133)
+
+    """
+    for i in range(1, m + 1):
+        if _vector_loop(1, m, i):
+            him[i] = cc23 * _vexp(cln * 2.0 * hrm[i])
+        else:
+            him[i] = cc23 * math.exp(cln * 2.0 * hrm[i])
+        omegam[i] = hjm[i] / him[i]
+        him[i] = hs2[i] * him[i]
 
 
 def _receding_cz(m: int, fx: float, hjm: np.ndarray, hr: np.ndarray, hs2: np.ndarray, lcm: np.ndarray) -> float:
@@ -359,3 +413,37 @@ def _receding_cz(m: int, fx: float, hjm: np.ndarray, hr: np.ndarray, hs2: np.nda
                     hjm[ii] = hjm[ii] * ratio
             # label 13
     return fx
+
+# --- The kernels (Nov 20, 2026) --------------------------------------------------------------------------------------
+# In plain Python, MIDMOD's own loops took about 1.7 s of a 150-model cut of a rotating 3 Msun giant (once a model).
+# As in vcirc, the kernel reads the modules' values through namedtuples of the fields the core uses, built at each
+# call.
+
+_OM_FIELDS = ('hcompp', 'hdo', 'hlo', 'hpo', 'hro', 'hto', 'lco')
+_OP_FIELDS = ('amuo', 'cpo', 'delao', 'delo', 'delro', 'epso', 'esumo', 'oo', 'qdto', 'thdifo', 'velo', 'visco')
+_MD_FIELDS = ('amum', 'cpm', 'delam', 'delm', 'delrm', 'epsm', 'esumm', 'om', 'qdtm', 'thdifm', 'velm', 'viscm')
+_SC_FIELDS = ('sdel', 'seg', 'sesum', 'so', 'svel')
+_TP_FIELDS = ('cp', 'hamu', 'sqdt', 'thdif', 'visc')
+
+_OM_T = namedtuple('_OM_T', _OM_FIELDS)
+_OP_T = namedtuple('_OP_T', _OP_FIELDS)
+_MD_T = namedtuple('_MD_T', _MD_FIELDS)
+_SC_T = namedtuple('_SC_T', _SC_FIELDS)
+_TP_T = namedtuple('_TP_T', _TP_FIELDS)
+
+
+def _groups_nb() -> tuple:
+    """The modules' fields midmod_interp reads, as namedtuples, in its order of arguments (om_, op, md, sc, tp)."""
+    return (_OM_T(*[getattr(oldmod_mod, f) for f in _OM_FIELDS]),
+            _OP_T(*[getattr(oldphy_mod, f) for f in _OP_FIELDS]),
+            _MD_T(*[getattr(mdphy_mod, f) for f in _MD_FIELDS]),
+            _SC_T(*[getattr(scrtch_mod, f) for f in _SC_FIELDS]),
+            _TP_T(*[getattr(temp_mod, f) for f in _TP_FIELDS]))
+
+
+# The guess's libmvec names (the ctypes function, or the scalar one without libmvec), rebound to the kernels' in
+# _midmod_guess_nb.
+_vexp = libmvec.exp
+_vector_loop = libmvec.vector_loop
+_midmod_interp_nb = accel.njit(midmod_interp)
+_midmod_guess_nb = accel.njit_as(midmod_guess, _vexp=libmvec.exp_nb, _vector_loop=libmvec.vector_loop_nb)

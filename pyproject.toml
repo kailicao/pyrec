@@ -1,6 +1,6 @@
 # The package and its dependencies, with lower bounds at the versions the recorded results came from (README,
-# Status), and the lint settings (ruff). The translation keeps YREC's names (E741: l, I, O) and KC's one-line
-# statements (E701, E702); lines may run to 120 characters, as Fortran's lines run to 132.
+# Status), and the lint settings (ruff). The translation keeps YREC's names (E741: l, I, O) and Kaili Cao's
+# one-line statements (E701, E702); lines may run to 120 characters, as Fortran's lines run to 132.
 [build-system]
 requires = ["setuptools>=64"]
 build-backend = "setuptools.build_meta"
@@ -10,6 +10,7 @@ name = "pyrec"
 version = "0.0.0"
 description = "YREC, the Yale Rotating Evolution Code, in Python (unvetted AI-generated code; not part of YREC)"
 readme = "README.md"
+authors = [{name = "Kaili Cao"}]
 requires-python = ">=3.13"
 dependencies = [
     "numpy>=2.5.4",

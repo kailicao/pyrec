@@ -1,11 +1,20 @@
 """Python version of microdiff_etm.f (YREC 7be4133): "equal to model",
-the changes in abundance mapped back from the equal grid to the model."""
+the changes in abundance mapped back from the equal grid to the model.
+
+Functions
+---------
+microdiff_etm : The routine, with the Fortran's arguments; it passes the module values to the body.
+microdiff_etm_core : The body; with Numba, compiled from the same source as `_microdiff_etm_nb`.
+_rescale_metals : Z set and the metals scaled with it, helium by closure.
+
+"""
 
 import numpy as np
 
+from pyrec import accel
 from pyrec import confac_mod
 from pyrec import nmlpar_mod
-from pyrec.intrp2 import intrp2
+from pyrec.intrp2 import _intrp2_nb, intrp2
 
 # The Fortran's local arrays (SAVE).
 tabler = np.zeros(5)
@@ -43,10 +52,26 @@ def microdiff_etm(dt: float, er: np.ndarray, edelx: np.ndarray, edelz: np.ndarra
 
     Returns (dt, stot), converted back to seconds and grams.
 
+    With Numba, the body (microdiff_etm_core) runs as a kernel, `_microdiff_etm_nb`, compiled from the same source
+    (Dec 2, 2026).
+
     """
 
-    ldifz = nmlpar_mod.ldifz
-    ldifli = nmlpar_mod.ldifli
+    cf = confac_mod
+    kernel = _microdiff_etm_nb if accel.USE_NUMBA else microdiff_etm_core
+    return kernel(dt, er, edelx, edelz, edelli, ibegin, iend, npt, hcomp, hqpr, hru, hs1, htu, m, stot, nlight,
+                  cslight, bool(nmlpar_mod.ldifz), bool(nmlpar_mod.ldifli), cf.con_rad, cf.con_temp, cf.con_mass,
+                  cf.con_time, tabler, facinterp)
+
+
+def microdiff_etm_core(dt: float, er: np.ndarray, edelx: np.ndarray, edelz: np.ndarray, edelli: np.ndarray,
+                       ibegin: int, iend: int, npt: int, hcomp: np.ndarray, hqpr: np.ndarray, hru: np.ndarray,
+                       hs1: np.ndarray, htu: np.ndarray, m: int, stot: float, nlight: int, cslight: np.ndarray,
+                       ldifz: bool, ldifli: bool, con_rad: float, con_temp: float, con_mass: float, con_time: float,
+                       tabler: np.ndarray, facinterp: np.ndarray) -> tuple[float, float]:
+    """MICRODIFF_ETM's body (Fortran lines 40–172), the module values it reads as arguments: nmlpar_mod's LDIFZ and
+    LDIFLI, confac_mod's four factors, and the file's work arrays tabler and facinterp. Arguments before them and
+    returns as microdiff_etm's."""
 
     # The centre (points ibegin..1): the change at the first grid point
     # (Fortran lines 40–45).
@@ -151,11 +176,15 @@ def microdiff_etm(dt: float, er: np.ndarray, edelx: np.ndarray, edelz: np.ndarra
     # Back to cgs units; MICRODIFF does not use these (Fortran lines
     # 165–172).
     for i in range(1, m + 1):                            # loop 70
-        hru[i] = hru[i] / confac_mod.con_rad
-        htu[i] = htu[i] / confac_mod.con_temp
-        hs1[i] = hs1[i] / confac_mod.con_mass
-        hqpr[i] = hqpr[i] * confac_mod.con_rad
-    dt = dt * confac_mod.con_time
-    stot = stot / confac_mod.con_mass
+        hru[i] = hru[i] / con_rad
+        htu[i] = htu[i] / con_temp
+        hs1[i] = hs1[i] / con_mass
+        hqpr[i] = hqpr[i] * con_rad
+    dt = dt * con_time
+    stot = stot / con_mass
 
     return dt, stot
+
+
+_rescale_metals_nb = accel.njit(_rescale_metals)
+_microdiff_etm_nb = accel.njit_as(microdiff_etm_core, intrp2=_intrp2_nb, _rescale_metals=_rescale_metals_nb)

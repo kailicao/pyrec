@@ -9,7 +9,11 @@ out in xmm0 (and xmm1 for pow's second operand), where a double does: each vecto
 as a function of one double (two for pow). Numba compiles a call of a ctypes function, so a kernel may call these.
 
 HAVE_LIBMVEC is False when libmvec cannot be loaded; exp, log, log10, and pow are then the scalar functions of
-Python's math module (which can differ from the Fortran in the last bit in those loops).
+Python's math module (which can differ from the Fortran in the last bit in those loops). glibc's libmvec has
+_ZGVbN2v_log10 only from glibc 2.35 on (RHEL 9 has 2.34): Without it, gfortran's -O3 code calls the scalar log10, and a
+loop holding a LOG10 is not vectorized at all, so its EXP is the scalar one too (rscale.o and zsulaol.o hold no libmvec
+symbol there). HAVE_LOG10 says whether the vector log10 exists; HAVE_LIBMVEC needs only exp, log, and pow; log10 is the
+scalar function without it, and vector_loop(..., log10=True), for a loop that calls LOG10, is then False (Nov 20, 2026).
 
 vector_loop(first, last, i) tells whether iteration i of a loop DO I = first, last (step 1 or -1) that gfortran
 vectorizes goes through the vector function: the pairs of iterations from the first do, and an odd last iteration
@@ -41,20 +45,22 @@ _vlog = _load("_ZGVbN2v_log", 1)
 _vlog10 = _load("_ZGVbN2v_log10", 1)
 _vpow = _load("_ZGVbN2vv_pow", 2)
 
-HAVE_LIBMVEC = None not in (_vexp, _vlog, _vlog10, _vpow)
+HAVE_LIBMVEC = None not in (_vexp, _vlog, _vpow)
+HAVE_LOG10 = HAVE_LIBMVEC and _vlog10 is not None  # glibc 2.35 or later
 
 # The functions themselves (ctypes functions, which Numba also compiles), or the scalar fallbacks.
 exp = _vexp if HAVE_LIBMVEC else math.exp
 log = _vlog if HAVE_LIBMVEC else math.log
-log10 = _vlog10 if HAVE_LIBMVEC else math.log10
+log10 = _vlog10 if HAVE_LOG10 else math.log10
 pow = _vpow if HAVE_LIBMVEC else math.pow  # noqa: A001  (the name gfortran's code calls)
 
 
-def vector_loop(first: int, last: int, i: int) -> bool:
+def vector_loop(first: int, last: int, i: int, log10: bool = False) -> bool:
     """Whether iteration i of a vectorized loop DO I = first, last (step 1, or -1 when last < first) goes through
-    the vector function: all but an odd last iteration (two lanes)."""
+    the vector function: all but an odd last iteration (two lanes). log10=True for a loop that calls LOG10, which
+    gfortran vectorizes only where libmvec has log10 (HAVE_LOG10)."""
     n = abs(last - first) + 1
-    return HAVE_LIBMVEC and abs(i - first) < 2 * (n // 2)
+    return HAVE_LIBMVEC and (HAVE_LOG10 or not log10) and abs(i - first) < 2 * (n // 2)
 
 
 # --- Inside Numba kernels (added Nov 15, 2026) ------------------------------------------------------------------------
@@ -80,7 +86,8 @@ def _external():
     llvm.load_library_permanently(LIBNAME)
     f64 = types.float64
     return (types.ExternalFunction("_ZGVbN2v_exp", f64(f64)), types.ExternalFunction("_ZGVbN2v_log", f64(f64)),
-            types.ExternalFunction("_ZGVbN2v_log10", f64(f64)), types.ExternalFunction("_ZGVbN2vv_pow", f64(f64, f64)))
+            types.ExternalFunction("_ZGVbN2v_log10", f64(f64)) if HAVE_LOG10 else math.log10,
+            types.ExternalFunction("_ZGVbN2vv_pow", f64(f64, f64)))
 
 
 _EXT = _external()

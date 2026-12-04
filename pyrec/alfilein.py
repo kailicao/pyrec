@@ -30,18 +30,12 @@ def _fields(line, specs):
 
     out, pos = [], 0
     for width, decimals in specs:
-        text = line[pos:pos + width].strip().upper().replace('D', 'E')
+        text = line[pos:pos + width]
         pos += width
-        if not text:
-            out.append(0.0)
-            continue
         try:
-            value = float(text)
+            out.append(iounits_mod.fortran_real(text, decimals))
         except ValueError:
-            raise _ReadError(text) from None
-        if '.' not in text and 'E' not in text:
-            value /= 10.0 ** decimals
-        out.append(value)
+            raise _ReadError(text.strip()) from None
     return out
 
 

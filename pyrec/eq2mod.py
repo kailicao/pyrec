@@ -3,6 +3,7 @@ momentum on the even grid, mapped back onto the model's points."""
 
 import numpy as np
 
+from pyrec import accel
 from pyrec import egrid_mod
 from pyrec import splin_mod
 from pyrec.osplin import osplin
@@ -57,16 +58,29 @@ def eq2mod(dj: np.ndarray, ej: np.ndarray, hs2: np.ndarray, ibeg: int, iend: int
     # Interpolate y = dj/ej from the even grid to the model points
     # (Fortran lines 87–96).
     nmod = iend - ibeg + 1
-    for i in range(1, nmod + 1):
-        xval[i] = chi[i]
-    for i in range(1, ntot + 1):
-        xtab[i] = echi[i]
-        ytab[i] = dj[i] / ej[i]
+    xval[1:nmod + 1] = chi[1:nmod + 1]
+    xtab[1:ntot + 1] = echi[1:ntot + 1]
+    ytab[1:ntot + 1] = dj[1:ntot + 1] / ej[1:ntot + 1]
     osplin(xval, yval, xtab, ytab, ntot, nmod)
 
     # Apply it; the extended convective shells take the edge values.
     # Question (see the page): this assumes those zones rotate as solid
     # bodies already (Fortran lines 97–119).
+    apply = _apply_nb if accel.USE_NUMBA else _apply
+    sumjmod, sumdjmod = apply(i0, ibeg, iend, i1, nmod, hjm, hs2, yval)
+
+    # Rescale to conserve angular momentum (Fortran lines 120–136).
+    test = abs(sumdjmod - sumdj)
+    val = 1.0e-5 * abs(sumdj)
+    if test > val:
+        ratio = (sumjmod + sumdj) / (sumjmod + sumdjmod)
+        hjm[i0:i1 + 1] = hjm[i0:i1 + 1] * ratio
+
+
+def _apply(i0: int, ibeg: int, iend: int, i1: int, nmod: int, hjm: np.ndarray, hs2: np.ndarray,
+           yval: np.ndarray) -> tuple[float, float]:
+    """The change applied to the specific angular momentum of shells i0..i1, with the sums of j and of its change
+    over mass (Fortran lines 97–119); compiled as `_apply_nb`. Returns (sumjmod, sumdjmod)."""
     sumjmod = 0.0
     sumdjmod = 0.0
     if i0 < ibeg:
@@ -84,11 +98,8 @@ def eq2mod(dj: np.ndarray, ej: np.ndarray, hs2: np.ndarray, ibeg: int, iend: int
             sumjmod = sumjmod + hjm[i] * hs2[i]
             sumdjmod = sumdjmod + yval[nmod] * hjm[i] * hs2[i]
             hjm[i] = hjm[i] * (1.0 + yval[nmod])
+    return sumjmod, sumdjmod
 
-    # Rescale to conserve angular momentum (Fortran lines 120–136).
-    test = abs(sumdjmod - sumdj)
-    val = 1.0e-5 * abs(sumdj)
-    if test > val:
-        ratio = (sumjmod + sumdj) / (sumjmod + sumdjmod)
-        for i in range(i0, i1 + 1):
-            hjm[i] = hjm[i] * ratio
+
+# The kernel (accel.py): the same statements, compiled.
+_apply_nb = accel.njit(_apply)

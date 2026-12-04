@@ -175,9 +175,9 @@ def test_pyrec_binding():
                                        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, True, False, 0, *ea[:19],
                                        scveos_mod.idtscv, scveos_mod.idp, eos06misc_mod.k3, eos06misc_mod.l2, *ea[19:])
             else:
-                v = eqstat2._eos_point(tl, pl, 0.0, x, z, np.zeros(16), f, 0.0, 0.0, True, False, 0, ea[16], ea[17],
-                                       ea[18], scveos_mod.idtscv, scveos_mod.idp, eos06misc_mod.k3, eos06misc_mod.l2,
-                                       eqsaha.sv, ea)
+                v = eqstat2._eos_point(tl, pl, 0.0, x, z, np.zeros(16), f, 0.0, 0.0, 0.0, 0.0, True, False, 0, ea[16],
+                                       ea[17], ea[18], scveos_mod.idtscv, scveos_mod.idp, eos06misc_mod.k3,
+                                       eos06misc_mod.l2, eqsaha.sv, ea)
             res.append((np.array([float(t) for t in v]).tobytes(), f.tobytes(), eqsaha.sv.tobytes()))
         assert res[0] == res[1], i
 

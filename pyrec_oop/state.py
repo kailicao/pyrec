@@ -398,17 +398,27 @@ class State:
         """Other's values into this State, in place: arrays copied into this State's own arrays (so that
         whatever shares them, pyrec's modules and its kernels' tuples, sees the new values), scalars set."""
 
-        for name, meta in self.fields():
-            if meta['shape']:
-                np.copyto(getattr(self, name), getattr(other, name))
-            else:
-                setattr(self, name, getattr(other, name))
+        arrays, scalars = self._names()
+        for name in arrays:
+            np.copyto(getattr(self, name), getattr(other, name))
+        for name in scalars:
+            setattr(self, name, getattr(other, name))
 
     def copy(self) -> State:
         """A deep copy: every array copied, scalars as they are."""
 
-        return dataclasses.replace(self, **{name: getattr(self, name).copy() for name, meta in self.fields()
-                                            if meta['shape']})
+        return dataclasses.replace(self, **{name: getattr(self, name).copy() for name in self._names()[0]})
+
+    @classmethod
+    def _names(cls) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        """The names of the array fields and of the scalar fields, in order (worked out once: copy and assign run
+        at every step)."""
+
+        if '_NAMES' not in cls.__dict__:
+            fields = cls.fields()
+            cls._NAMES = (tuple(n for n, meta in fields if meta['shape']),
+                          tuple(n for n, meta in fields if not meta['shape']))
+        return cls._NAMES
 
     def differences(self, other: State) -> list[str]:
         """The fields whose values differ byte for byte (dtype, shape, and bytes; type for scalars).

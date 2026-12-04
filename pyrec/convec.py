@@ -136,9 +136,9 @@ def convec(hcomp: np.ndarray, hd: np.ndarray, hp: np.ndarray, hr: np.ndarray, hs
                     iounits_mod.write(
                         iounits_mod.ishort,
                         '  CONVECTION ZONES MERGED DUE TO OVERSHOOT\n'
-                        f'  OLD[{mxzone[j, 1]:3d}-{mxzone[j, 2]:3d}]'
-                        f'[{mxzone[j + 1, 1]:3d}-{mxzone[j + 1, 2]:3d}]'
-                        f' NEW[{mxzone[j, 1]:3d}-{mxzone[j + 1, 2]:3d}]')
+                        f'  OLD[{iounits_mod.iw(mxzone[j, 1], 3)}-{iounits_mod.iw(mxzone[j, 2], 3)}]'
+                        f'[{iounits_mod.iw(mxzone[j + 1, 1], 3)}-{iounits_mod.iw(mxzone[j + 1, 2], 3)}]'
+                        f' NEW[{iounits_mod.iw(mxzone[j, 1], 3)}-{iounits_mod.iw(mxzone[j + 1, 2], 3)}]')
                     mxzone[j + 1, 1] = mxzone[j, 1]
                     for k in range(j, nzone):
                         for j2 in range(1, 3):

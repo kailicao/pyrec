@@ -14,6 +14,7 @@ from pyrec import oldmod_mod
 from pyrec import oldrat_mod
 from pyrec import prevcz_mod
 from pyrec import scrtch_mod
+from pyrec.liburn import exp_ieee
 
 
 def liburn2(delts: float, hcomp: np.ndarray, hr: np.ndarray, hs1: np.ndarray, hs2: np.ndarray, ht: np.ndarray,
@@ -306,14 +307,16 @@ def liburn2(delts: float, hcomp: np.ndarray, hr: np.ndarray, hs1: np.ndarray, hs
         dli6 = delts * math.exp(frad * math.log(rli6[i]) + (1.0 - frad) * bli60)
         dli7 = delts * math.exp(frad * math.log(rli7[i]) + (1.0 - frad) * bli70)
         dbe9 = delts * math.exp(frad * math.log(rbe9[i]) + (1.0 - frad) * bbe90)
-        # Suspected bug (see the page): no overflow guard here (math.exp
-        # raises OverflowError where the Fortran's EXP overflows).
-        hcomp[13, i] = hcomp[13, i] / math.exp(dli6)
+        # Suspected bug (see the page): no overflow guard here. Fortran
+        # lines 341–345: past about 709.78 EXP overflows to +Inf and the
+        # quotient is 0 (IEEE), where math.exp would raise OverflowError
+        # (exp_ieee, as in liburn's loop 140).
+        hcomp[13, i] = hcomp[13, i] / exp_ieee(dli6)
         if hcomp[13, i] < 1.0e-24:
             hcomp[13, i] = 0.0
-        hcomp[14, i] = hcomp[14, i] / math.exp(dli7)
+        hcomp[14, i] = hcomp[14, i] / exp_ieee(dli7)
         if hcomp[14, i] < 1.0e-24:
             hcomp[14, i] = 0.0
-        hcomp[15, i] = hcomp[15, i] / math.exp(dbe9)
+        hcomp[15, i] = hcomp[15, i] / exp_ieee(dbe9)
         if hcomp[15, i] < 1.0e-24:
             hcomp[15, i] = 0.0

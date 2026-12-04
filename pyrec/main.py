@@ -82,6 +82,9 @@ from pyrec.wrtout import wrtout
 
 JSON = dimensions_mod.json
 
+# Not in the Fortran: whether main() has started in this process (pyrec_oop's run then runs a case in a new process).
+started = False
+
 # How a step ends (the model loop's exits).
 NEXT = 0       # the next model (label 100)
 END_KIND = 1   # a stop condition met: the kind card is done (GOTO 110)
@@ -834,6 +837,9 @@ def main() -> None:
     No arguments; it ends with STOP (SystemExit).
 
     """
+    # Not in the Fortran: this process has started a run (pyrec's modules hold its state from now on).
+    global started
+    started = True
 
     c = constants_mod
     nml = nmlpar_mod

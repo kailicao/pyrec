@@ -41,6 +41,8 @@ def splint(xa: np.ndarray, ya: np.ndarray, n: int, y2a: np.ndarray, x: float, y:
     # The cubic spline's value (Fortran lines 51–54).
     a = (xa[khi] - x) / h
     b = (x - xa[klo]) / h
+    # A**3, B**3, and H**2 as gfortran computes them, products (powi: x2 = x*x, x3 = x2*x); pow can differ in the
+    # last bit (Nov 20, 2026: GTPURZ's opacity in the 3 Msun ZAHB test case).
     y = (a * ya[klo] + b * ya[khi]
-         + ((a ** 3 - a) * y2a[klo] + (b ** 3 - b) * y2a[khi]) * (h ** 2) / 6.0)
+         + (((a * a) * a - a) * y2a[klo] + ((b * b) * b - b) * y2a[khi]) * (h * h) / 6.0)
     return y, klo, khi

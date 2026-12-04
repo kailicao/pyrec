@@ -210,15 +210,11 @@ class Solver(SolverBase):
             # With rotation, iterate between structure and rotation ITDIF1 times from the start-of-step j and
             # composition (Fortran lines 922-939).
             if nml.itdif1 > 1:
-                for i in range(1, m + 1):
-                    hjm0[i] = hjm[i]
-                    for j in range(1, 16):
-                        hcompp0[j, i] = old.hcompp[j, i]
+                hjm0[1:m + 1] = hjm[1:m + 1]
+                hcompp0[1:16, 1:m + 1] = old.hcompp[1:16, 1:m + 1]
             for itrot in range(1, nml.itdif1 + 1):
                 if itrot > 1:
-                    for i in range(1, m + 1):
-                        for j in range(1, 16):
-                            old.hcompp[j, i] = hcompp0[j, i]
+                    old.hcompp[1:16, 1:m + 1] = hcompp0[1:16, 1:m + 1]
 
                 # Level 4: repeats the iteration between mixing and structure (Fortran lines 940-964).
                 (lfini, large, lnew, lreset, lsbc, ftri, istore, bl,

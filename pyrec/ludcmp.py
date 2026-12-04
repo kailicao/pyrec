@@ -1,6 +1,17 @@
-"""Python version of ludcmp.f (YREC development, 7be4133)."""
+"""Python version of ludcmp.f (YREC development, 7be4133).
+
+Functions
+---------
+ludcmp : The routine (LUDCMP).
+ludcmp_core : Its arithmetic, without the stop on a singular matrix; with Numba, compiled as `_ludcmp_core_nb`.
+_ludcmp_nb : ludcmp as a kernel, for thdiff.py's kernel (Nov 20, 2026: the settling coefficients ran in plain
+    Python): the same arithmetic, the stop raised as ValueError (Numba cannot raise SystemExit).
+
+"""
 
 import numpy as np
+
+from pyrec import accel
 
 NMAX = 100
 TINY = 1.0e-20
@@ -36,6 +47,20 @@ def ludcmp(a: np.ndarray, n: int, np_: int, indx: np.ndarray, d: float) -> float
 
     """
 
+    d = ludcmp_core(a, n, np_, indx)
+    if d == 0.0:
+        raise SystemExit("Singular matrix.")
+    return d
+
+
+def ludcmp_core(a: np.ndarray, n: int, np_: int, indx: np.ndarray) -> float:
+    """LUDCMP's arithmetic, as ludcmp, returning 0 in place of the Fortran's stop on a singular matrix (a row of
+    zeros), which the caller turns into the stop (Numba cannot raise SystemExit).
+
+    Translates: ludcmp.f#LUDCMP (7be4133)
+
+    """
+
     # The scale vector VV has a fixed size NMAX, and n is not checked
     # against it (THDIFF passes n <= 42).
     vv = np.zeros(NMAX + 1)
@@ -49,7 +74,7 @@ def ludcmp(a: np.ndarray, n: int, np_: int, indx: np.ndarray, d: float) -> float
             if abs(a[i, j]) > aamax:
                 aamax = abs(a[i, j])
         if aamax == 0.0:
-            raise SystemExit("Singular matrix.")
+            return 0.0  # Fortran line 40: STOP 'Singular matrix.' (raised by ludcmp)
         vv[i] = 1.0 / aamax
 
     # Crout's method, column by column (loop 19, Fortran lines 43–93).
@@ -98,4 +123,16 @@ def ludcmp(a: np.ndarray, n: int, np_: int, indx: np.ndarray, d: float) -> float
     # Fortran line 94.
     if a[n, n] == 0.0:
         a[n, n] = TINY
+    return d
+
+
+_ludcmp_core_nb = accel.njit(ludcmp_core)
+
+
+@accel.njit
+def _ludcmp_nb(a: np.ndarray, n: int, np_: int, indx: np.ndarray, d: float) -> float:
+    """ludcmp as a kernel: ludcmp_core compiled, the Fortran's STOP raised as ValueError."""
+    d = _ludcmp_core_nb(a, n, np_, indx)
+    if d == 0.0:
+        raise ValueError("Singular matrix.")
     return d

@@ -65,12 +65,12 @@ def mcowind(bl: float, dt: float, hicz: float, it: int, omegas: float, smass: fl
     cc = (dt / hicz) * n.constfactor * structfactor
 
     # Centrifugal correction (Matt et al. 2012) (Fortran lines 150–156).
-    fsun = 0.5 * n.pmmsolw**2 * c.crsun**3 / math.exp(c.cln * c.cgl) / c.cmsun
+    fsun = 0.5 * (n.pmmsolw * n.pmmsolw) * (c.crsun * c.crsun * c.crsun) / math.exp(c.cln * c.cgl) / c.cmsun
     rl = 0.5 * (bl + c.clsunl - c.c4pil - c.csigl - 4.0 * teffl)
-    fcorr1 = 0.5 * wold**2 * math.exp(c.cln * (3.0 * rl - c.cgl)) / smass / c.cmsun
-    fcorr2 = 0.5 * omegas**2 * math.exp(c.cln * (3.0 * rl - c.cgl)) / smass / c.cmsun
-    fcen1 = ((c.c_2**2 + fsun) / (c.c_2**2 + fcorr1))**n.excen
-    fcen2 = ((c.c_2**2 + fsun) / (c.c_2**2 + fcorr2))**n.excen
+    fcorr1 = 0.5 * (wold * wold) * math.exp(c.cln * (3.0 * rl - c.cgl)) / smass / c.cmsun
+    fcorr2 = 0.5 * (omegas * omegas) * math.exp(c.cln * (3.0 * rl - c.cgl)) / smass / c.cmsun
+    fcen1 = (((c.c_2 * c.c_2) + fsun) / ((c.c_2 * c.c_2) + fcorr1))**n.excen
+    fcen2 = (((c.c_2 * c.c_2) + fsun) / ((c.c_2 * c.c_2) + fcorr2))**n.excen
 
     # The changes at the start and end of the step; WIND2 averaged with
     # its previous value (Fortran lines 159–169).

@@ -49,7 +49,7 @@ def _fields(line: str, widths: list, start: int = 0) -> list:
     out, pos = [], start
     for w in widths:
         text = line[pos:pos + w].strip()
-        out.append(float(text.replace('D', 'E')) if text else 0.0)
+        out.append(iounits_mod.fortran_real(text))
         pos += w
     return out
 

@@ -46,18 +46,18 @@ def getfc(hd: np.ndarray, hru: np.ndarray, hv: np.ndarray, imin: int, imax: int,
     # Suspected bug (see the page): no factor 1/2 (Fortran lines 74–79).
     for i in range(imin, imax + 1):
         wm = 0.5 * (omega[i] + omega[i - 1])
-        alpha[i] = ((omega[i] * hru[i]**2 - omega[i - 1] * hru[i - 1]**2)
+        alpha[i] = ((omega[i] * (hru[i] * hru[i]) - omega[i - 1] * (hru[i - 1] * hru[i - 1]))
                     / (hru[i] - hru[i - 1]) / (wm * iv.rm[i]))
 
     # v = (1/(3 rho r)) d(rho r^2 U)/dr, i.e. 2V; U interpolated to the
     # zone centres (Fortran lines 80–91).
     fx = (hru[imin] - iv.rm[imin]) / (iv.rm[imin + 1] - iv.rm[imin])
     vm = hv[imin] + fx * (hv[imin + 1] - hv[imin])
-    dr2vm = math.exp(c.cln * hd[imin]) * hru[imin]**2 * vm
+    dr2vm = math.exp(c.cln * hd[imin]) * (hru[imin] * hru[imin]) * vm
     for i in range(imin + 1, imax):
         fx = (hru[i] - iv.rm[i]) / (iv.rm[i + 1] - iv.rm[i])
         vp = hv[i] + fx * (hv[i + 1] - hv[i])
-        dr2vp = math.exp(c.cln * hd[i]) * hru[i]**2 * vp
+        dr2vp = math.exp(c.cln * hd[i]) * (hru[i] * hru[i]) * vp
         rhor = iv.dm[i] * iv.rm[i]
         v[i] = c.cc13 * (dr2vp - dr2vm) / rhor / (hru[i] - hru[i - 1])
         dr2vm = dr2vp
@@ -65,14 +65,14 @@ def getfc(hd: np.ndarray, hru: np.ndarray, hv: np.ndarray, imin: int, imax: int,
     # The first and last shells, by the product rule (Fortran lines
     # 92–105).
     rhor = iv.dm[imin] * iv.rm[imin]
-    drhor2 = ((math.exp(c.cln * hd[imin]) * hru[imin]**2
-               - math.exp(c.cln * hd[imin - 1]) * hru[imin - 1]**2)
+    drhor2 = ((math.exp(c.cln * hd[imin]) * (hru[imin] * hru[imin])
+               - math.exp(c.cln * hd[imin - 1]) * (hru[imin - 1] * hru[imin - 1]))
               / (hru[imin] - hru[imin - 1]))
     dudr = (hv[imin + 1] - hv[imin]) / (iv.rm[imin + 1] - iv.rm[imin])
     v[imin] = c.cc13 * (hv[imin] * drhor2 / rhor + iv.rm[imin] * dudr)
     rhor = iv.dm[imax] * iv.rm[imax]
-    drhor2 = ((math.exp(c.cln * hd[imax]) * hru[imax]**2
-               - math.exp(c.cln * hd[imax - 1]) * hru[imax - 1]**2)
+    drhor2 = ((math.exp(c.cln * hd[imax]) * (hru[imax] * hru[imax])
+               - math.exp(c.cln * hd[imax - 1]) * (hru[imax - 1] * hru[imax - 1]))
               / (hru[imax] - hru[imax - 1]))
     dudr = (hv[imax] - hv[imax - 1]) / (iv.rm[imax] - iv.rm[imax - 1])
     v[imax] = c.cc13 * (hv[imax] * drhor2 / rhor + iv.rm[imax] * dudr)

@@ -12,6 +12,7 @@ from pyrec import dimensions_mod
 from pyrec import envstruct_mod
 from pyrec import eos06misc_mod
 from pyrec import iounits_mod
+from pyrec import libmvec
 from pyrec import nmlpar_mod
 from pyrec.boole import boole
 from pyrec.envint import envint
@@ -161,20 +162,23 @@ def calcad(hr: np.ndarray, rczl: float, m: int, hd: np.ndarray, hp: np.ndarray, 
 
     # One profile: interior points 1..M, then envelope points 2..NUMENV,
     # in linear units, T in 10^6 K (labels 34, 35; Fortran lines 241–256).
+    # Both loops are vectorized by gfortran -O3: libmvec's EXP (libmvec.py).
     for i in range(1, m + 1):
-        starr[i] = math.exp(c.cln * hr[i])
-        start[i] = math.exp(c.cln * ht[i]) / 1.0e6
-        stard[i] = math.exp(c.cln * hd[i])
-        starp[i] = math.exp(c.cln * hp[i])
+        vexp = libmvec.exp if libmvec.vector_loop(1, m, i) else math.exp
+        starr[i] = vexp(c.cln * hr[i])
+        start[i] = vexp(c.cln * ht[i]) / 1.0e6
+        stard[i] = vexp(c.cln * hd[i])
+        starp[i] = vexp(c.cln * hp[i])
         starx[i] = hcomp[1, i]
         # Suspected bug (see the page): the envelope's Z at every interior
         # point.
         starz[i] = hcomp[3, m]
     for i in range(1, numenv):
-        starr[m + i] = math.exp(c.cln * env.envr[i + 1])
-        start[m + i] = math.exp(c.cln * env.envt[i + 1]) / 1.0e6
-        stard[m + i] = math.exp(c.cln * env.envd[i + 1])
-        starp[m + i] = math.exp(c.cln * env.envp[i + 1])
+        vexp = libmvec.exp if libmvec.vector_loop(1, numenv - 1, i) else math.exp
+        starr[m + i] = vexp(c.cln * env.envr[i + 1])
+        start[m + i] = vexp(c.cln * env.envt[i + 1]) / 1.0e6
+        stard[m + i] = vexp(c.cln * env.envd[i + 1])
+        starp[m + i] = vexp(c.cln * env.envp[i + 1])
         starx[m + i] = hcomp[1, m]
         starz[m + i] = hcomp[3, m]
 

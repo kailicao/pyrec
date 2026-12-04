@@ -23,7 +23,7 @@ def _e_records(unit: int, n: int, per: int = 6, w: int = 12) -> list:
         line = iounits_mod.read(unit)
         for k in range(min(per, n - len(out))):
             text = line[k * w:(k + 1) * w].replace(' ', '')
-            out.append(float(text.replace('D', 'E')) if text else 0.0)
+            out.append(iounits_mod.fortran_real(text))
     return out
 
 

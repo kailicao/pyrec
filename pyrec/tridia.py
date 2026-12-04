@@ -1,9 +1,18 @@
 """Python version of tridia.f (YREC 7be4133): the tridiagonal solver of the
 implicit angular-momentum diffusion step, with each point's change of
-angular momentum."""
+angular momentum.
+
+Functions
+---------
+tridia : The routine: tridia_core on tridi_mod's arrays, compiled with Numba (accel.USE_NUMBA), plain otherwise.
+tridia_core : Its loops, the arrays as arguments, so that the same source compiles as `_tridia_nb` (Nov 20, 2026);
+    it reports a singular matrix, where the Fortran stops, to tridia, which stops with the Fortran's message.
+
+"""
 
 import numpy as np
 
+from pyrec import accel
 from pyrec import dimensions_mod
 from pyrec import tridi_mod
 
@@ -26,12 +35,23 @@ def tridia(n: int, ei: np.ndarray, dj: np.ndarray, sumdj: float) -> float:
 
     """
 
-    a = tridi_mod.a
-    b = tridi_mod.b
-    c = tridi_mod.c
-    d = tridi_mod.d
-    u = tridi_mod.u
-    gama = tridi_mod.gama
+    sumdj, ok = (_tridia_nb if accel.USE_NUMBA else tridia_core)(n, ei, dj, tridi_mod.a, tridi_mod.b, tridi_mod.c,
+                                                                  tridi_mod.d, tridi_mod.u, tridi_mod.gama, u0)
+    if not ok:
+        raise SystemExit('#TRIDIA:SINGULAR MATRIX')
+    return sumdj
+
+
+def tridia_core(n: int, ei: np.ndarray, dj: np.ndarray, a: np.ndarray, b: np.ndarray, c: np.ndarray, d: np.ndarray,
+                u: np.ndarray, gama: np.ndarray, u0: np.ndarray) -> tuple[float, bool]:
+    """TRIDIA's loops, as tridia, with tridi_mod's arrays and the SAVE'd u0 as arguments.
+
+    Translates: tridia.f#TRIDIA (7be4133)
+
+    Returns (sumdj, ok): ok False where the Fortran stops (a singular matrix), the solution then left as far as it
+    got.
+
+    """
 
     # The wind term, read from gama[n] before the elimination reuses gama
     # as work space; the starting angular velocities (Fortran lines 22–25).
@@ -46,7 +66,7 @@ def tridia(n: int, ei: np.ndarray, dj: np.ndarray, sumdj: float) -> float:
         gama[j] = c[j - 1] / bet
         bet = b[j] - a[j] * gama[j]
         if bet == 0:
-            raise SystemExit('#TRIDIA:SINGULAR MATRIX')
+            return 0.0, False
         u[j] = (d[j] - a[j] * u[j - 1]) / bet
 
     # The surface's change of angular momentum, wind included (Fortran
@@ -66,4 +86,7 @@ def tridia(n: int, ei: np.ndarray, dj: np.ndarray, sumdj: float) -> float:
         dj[j] = (u[j] - u0[j]) * ei[j]
         sumdj = sumdj + dj[j]
 
-    return sumdj
+    return sumdj, True
+
+
+_tridia_nb = accel.njit(tridia_core)

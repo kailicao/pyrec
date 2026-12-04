@@ -30,7 +30,9 @@ that the files a run only reads need not exist then.
 """
 
 import builtins
+import math
 import os
+import re
 import sys
 
 from pyrec import npyio
@@ -73,6 +75,7 @@ isound = 0          # sound-speed profile (500)
 _units = {}         # unit number -> open text file
 _pending = {}       # unit -> (name, status): opens deferred by lazy_open
 _lazy = False       # whether opens are deferred (the converter)
+_at_end = set()     # units whose position is the file's end, where a WRITE's truncation changes nothing (Nov 20, 2026)
 
 
 def lazy_open(flag: bool) -> None:
@@ -120,6 +123,10 @@ def _open_now(unit, name, status):
     else:   # UNKNOWN
         mode = 'r+' if os.path.exists(name) else 'w+'
     _units[unit] = builtins.open(name, mode)
+    if mode in ('w+', 'x+'):
+        _at_end.add(unit)    # a new or emptied file: at its end
+    else:
+        _at_end.discard(unit)
 
 
 def _file(unit):
@@ -140,6 +147,7 @@ def close(unit):
     if rec is not None and unit in _units:
         rec.text(npyio.CLOSE, unit, '')
     _pending.pop(unit, None)
+    _at_end.discard(unit)
     f = _units.pop(unit, None)
     if f is not None:
         f.close()
@@ -153,6 +161,7 @@ def rewind(unit):
         rec.text(npyio.REWIND, unit, '')
     if unit in _units:  # a deferred open stays deferred: it will open at the start
         _units[unit].seek(0)
+    _at_end.discard(unit)
 
 
 def read(unit):
@@ -168,9 +177,78 @@ def read(unit):
         line = sys.stdin.readline()
     else:
         line = _file(unit).readline()
+        _at_end.discard(unit)
     if line == '':
         return None
     return line.rstrip('\n')
+
+
+# A real as Fortran's input reads it (F, E, D, and G editing, and list-directed and namelist input), blanks removed:
+# a signed mantissa with or without a decimal point, then an optional exponent, either a letter (E, D, or Q, either
+# case) with an optionally signed integer, or a signed integer alone; the latter is how Fortran writes an exponent of
+# three digits in an Ew.d field (0.94922915-297), which a later run reads back.
+_REAL = re.compile(r'([+-]?(?:\d+\.?\d*|\.\d+))(?:[EDQ]([+-]?\d+)|([+-]\d+))?$')
+
+
+def iw(v: int, w: int) -> str:
+    """An integer in an Iw format: right-justified to w characters, or w asterisks when it does not fit, as gfortran
+    writes it (NMODLS = 1000000 in parmin's I5, the GN93 TAHB cases' format 351; shell numbers above 999 in the I3
+    fields of convec's and sconvec's zone-merger messages, the made-up case getopal95-2, Nov 20, 2026)."""
+
+    text = str(int(v))
+    return text.rjust(w) if len(text) <= w else '*' * w
+
+
+def list_real(x: float) -> str:
+    """One REAL(8) item of a list-directed WRITE (`write(unit,*) ..., x`) as gfortran writes it: the separating blank,
+    then 1PG25.17E3 editing: the value rounded to 17 significant digits, written in F form with 17 - k decimals and
+    five trailing blanks when 0.1 <= |x| < 1E17 (k its decimal exponent; zero as 0.0000000000000000), otherwise in
+    E form with three exponent digits, right-justified in 25 columns (checked against gfortran 13.2, Nov 20, 2026)."""
+
+    sign = '-' if math.copysign(1.0, x) < 0 else ''
+    a = abs(x)
+    if not math.isfinite(a):
+        return ' ' + (sign + ('Infinity' if a == math.inf else 'NaN')).rjust(25)
+    if a == 0.0:
+        return ' ' + (sign + '0.0000000000000000').rjust(20) + ' ' * 5
+    mant, e = ('%.16e' % a).split('e')
+    k = int(e) + 1
+    if 0 <= k <= 17:
+        f = '%.*f' % (17 - k, a)
+        return ' ' + (sign + (f if '.' in f else f + '.')).rjust(20) + ' ' * 5
+    return ' ' + (sign + mant + 'E' + ('-' if int(e) < 0 else '+') + '%03d' % abs(int(e))).rjust(25)
+
+
+def fortran_real(text: str, decimals: int = 0) -> float:
+    """One real field or value read as gfortran reads it: blanks are
+    ignored (BLANK='NULL', the default) and a blank field reads as 0; the
+    exponent's letter may be E, D, or Q, or left out before a signed
+    exponent; a mantissa without a decimal point has its last `decimals`
+    digits taken as decimals (the d of Fw.d or Ew.d; 0 in list-directed
+    and namelist input), with an exponent or without; Inf, Infinity, and
+    NaN read as IEEE values. One correctly rounded conversion of the
+    whole field, as gfortran's read does (a mantissa scaled by a power of
+    ten afterwards can differ in the last bit). A field Fortran cannot
+    read (its ERR= branch) raises ValueError."""
+
+    t = text.replace(' ', '').upper()
+    if not t:
+        return 0.0
+    if (decimals == 0 or '.' in t) and '_' not in t:
+        try:  # the common forms, faster (a table's first read parses every field); the same value
+            return float(t)
+        except ValueError:
+            pass
+    m = _REAL.match(t)
+    if m is None:
+        if t.lstrip('+-') in ('INF', 'INFINITY', 'NAN'):
+            return float(t)
+        raise ValueError(f"could not read a Fortran real from {text!r}")
+    mant, expo = m.group(1), m.group(2) or m.group(3)
+    e = int(expo) if expo else 0
+    if '.' not in mant:
+        e -= decimals
+    return float(f"{mant}E{e}")
 
 
 def write(unit, text):
@@ -188,7 +266,9 @@ def write(unit, text):
             return
     f = _file(unit)
     f.write(f'{text}\n')
-    f.truncate()
+    if unit not in _at_end:  # the truncation, needed only when the position is not the file's end (each one a system
+        f.truncate()         # call, slow on a parallel file system; Nov 20, 2026); after it, the position is the end
+        _at_end.add(unit)
     f.flush()
 
 

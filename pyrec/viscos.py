@@ -3,7 +3,10 @@ radiative thermal diffusivity of every shell.
 
 Functions
 ---------
-viscos : The viscosity and diffusivity at every shell (plain Python: two calls in the run).
+viscos : The viscosity and diffusivity at every shell: viscos_core on the module's arrays, compiled with Numba
+    (accel.USE_NUMBA), plain otherwise.
+viscos_core : Its loops, every array an argument, so that the same source compiles as `_viscos_nb` (Nov 20, 2026: in
+    plain Python, a quarter of a rotating 3 Msun giant's run, which calls it at every model).
 
 Constants
 ---------
@@ -25,6 +28,7 @@ import math
 
 import numpy as np
 
+from pyrec import accel
 from pyrec import constants_mod
 from pyrec import scrtch_mod
 from pyrec import temp_mod
@@ -77,11 +81,20 @@ def viscos(hcomp: np.ndarray, hd: np.ndarray, ht: np.ndarray, m: int) -> None:
         The number of shells.
 
     """
-    cln = constants_mod.cln
-    so = scrtch_mod.so
-    visc = temp_mod.visc
-    thdif = temp_mod.thdif
-    cp = temp_mod.cp
+    (_viscos_nb if accel.USE_NUMBA else viscos_core)(hcomp, hd, ht, m, scrtch_mod.so, temp_mod.visc,
+                                                     temp_mod.thdif, temp_mod.cp, constants_mod.cln,
+                                                     constants_mod.cc13, WEIGHT, Z, viscx, viscy, compn)
+
+
+def viscos_core(hcomp: np.ndarray, hd: np.ndarray, ht: np.ndarray, m: int, so: np.ndarray, visc: np.ndarray,
+                thdif: np.ndarray, cp: np.ndarray, cln: float, cc13: float, weight: np.ndarray, zc: np.ndarray,
+                viscx: np.ndarray, viscy: np.ndarray, compn: np.ndarray) -> None:
+    """VISCOS's loops, as viscos, with the module arrays (scrtch_mod.so; temp_mod.visc, thdif, cp), CLN and CC13,
+    the DATA (weight, zc), and the SAVE'd arrays as arguments, so that the same source compiles as a kernel.
+
+    Translates: viscos.f#VISCOS (7be4133)
+
+    """
 
     # Question (see the page): the comment says convective zones are
     # skipped, but every shell is computed.
@@ -93,10 +106,10 @@ def viscos(hcomp: np.ndarray, hd: np.ndarray, ht: np.ndarray, m: int) -> None:
         zf = 0.0
         comsum = 0.0
         for i in range(1, NSPEC + 1):       # loop 10
-            compn[i] = hcomp[i, im] / WEIGHT[i]
+            compn[i] = hcomp[i, im] / weight[i]
             # Question (see the page): species 3 (total Z) enters comsum.
             comsum = comsum + compn[i]
-            zf = zf + compn[i] * Z[i]
+            zf = zf + compn[i] * zc[i]
         zf = zf / comsum
         t = math.exp(cln * ht[im])
         t2 = t * t
@@ -118,14 +131,14 @@ def viscos(hcomp: np.ndarray, hd: np.ndarray, ht: np.ndarray, m: int) -> None:
         for i in range(1, NSPEC + 1):       # loop 30
             if i == 3:
                 continue
-            con = (c * compn[i] * math.sqrt(WEIGHT[i])
-                   / ((lambd1 - math.log(Z[i])) * (Z[i] * Z[i])))
+            con = (c * compn[i] * math.sqrt(weight[i])
+                   / ((lambd1 - math.log(zc[i])) * (zc[i] * zc[i])))
             total = 0.0                     # SUM
             for j in range(1, NSPEC + 1):   # loop 20
                 if j == 3:
                     continue
-                total = total + compn[j] * (Z[j] * Z[j]) * math.sqrt(
-                    (WEIGHT[i] + WEIGHT[j]) / WEIGHT[j])
+                total = total + compn[j] * (zc[j] * zc[j]) * math.sqrt(
+                    (weight[i] + weight[j]) / weight[j])
             if abs(total) < SUM_FLOOR:
                 continue
             viscx[i] = con / total
@@ -141,13 +154,16 @@ def viscos(hcomp: np.ndarray, hd: np.ndarray, ht: np.ndarray, m: int) -> None:
         for i in range(1, NSPEC + 1):       # loop 40
             if i == 3:
                 continue
-            viscy[i] = con * hcomp[i, im] / (math.sqrt(WEIGHT[i]) * ((Z[i] * Z[i]) * (Z[i] * Z[i]))
-                                             * (lambd1 - math.log(Z[i])))
+            viscy[i] = con * hcomp[i, im] / (math.sqrt(weight[i]) * ((zc[i] * zc[i]) * (zc[i] * zc[i]))
+                                             * (lambd1 - math.log(zc[i])))
             if viscy[i] > 0.0:
                 vismo2 = vismo2 + viscy[i]
         vismo2 = vismo2 / rho / comsum
         visc2 = viscr2 + vismo2  # noqa: F841  (unused in the Fortran too)
 
         # Radiative thermal diffusivity (Fortran lines 104–107).
-        thdif[im] = (1.6e1 * constants_mod.cc13 * SIGMA_SB * t * t2
+        thdif[im] = (1.6e1 * cc13 * SIGMA_SB * t * t2
                      / (o * (rho * rho) * cp[im]))
+
+
+_viscos_nb = accel.njit(viscos_core)

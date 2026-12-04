@@ -3,15 +3,18 @@ rotational mixing processes (meridional circulation, the GSF instability,
 secular and dynamical shear) at each interface of a radiative region."""
 
 import math
+from collections import namedtuple
 
 import numpy as np
 
+from pyrec import accel
 from pyrec import constants_mod
 from pyrec import difad2_mod
 from pyrec import difad3_mod
 from pyrec import dimensions_mod
 from pyrec import egridder_mod
 from pyrec import intvar_mod
+from pyrec import libmvec
 from pyrec import mdphy_mod
 from pyrec import nmlpar_mod
 from pyrec import oldrot2_mod
@@ -35,15 +38,24 @@ vmu2 = np.zeros(JSON + 1)
 
 # The speed of light. Suspected bug (see the page): its DATA statement is
 # commented out, so the Fortran's CC is undefined; 0.0 stands for it here
-# (TKHS is then zero, and the division by it raises ZeroDivisionError
-# where the Fortran would give an infinity).
+# (TKHS is then zero, and the division by it gives an infinity or a NaN, as
+# NumPy's values and the kernel do; the suite's five cases with IMU = 3 are
+# byte-identical to the Fortran's with it).
 CC = 0.0
 
 
-def _interp4(f: np.ndarray, faci: np.ndarray, i: int, j0: int) -> float:
+def _interp4(f: np.ndarray, faci: np.ndarray, i: int, j0: int, vec: bool) -> float:
     """4-point Lagrangian interpolation in the logarithm of f, from shells
-    j0..j0+3 with the weights FACI(1..4, I)."""
+    j0..j0+3 with the weights FACI(1..4, I): with libmvec's EXP and LOG
+    where vec (the vector lanes of the vectorized loop DO 20), the scalar
+    functions otherwise (its odd last iteration, and the two end
+    interfaces)."""
 
+    if vec:
+        return _vexp(_vlog(f[j0]) * faci[1, i]
+                     + _vlog(f[j0 + 1]) * faci[2, i]
+                     + _vlog(f[j0 + 2]) * faci[3, i]
+                     + _vlog(f[j0 + 3]) * faci[4, i])
     return math.exp(math.log(f[j0]) * faci[1, i]
                     + math.log(f[j0 + 1]) * faci[2, i]
                     + math.log(f[j0 + 2]) * faci[3, i]
@@ -72,24 +84,46 @@ def vcirc(hr: np.ndarray, hru: np.ndarray, imin: int, imax: int, it: int, lcz: n
 
     """
 
-    n = nmlpar_mod
-    c = constants_mod
+    # The kernel serves IMU = 3 too (Dec 3, 2026; it had stayed plain for the undefined CC, above).
+    if accel.USE_NUMBA:
+        ldo, nev = _vcirc_nb(hr, hru, imin, imax, it, lcz, m, omega, qwlnr, qwrmax, hv, cltot, dt, hp, faci,
+                             *_groups_nb(), viscmi, thdifmi, amumi, wm, vmup, vmu2, events)
+    else:
+        ldo, nev = vcirc_core(hr, hru, imin, imax, it, lcz, m, omega, qwlnr, qwrmax, hv, cltot, dt, hp, faci,
+                              nmlpar_mod, constants_mod, temp2_mod, difad2_mod, difad3_mod, oldrot2_mod, taukh_mod,
+                              vfact_mod, intvar_mod, egridder_mod, quadd_mod, quadru_mod, mdphy_mod, viscmi, thdifmi,
+                              amumi, wm, vmup, vmu2, events)
+    _print_events(events, nev)
+    return ldo
+
+
+def vcirc_core(hr: np.ndarray, hru: np.ndarray, imin: int, imax: int, it: int, lcz: np.ndarray, m: int,
+               omega: np.ndarray, qwlnr: np.ndarray, qwrmax: np.ndarray, hv: np.ndarray, cltot: float, dt: float,
+               hp: np.ndarray, faci: np.ndarray, n, c, t2, d2, d3, o2, tk, vf, iv, eg, qd, qu, md, viscmi: np.ndarray,
+               thdifmi: np.ndarray, amumi: np.ndarray, wm: np.ndarray, vmup: np.ndarray, vmu2: np.ndarray,
+               events: np.ndarray) -> tuple[bool, int]:
+    """VCIRC's loops, as vcirc, with the modules it reads and writes as arguments (n: nmlpar_mod, c:
+    constants_mod, t2: temp2_mod, d2: difad2_mod, d3: difad3_mod, o2: oldrot2_mod, tk: taukh_mod, vf: vfact_mod,
+    iv: intvar_mod, eg: egridder_mod, qd: quadd_mod, qu: quadru_mod, md: mdphy_mod), the modules themselves on the
+    plain path, namedtuples of the same values in the kernel (`_vcirc_nb`); and the SAVE'd arrays. The two lines it
+    writes (FORMATs 303 and 9911) go into events, in order, which vcirc prints after it (_print_events).
+
+    Translates: vcirc.f#VCIRC (7be4133)
+
+    Returns (ldo, the number of events).
+
+    """
+
     cln = c.cln
-    t2 = temp2_mod
-    d2 = difad2_mod
-    d3 = difad3_mod
-    o2 = oldrot2_mod
-    tk = taukh_mod
-    vf = vfact_mod
-    iv = intvar_mod
-    rat = quadd_mod.rat
-    quad = quadru_mod.quad
-    gg = quadru_mod.gg
-    amum = mdphy_mod.amum
-    viscm = mdphy_mod.viscm
-    thdifm = mdphy_mod.thdifm
+    rat = qd.rat
+    quad = qu.quad
+    gg = qu.gg
+    amum = md.amum
+    viscm = md.viscm
+    thdifm = md.thdifm
     ves, vgsf, vss, vmu = t2.ves, t2.vgsf, t2.vss, t2.vmu
     rm = iv.rm
+    nev = 0
 
     ldo = False
 
@@ -117,22 +151,25 @@ def vcirc(hr: np.ndarray, hru: np.ndarray, imin: int, imax: int, it: int, lcz: n
     # Lagrangian interpolation in their logarithms (Fortran lines 163–191).
     # First interface.
     if imin < 3:
-        viscmi[2] = _interp4(viscm, faci, 2, 1)
-        thdifmi[2] = _interp4(thdifm, faci, 2, 1)
+        viscmi[2] = _interp4(viscm, faci, 2, 1, False)
+        thdifmi[2] = _interp4(thdifm, faci, 2, 1, False)
         i0 = 3
     else:
         i0 = imin
     # Last interface.
     if imax == m:
-        viscmi[m] = _interp4(viscm, faci, m, m - 3)
-        thdifmi[m] = _interp4(thdifm, faci, m, m - 3)
+        viscmi[m] = _interp4(viscm, faci, m, m - 3, False)
+        thdifmi[m] = _interp4(thdifm, faci, m, m - 3, False)
         i1 = m - 1
     else:
         i1 = imax
     # General case.
     for i in range(i0, i1 + 1):  # label 20
-        viscmi[i] = _interp4(viscm, faci, i, i - 2)
-        thdifmi[i] = _interp4(thdifm, faci, i, i - 2)
+        # gfortran -O3 vectorizes DO 20: its EXP and LOG go through libmvec
+        # (libmvec.py; Fortran lines 184–191).
+        vec = _vector_loop(i0, i1, i)
+        viscmi[i] = _interp4(viscm, faci, i, i - 2, vec)
+        thdifmi[i] = _interp4(thdifm, faci, i, i - 2, vec)
 
     # Linear interpolation for omega and mu (Fortran lines 193–196).
     for i in range(2, m + 1):
@@ -148,56 +185,55 @@ def vcirc(hr: np.ndarray, hru: np.ndarray, imin: int, imax: int, it: int, lcz: n
             if lcz[i] and lcz[i - 1]:
                 continue
             dr = hru[i] - hru[i - 1]
-            dv = ((omega[i] * hru[i])**2
-                  - (omega[i - 1] * hru[i - 1])**2) / dr
+            dv = (((omega[i] * hru[i]) * (omega[i] * hru[i]))
+                  - ((omega[i - 1] * hru[i - 1]) * (omega[i - 1] * hru[i - 1]))) / dr
             gmid = 0.5 * (gg[i] + gg[i - 1])
-            phistd = 2.0 * c.cc23 * wm[i]**2 * rm[i] / gmid
-            phis2 = c.cc13 * wm[i]**2 * (hru[i]**2 / gg[i]
-                                         - hru[i - 1]**2 / gg[i - 1]) / dr
+            phistd = 2.0 * c.cc23 * (wm[i] * wm[i]) * rm[i] / gmid
+            phis2 = c.cc13 * (wm[i] * wm[i]) * ((hru[i] * hru[i]) / gg[i]
+                                         - (hru[i - 1] * hru[i - 1]) / gg[i - 1]) / dr
             phi2 = (quad[i - 1] / gg[i - 1] - quad[i] / gg[i]) / dr
             rat[i] = (phis2 + phi2) / phistd
             # Question (see the page): overwritten at once, dropping the
             # quadrupole term.
             rat[i] = phis2 / phistd
-            ves[i] = abs(vf.fact1[i] * (vf.fact2[i] * rat[i] * wm[i]**2
+            ves[i] = abs(vf.fact1[i] * (vf.fact2[i] * rat[i] * (wm[i] * wm[i])
                                         + tk.fact6[i] * dv))
     else:
         # Zahn (1991), with the quadrupole term of Zahn (1992).
         for i in range(imin, imax + 1):  # label 31
             if lcz[i] and lcz[i - 1]:
                 continue
-            ves[i] = wm[i]**2 * (tk.fes1[i] + wm[i]**2 * tk.fes2[i])
+            ves[i] = (wm[i] * wm[i]) * (tk.fes1[i] + (wm[i] * wm[i]) * tk.fes2[i])
             dr = hru[i] - hru[i - 1]
             gmid = 0.5 * (gg[i] + gg[i - 1])
-            phistd = 2.0 * c.cc23 * wm[i]**2 * rm[i] / gmid
-            phis2 = c.cc13 * wm[i]**2 * (hru[i]**2 / gg[i]
-                                         - hru[i - 1]**2 / gg[i - 1]) / dr
+            phistd = 2.0 * c.cc23 * (wm[i] * wm[i]) * rm[i] / gmid
+            phis2 = c.cc13 * (wm[i] * wm[i]) * ((hru[i] * hru[i]) / gg[i]
+                                         - (hru[i - 1] * hru[i - 1]) / gg[i - 1]) / dr
             phi2 = (quad[i - 1] / gg[i - 1] - quad[i] / gg[i]) / dr
             qw = wm[i] * (omega[i] - omega[i - 1]) / dr
             rat[i] = (phis2 + phi2) / phistd
             if rat[i] < 0.0:
-                print(f"{i:5d} RAT {rat[i]:10.3E} POT SPH,CYL,QUA"
-                      f"{phistd:10.3E}{phis2:10.3E}{phi2:10.3E}\n"
-                      f" QUA,G,R {quad[i]:12.3E}{quad[i - 1]:12.3E}"
-                      f"{gg[i]:12.3E}{gg[i - 1]:12.3E}{hru[i]:12.3E}"
-                      f"{hru[i - 1]:12.3E}")  # FORMAT 303
+                # FORMAT 303, printed by vcirc (_print_events).
+                _event(events, nev, 1.0, i, rat[i], phistd, phis2, phi2, quad[i], quad[i - 1], gg[i], gg[i - 1],
+                       hru[i], hru[i - 1])
+                nev += 1
             if not n.ldifad:
                 ves[i] = abs(rat[i] * ves[i] - tk.fes3[i] * qw)
             else:
                 # The d theta/dt term, and the factor 1/5 (MHP 06/02, 05/02).
                 o2.thn[i] = o2.festime[i] * (o2.thm[i] * qw - o2.thp[i]) / dt
                 d2.vesa[i] = 0.2 * (rat[i] * ves[i] + o2.thn[i])
-                q1 = vf.fact7[i] * wm[i]**2
+                q1 = vf.fact7[i] * (wm[i] * wm[i])
                 q2 = vf.fact8[i] * qw
-                q0 = tk.fes3[i] * wm[i]**2
+                q0 = tk.fes3[i] * (wm[i] * wm[i])
                 d2.vesd[i] = 0.2 * (q0 + q1 + q2)
                 # Second- and third-order terms.
                 d3.vesd2[i] = 0.2 * d3.facd2[i] * wm[i]
                 d3.vesd3[i] = 0.2 * d3.facd3[i] * wm[i]
                 ves[i] = (rat[i] * ves[i] + o2.thn[i]
                           + (tk.fes3[i] + vf.fact7[i]) * qw
-                          + vf.fact8[i] * ((omega[i] - omega[i - 1]) / dr)**2)
-                egridder_mod.eqqcod[i] = egridder_mod.qqcod[i] * wm[i]
+                          + vf.fact8[i] * (((omega[i] - omega[i - 1]) / dr) * ((omega[i] - omega[i - 1]) / dr)))
+                eg.eqqcod[i] = eg.qqcod[i] * wm[i]
 
     # Inhibition by mu gradients (Fortran lines 280–337).
     if n.imu == 3:
@@ -212,13 +248,18 @@ def vcirc(hr: np.ndarray, hru: np.ndarray, imin: int, imax: int, it: int, lcz: n
             qmu = (amum[i] - amum[i - 1]) / (hru[i] - hru[i - 1])
             vmu[i] = abs(n.fmu * vf.fact1[i] * vf.fact4[i] * amumi[i] * qmu
                          / tkhs)
-            vmu2[i] = n.fmu * iv.hgm[i] * abs(qmu) / amumi[i] / wm[i]**2
+            vmu2[i] = n.fmu * iv.hgm[i] * abs(qmu) / amumi[i] / (wm[i] * wm[i])
     else:
         # Zahn & Maeder (1998): (del - del_ad) replaced by
         # (del + del_mu - del_ad).
         # Question (see the page): convective interfaces are not skipped.
+        # gfortran -O3 vectorizes this loop: its two LOGs go through
+        # libmvec (libmvec.py; Fortran line 298).
         for i in range(imin, imax + 1):
-            qmu = math.log(amum[i]) - math.log(amum[i - 1])
+            if _vector_loop(imin, imax, i):
+                qmu = _vlog(amum[i]) - _vlog(amum[i - 1])
+            else:
+                qmu = math.log(amum[i]) - math.log(amum[i - 1])
             qp = cln * (hp[i] - hp[i - 1])
             ddel = o2.ddelm[i] + qmu / qp
             ddtest = max(o2.ddelm[i], 1.0e-3)
@@ -230,8 +271,8 @@ def vcirc(hr: np.ndarray, hru: np.ndarray, imin: int, imax: int, it: int, lcz: n
                 d2.vesd[i] = d2.vesd[i] * qqq
                 d3.vesd2[i] = d3.vesd2[i] * qqq
                 d3.vesd3[i] = d3.vesd3[i] * qqq
-            q1 = vf.fact7[i] * wm[i]**2 * qqq
-            q0 = tk.fes3[i] * wm[i]**2 * qqq
+            q1 = vf.fact7[i] * (wm[i] * wm[i]) * qqq
+            q0 = tk.fes3[i] * (wm[i] * wm[i]) * qqq
             dr = hru[i] - hru[i - 1]
             v2 = 0.2 * (q0 + q1) * (omega[i] - omega[i - 1]) / dr / wm[i]  # noqa: F841  (unused in the Fortran too)
             # Suspected bug (see the page): FESTIME's factor compounds over
@@ -274,13 +315,13 @@ def vcirc(hr: np.ndarray, hru: np.ndarray, imin: int, imax: int, it: int, lcz: n
         # If d ln(j)/dr < 0, use the larger of the two criteria; otherwise
         # only d omega/dz nonzero. The factor 1/r: all the velocities are
         # later multiplied by r.
-        if omega[i] * hru[i]**2 < omega[i - 1] * hru[i - 1]**2:
+        if omega[i] * (hru[i] * hru[i]) < omega[i - 1] * (hru[i - 1] * hru[i - 1]):
             dlnjmdr = abs(2.0 / rmid + (math.log(omega[i])
                                         - math.log(omega[i - 1])) / dr)
             fx = max(2.0 * dlnjmdr, 0.25 * dlnwdr)
-            vgsf[i] = tk.fgsfk[i] * fx * thdifmi[i] * wm[i]**2 / rmid
+            vgsf[i] = tk.fgsfk[i] * fx * thdifmi[i] * (wm[i] * wm[i]) / rmid
         else:
-            vgsf[i] = 0.25 * tk.fgsfk[i] * thdifmi[i] * dlnwdr * wm[i]**2 \
+            vgsf[i] = 0.25 * tk.fgsfk[i] * thdifmi[i] * dlnwdr * (wm[i] * wm[i]) \
                 / rmid
         vgsf[i] = abs(fxx * vgsf[i])
 
@@ -291,7 +332,7 @@ def vcirc(hr: np.ndarray, hru: np.ndarray, imin: int, imax: int, it: int, lcz: n
             # Dynamical shear: a (large) velocity, and the GSF velocity
             # rescaled to the gradient at the limit.
             qwr = abs(qwlnr[i])
-            vss[i] = 8.0 / 4.5e1 * thdifmi[i] * (qwr / qwrmax[i])**2 / rm[i]
+            vss[i] = 8.0 / 4.5e1 * thdifmi[i] * ((qwr / qwrmax[i]) * (qwr / qwrmax[i])) / rm[i]
             dr = hru[i] - hru[i - 1]
             rmid = 0.5 * (hru[i] + hru[i - 1])
             if omega[i] < omega[i - 1]:
@@ -309,15 +350,15 @@ def vcirc(hr: np.ndarray, hru: np.ndarray, imin: int, imax: int, it: int, lcz: n
                                         - math.log(wmin)) / dr)
             dlnwdr = abs(math.log(omega[i]) - math.log(wmin)) / dr
             # The branch from the actual profile (since 7be4133).
-            if omega[i] * hru[i]**2 < omega[i - 1] * hru[i - 1]**2:
+            if omega[i] * (hru[i] * hru[i]) < omega[i - 1] * (hru[i - 1] * hru[i - 1]):
                 fx = max(2.0 * dlnjmdr, 0.25 * dlnwdr)
                 fx2 = max(2.0 * dlnjmdr0, 0.25 * dlnwdr0)
                 vgsf[i] = vgsf[i] * fx / fx2
             else:
                 vgsf[i] = vgsf[i] * dlnwdr / dlnwdr0
-            # To unit 6 at every such interface, at every call.
-            print(f" DYNAMICAL SHEAR-SHELL{i:5d} WTOP{omega[i]:11.3E}"
-                  f" WBOT{omega[i - 1]:11.3E} LIMIT{wmin:11.3E}")  # 9911
+            # To unit 6 at every such interface, at every call (FORMAT 9911, printed by vcirc: _print_events).
+            _event(events, nev, 2.0, i, omega[i], omega[i - 1], wmin, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+            nev += 1
             continue
         # Secular shear: the maximum gradient it allows, with the square
         # root of the Prandtl number; velocity from Zahn 1991 (MHP 3/92).
@@ -327,7 +368,7 @@ def vcirc(hr: np.ndarray, hru: np.ndarray, imin: int, imax: int, it: int, lcz: n
             if abs((amum[i] - amum[i - 1]) / amumi[i]) < 1.0e-10:
                 qwrmx2 = 0.0
                 qwr = abs(qwlnr[i]) - qwrmx
-                vss[i] = 8.0 / 4.5e1 * thdifmi[i] * (qwr / qwrmax[i])**2 \
+                vss[i] = 8.0 / 4.5e1 * thdifmi[i] * ((qwr / qwrmax[i]) * (qwr / qwrmax[i])) \
                     / rm[i]
             else:
                 # The limit set by the mu gradient; the larger one is used.
@@ -337,7 +378,7 @@ def vcirc(hr: np.ndarray, hru: np.ndarray, imin: int, imax: int, it: int, lcz: n
                     qwrmx = max(qwrmx2, qwrmx)
                     qwr = abs(qwlnr[i]) - qwrmx
                     vss[i] = 8.0 / 4.5e1 * thdifmi[i] \
-                        * (qwr / qwrmax[i])**2 / rm[i]
+                        * ((qwr / qwrmax[i]) * (qwr / qwrmax[i])) / rm[i]
 
     # The user's scale factors (and, with IMU = 3, the mu currents)
     # (Fortran lines 540–599).
@@ -428,4 +469,103 @@ def vcirc(hr: np.ndarray, hru: np.ndarray, imin: int, imax: int, it: int, lcz: n
             else:
                 break  # GOTO 81
 
-    return ldo
+    return ldo, nev
+
+# --- The kernel (Nov 20, 2026) ---------------------------------------------------------------------------------------
+# In plain Python, VCIRC took about 6 s of a 150-model cut of a rotating 3 Msun giant (two or three calls a model).
+# The kernel reads the modules' values through namedtuples of the fields the core uses (Numba reads a namedtuple's
+# fields as it reads a module's attributes), built at each call from the modules, so a module array rebound or a
+# namelist value changed between calls is seen; their arrays are the modules' own, written in place.
+
+# The two lines VCIRC writes, as events: [kind, i, up to 10 values]; at most one of each kind per interface.
+events = np.zeros((2 * (JSON + 1), 12))
+
+
+def _event(events: np.ndarray, k: int, kind: float, i: int, v1: float, v2: float, v3: float, v4: float, v5: float,
+           v6: float, v7: float, v8: float, v9: float, v10: float) -> None:
+    """Store event k: its kind (1: FORMAT 303, 2: FORMAT 9911), the interface i, and the values it prints."""
+    events[k, 0] = kind
+    events[k, 1] = i
+    events[k, 2] = v1
+    events[k, 3] = v2
+    events[k, 4] = v3
+    events[k, 5] = v4
+    events[k, 6] = v5
+    events[k, 7] = v6
+    events[k, 8] = v7
+    events[k, 9] = v8
+    events[k, 10] = v9
+    events[k, 11] = v10
+
+
+def _print_events(events: np.ndarray, nev: int) -> None:
+    """Print the core's events in order, as the Fortran writes them to unit 6."""
+    for k in range(nev):
+        e = events[k]
+        i = int(e[1])
+        if e[0] == 1.0:
+            print(f"{i:5d} RAT {e[2]:10.3E} POT SPH,CYL,QUA"
+                  f"{e[3]:10.3E}{e[4]:10.3E}{e[5]:10.3E}\n"
+                  f" QUA,G,R {e[6]:12.3E}{e[7]:12.3E}"
+                  f"{e[8]:12.3E}{e[9]:12.3E}{e[10]:12.3E}"
+                  f"{e[11]:12.3E}")  # FORMAT 303
+        else:
+            print(f" DYNAMICAL SHEAR-SHELL{i:5d} WTOP{e[2]:11.3E}"
+                  f" WBOT{e[3]:11.3E} LIMIT{e[4]:11.3E}")  # 9911
+
+
+_N_FIELDS = ('fc', 'fes', 'fesc', 'fgsf', 'fgsfc', 'fmu', 'fss', 'ies', 'igsf', 'imu', 'ldifad', 'lnoj', 'rcrit')
+_C_FIELDS = ('cc13', 'cc23', 'cln')
+_T2_FIELDS = ('ves', 'ves0', 'vgsf', 'vgsf0', 'vmu', 'vss', 'vss0')
+_D2_FIELDS = ('vesa', 'vesa0', 'vesd', 'vesd0')
+_D3_FIELDS = ('dgsf', 'dss', 'facd2', 'facd3', 'fv0', 'vesd2', 'vesd3')
+_O2_FIELDS = ('ddelm', 'festime', 'thm', 'thn', 'thp')
+_TK_FIELDS = ('fact6', 'fes1', 'fes2', 'fes3', 'fgsfk')
+_VF_FIELDS = ('fact1', 'fact2', 'fact4', 'fact5', 'fact7', 'fact8')
+_IV_FIELDS = ('alm', 'hgm', 'rm')
+_EG_FIELDS = ('eqqcod', 'qqcod')
+_QD_FIELDS = ('rat',)
+_QU_FIELDS = ('gg', 'quad')
+_MD_FIELDS = ('amum', 'thdifm', 'viscm')
+
+_N_T = namedtuple('_N_T', _N_FIELDS)
+_C_T = namedtuple('_C_T', _C_FIELDS)
+_T2_T = namedtuple('_T2_T', _T2_FIELDS)
+_D2_T = namedtuple('_D2_T', _D2_FIELDS)
+_D3_T = namedtuple('_D3_T', _D3_FIELDS)
+_O2_T = namedtuple('_O2_T', _O2_FIELDS)
+_TK_T = namedtuple('_TK_T', _TK_FIELDS)
+_VF_T = namedtuple('_VF_T', _VF_FIELDS)
+_IV_T = namedtuple('_IV_T', _IV_FIELDS)
+_EG_T = namedtuple('_EG_T', _EG_FIELDS)
+_QD_T = namedtuple('_QD_T', _QD_FIELDS)
+_QU_T = namedtuple('_QU_T', _QU_FIELDS)
+_MD_T = namedtuple('_MD_T', _MD_FIELDS)
+
+
+def _groups_nb() -> tuple:
+    """The modules' fields the core reads, as namedtuples, in the core's order of arguments (n, c, t2, ..., md)."""
+    return (_N_T(*[getattr(nmlpar_mod, f) for f in _N_FIELDS]),
+            _C_T(*[getattr(constants_mod, f) for f in _C_FIELDS]),
+            _T2_T(*[getattr(temp2_mod, f) for f in _T2_FIELDS]),
+            _D2_T(*[getattr(difad2_mod, f) for f in _D2_FIELDS]),
+            _D3_T(*[getattr(difad3_mod, f) for f in _D3_FIELDS]),
+            _O2_T(*[getattr(oldrot2_mod, f) for f in _O2_FIELDS]),
+            _TK_T(*[getattr(taukh_mod, f) for f in _TK_FIELDS]),
+            _VF_T(*[getattr(vfact_mod, f) for f in _VF_FIELDS]),
+            _IV_T(*[getattr(intvar_mod, f) for f in _IV_FIELDS]),
+            _EG_T(*[getattr(egridder_mod, f) for f in _EG_FIELDS]),
+            _QD_T(*[getattr(quadd_mod, f) for f in _QD_FIELDS]),
+            _QU_T(*[getattr(quadru_mod, f) for f in _QU_FIELDS]),
+            _MD_T(*[getattr(mdphy_mod, f) for f in _MD_FIELDS]))
+
+
+# The core's libmvec names (the ctypes functions, or the scalar ones without libmvec), rebound to the kernels' in
+# _vcirc_nb.
+_vexp = libmvec.exp
+_vlog = libmvec.log
+_vector_loop = libmvec.vector_loop
+_interp4_nb = accel.njit_as(_interp4, _vexp=libmvec.exp_nb, _vlog=libmvec.log_nb)
+_event_nb = accel.njit(_event)
+_vcirc_nb = accel.njit_as(vcirc_core, _interp4=_interp4_nb, _event=_event_nb, _vlog=libmvec.log_nb,
+                          _vector_loop=libmvec.vector_loop_nb)

@@ -47,8 +47,29 @@ lpulpt = False
 envs1 = np.zeros(JSON + 1)
 
 
+def _nonfinite(x: float, w: int) -> str:
+    """gfortran's field of width w for an IEEE NaN or infinity (any F or E edit descriptor): NaN; Infinity in 8
+    characters or more, else Inf; -Infinity in 9 or more, else -Inf; right-justified, asterisks where it does not
+    fit (checked with gfortran 13.2, Nov 20, 2026). Python would write nan or inf (Fortran's GAM1 is NaN at the
+    atmosphere's points of YREC's Test_m0p3feh+0p0GS98_yaleeos_ZAMS)."""
+    if math.isnan(x):
+        text = "NaN"
+    elif x > 0:
+        text = "Infinity" if w >= 8 else "Inf"
+    else:
+        text = "-Infinity" if w >= 9 else "-Inf"
+    return text.rjust(w) if len(text) <= w else '*' * w
+
+
+def _f(x: float, w: int, spec: str) -> str:
+    """x in Python's format spec (an F or 1PE edit descriptor of width w), or gfortran's NaN or infinity."""
+    return format(x, spec) if math.isfinite(x) else _nonfinite(x, w)
+
+
 def _e0(x: float, w: int, d: int) -> str:
     """Fortran's 0PEw.d: a mantissa in [0.1, 1), e.g. 0.12345678E+01."""
+    if not math.isfinite(x):
+        return _nonfinite(x, w)
     # The mantissa rounded once, by Python's correctly rounded E format; the leading 0 dropped where
     # the field is too narrow, the E dropped for an exponent beyond 99, as gfortran does.
     m, ex = f"{x:.{d - 1}E}".split('E')
@@ -85,9 +106,11 @@ def _fmt63(v: list) -> str:
     # 1PE10.4,1PE11.3,E12.4,E12.4,E12.4,1PE12.4,0PF9.5,1X,F9.5,1X,F9.5,
     # 1X,F9.5,1X,F9.5,1X,F9.5,5E12.4,8E13.5 (the last E's with 0P); the
     # 22 values end the record at the fifth E13.5.
-    s = f"{v[0]:10.4E}{v[1]:11.3E}{v[2]:12.4E}{v[3]:12.4E}{v[4]:12.4E}"
-    s += f"{v[5]:12.4E}{v[6]:9.5f}"
-    s += "".join(f" {v[k]:9.5f}" for k in range(7, 12))
+    # Non-finite values as gfortran writes them (_f): GAM1 (v[6]) is NaN where QDP is 0 (envint).
+    s = (_f(v[0], 10, "10.4E") + _f(v[1], 11, "11.3E") + _f(v[2], 12, "12.4E") + _f(v[3], 12, "12.4E")
+         + _f(v[4], 12, "12.4E"))
+    s += _f(v[5], 12, "12.4E") + _f(v[6], 9, "9.5f")
+    s += "".join(" " + _f(v[k], 9, "9.5f") for k in range(7, 12))
     s += "".join(_e0(v[k], 12, 4) for k in range(12, 17))
     s += "".join(_e0(v[k], 13, 5) for k in range(17, 22))
     return s

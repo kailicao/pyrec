@@ -135,7 +135,8 @@ def _underflow(x: float, h: float) -> None:
 STATUS_UNDERFLOW = 9    # _bsstep_k's status when the step size underflowed
 WHERE_MMID = 1          # _step_k's stop inside mmid
 WHERE_END = 2           # _step_k's stop at the derivative after the step
-NCF, NCI = 2, 4         # Chain's cf (RL, qatm's TL) and ci (KOUNT, KSAHA, calls since the last put, calls begun)
+NCF, NCI = 6, 4         # Chain's cf (RL, qatm's TL, QDT, QDP, QCP, DELA) and ci (KOUNT, KSAHA, calls since the last
+#                         put, calls begun)
 NBF, NBI = 5, 2         # Chain's bf (H, XSAV, the new X0, HDID, HNEXT) and bi (I, mmid's calls done)
 
 # bsstep's work arrays for its kernel (index 0 unused), kept between a stop and the resumption.
@@ -278,7 +279,7 @@ class Chain:
     which : int
         0 for qatm, 1 for qenv.
     cf : np.ndarray, shape: `(NCF,)`, dtype: ``float``
-        RL; qatm's SAVE'd TL.
+        RL; qatm's SAVE'd TL, QDT, QDP, QCP, DELA (qatm.eqsv).
     ci : np.ndarray, shape: `(NCI,)`, dtype: ``int64``
         KOUNT (KATM or KENV), KSAHA, the calls done since the last put, the calls begun (qenv.test_stop).
     bf, bi : np.ndarray, shapes: `(NBF,)`, `(NBI,)`, dtypes: ``float``, ``int64``
@@ -320,13 +321,24 @@ class Chain:
         eqstat_mod.eos_in(self.eist)
         self.gop = qenv_mod.gop_in()
         cons = families.atmosphere().kernel_args()    # OOP atmosphere: the integrands' settings (qatm.cons_in)
-        tpg = families.convection().kernel_args()     # OOP convection: the installed convection family's data
+        tpg = families.convection_args(0.0)           # OOP convection: the installed convection family's data
         # OOP eos: the EOS context is (eqstat.eos_args(), the EOS family's data, eqsaha's guess) (families.py).
         self.ctx = (families.eos_chain_args(), self.eist, qenv_mod.opac_args(), self.gop, tpg, cons, self.fxion,
                     self.r, self.out, qenv_mod.test_stop)
+        self._teffl = None                            # the convection data's TEFFL not yet set (ctx_for)
         self.cf[1] = qatm_mod.tl
+        self.cf[2:6] = qatm_mod.eqsv
         self.ci[2] = 0
         (qatm_mod if self.which == 0 else qenv_mod).get(self.out)
+
+    def ctx_for(self, teffl: float) -> tuple:
+        """The context with the convection family's data for log Teff `teffl` (families.convection_args: the spots'
+        correction reads it, Nov 20, 2026), rebuilt only when teffl changes."""
+        if teffl != self._teffl:
+            self._teffl = teffl
+            c = self.ctx
+            self.ctx = c[:4] + (families.convection_args(teffl),) + c[5:]
+        return self.ctx
 
     def close(self) -> None:
         """Write the chain's EOS and opacity state back to the modules."""
@@ -338,7 +350,7 @@ class Chain:
         last put."""
         if self.ci[2] > 0:
             if self.which == 0:
-                qatm_mod.put(self.out, lsave, float(self.cf[1]))
+                qatm_mod.put(self.out, lsave, float(self.cf[1]), self.cf[2:6])
             else:
                 qenv_mod.put(self.out, lsave)
             self.ci[2] = 0
@@ -367,7 +379,7 @@ class Chain:
         ci[1] = ksaha
         # OOP pilot: the chain for the installed families (families.py).
         stage = families.chains()._deriv_k(self.which, x0, y, dydx, b, fpl, ftl, gl, latmo, lderiv, lsv, teffl, x, z,
-                                           cf, ci, self.ctx)
+                                           cf, ci, self.ctx_for(teffl))
         if stage != STAGE_DONE:
             self._finish(stage, x0, y, dydx, b, fpl, ftl, gl, latmo, lderiv, lsave, teffl, x, z)
         self._put(lsv)
@@ -387,8 +399,8 @@ class Chain:
         step_k = families.chains()._step_k     # OOP pilot: the chain for the installed families (families.py)
         while True:
             stage, where = step_k(resume, y, dydx, nv, x0, htry, eps, yscal, err, self.which, b, fpl, ftl, gl, latmo,
-                                   lderiv, lsv, teffl, x, z, cf, ci, self.ctx, bf, self.bi, _ysav, _dysav, _yseq,
-                                   _yerr, mmid_mod.ym, mmid_mod.yn, self.sx, ratext_mod.x, ratext_mod.d,
+                                   lderiv, lsv, teffl, x, z, cf, ci, self.ctx_for(teffl), bf, self.bi, _ysav,
+                                   _dysav, _yseq, _yerr, mmid_mod.ym, mmid_mod.yn, self.sx, ratext_mod.x, ratext_mod.d,
                                    ratext_mod.fx, intpar_mod.imax, intpar_mod.nuse)
             if stage == STAGE_DONE:
                 break

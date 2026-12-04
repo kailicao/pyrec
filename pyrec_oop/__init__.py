@@ -10,6 +10,7 @@ physics : the base classes EOSBase, OpacityBase, AtmosphereBase, NetworkBase, Co
 numerics : SolverBase, TimestepBase, RezonerBase; Numerics. The defaults in solver, timestep, rezoner.
 model : Model and its step's stages; Outcome, StepFailed.
 config : Config (YAML, grid axes) and the converter from YREC's namelists.
+runner : A case run from its configuration (run), its Model and history returned.
 history : History, per-step rows and NPZ snapshots.
 grid : Grid and Calibration (stubs).
 
@@ -30,23 +31,34 @@ from pyrec_oop.physics import Physics
 from pyrec_oop.state import State
 
 
-def run(config: Config, state: State | None = None) -> Model | Grid:
-    """A Model, or a Grid when some setting is a list; not yet run.
+def run(config, output=None, *, state: State | None = None, **options) -> Model | Grid:
+    """The entry point: a case run from its configuration, or a Model (Grid) set up on a given State.
 
     Parameters
     ----------
-    config : Config
+    config : str, Path, dict, or Config
+        A YAML file, the settings as a dict, or a Config.
+    output : str or Path, optional
+        The run's folder (YREC_OUTPUT; pyrec_oop.runner.run). A State here is taken as `state`.
     state : State, optional
-        The starting model; without it, the starting model would be read as the config says
-        (to wrap pyrec starin, getyrec7, getmodel2: not yet).
+        A starting State: then a Model (or a Grid, for a configuration with axes) is returned, not yet run.
+        Without it, the case is run (pyrec_oop.runner.run: the starting model, the tables, and YREC's output
+        files as the configuration names them) and its Model returned, with the run's history.
+    **options
+        For the run (pyrec_oop.runner.run): yrec_input, yrec_start, private_start, screen, process, mode.
 
     Returns
     -------
     Model or Grid
 
     """
+    if isinstance(output, State):
+        state, output = output, None
     if state is None:
-        raise NotImplementedError('run: reading the starting model (pyrec starin, getyrec7, getmodel2)')
+        from pyrec_oop.runner import run as run_case
+        return run_case(config, output, **options)
+    if not isinstance(config, Config):
+        config = Config(config) if isinstance(config, dict) else Config.load(config)
     return Grid(config, state) if config.is_grid() else Model(config, state)
 
 

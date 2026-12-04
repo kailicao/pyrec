@@ -123,7 +123,7 @@ def bsrotmix(delts: float, hcomp: np.ndarray, iest: int, m: int, jbeg: int, nspe
                     hcompe[k, i] = hcompa[k, i]
 
     # The squared substep (Fortran line 122).
-    x[iest] = (delts / float(nseq[iest]))**2
+    x[iest] = ((delts / float(nseq[iest])) * (delts / float(nseq[iest])))
 
     if iest == 1:
         # Current results are the initial extrapolation; exit (Fortran lines 123–147).

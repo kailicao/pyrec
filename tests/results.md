@@ -2,6 +2,93 @@
 
 What has been run to test pyrec against YREC, newest first. The runs' files are in the project folder's `build/` (a cache, out of git); the scripts are in `scripts/`.
 
+## Dec 3, 2026: the speed search; pyrec at 0.90 times the Fortran's time
+
+The same computer, compilers, and libraries as the section below (a node of OSC's Cardinal cluster, 16 cores of it), and the same method: the Fortran and pyrec started together on each case, text output, a warm Numba cache, 8 pairs at once.
+
+- **What changed,** in four steps, each byte for byte: (1) `putmodel2`'s table kernel writes an exponent of three digits and goes on after a shell it cannot write, instead of sending the whole table to the slow path (the helium-burning cases); (2) pyrec's kernels are compiled without Numba's test for an index counted from the array's end (`accel.py`, `_index_as_fortran`); (3) the rotation's and the mixing's remaining plain loops are small kernels or whole-array operations (`seculr`, `eq2mod`, `checkj`, `dcoeft`, `mixgrid`, `hpoint`, `getw`, `rotmix`, `mix`, `codiff`, `crrect`, and in `pyrec_oop/` the shear limit, the mean molecular weight, and the solver's copy loops); (4) a kernel's copy inside the module of a kernel that calls it is private to that module, so that LLVM drops unused arguments, passes the rest in registers, and inlines more (`accel.py`, `_private_callees`).
+- **Tried and not kept:** kernels compiled for other CPUs, LLVM's level 2, no loop vectorizing (no gain); array arguments marked as not overlapping (no measurable gain, and unchecked for the kernels).
+- **The checks,** on the code with all four steps, an empty Numba cache: the ZAMS case, all 51 cases of YREC's test suite, and the 9 made-up cases identical to the Fortran's; pyrec's full suite with no failing test (510 passed and 17 skipped in the first pass; the five files whose recordings hold another build folder's path, run with that folder, 63 passed); ruff clean. With Numba's bounds check on (`NUMBA_BOUNDSCHECK=1`), the ZAMS case and all 51 cases ran to their ends with identical files, after step 2 alone and after all four: No kernel on these paths indexes outside its array.
+- **The ZAMS case alone,** on the node with nothing beside it: 176 s into an empty cache (compiling), then 11 s; the Fortran 21 s in its recorded run.
+
+| | Before (Dec 3, 03:18) | Steps 1 and 2 | All four steps |
+| --- | --- | --- | --- |
+| pyrec's time over the Fortran's, case by case | 1.06–2.33, median 1.41 | 0.94–2.25, median 1.25 | 0.75–1.38, median 0.91 |
+| All 49 cases together | 7,884 s against 5,726 s: 1.38 | 7,312 s against 6,044 s: 1.21 | 5,158 s against 5,738 s: 0.90 |
+
+| Case | Fortran, s | pyrec before, s | pyrec now, s | Ratio now |
+| --- | ---: | ---: | ---: | ---: |
+| `Test_solarGS98_base` | 98 | 120 | 84 | 0.86 |
+| `Test_solarGS98_yaleeos` | 39 | 60 | 39 | 1.00 |
+| `Test_solarGS98_dif` | 136 | 170 | 125 | 0.92 |
+| `Test_solarM22M_difkur` | 346 | 404 | 313 | 0.90 |
+| `Test_solarGS98_difrotmixper18p4d1p0` | 240 | 358 | 235 | 0.98 |
+| `Test_m2p0_feh+0p0_vzams150_DRIES2_TAMS` | 99 | 161 | 93 | 0.94 |
+| `Test_m0p7feh-0p75_GN93_TAHB` | 173 | 230 | 141 | 0.82 |
+| `Test_m9p0feh+0p0GS98_base_TAHB` | 627 | 793 | 502 | 0.80 |
+| `Test_m0p3feh+0p0GS98_scv_ZAMS` | 8 | 20 | 11 | 1.38 |
+
+pyrec is faster than the Fortran in 33 of the 49 cases, and every case of 20 s or more is at 1.05 or below. The ratios above 1.05 are in five cases under 12 s, where the start of a run (Python, the imports, loading the cache) weighs most. Where the time went, measured with `perf` on the same cases: Before step 4, the equation of state itself was already as fast in pyrec as in the Fortran, and the excess was in the routines that call it, each call writing every array's seven values to the stack.
+
+## Nov 20–Dec 2, 2026: YREC's test suite byte for byte on a second computer, and the speed rounds
+
+YREC at 7be4133, gfortran 13.2.0 (-O3), Python 3.12.4, Numba 0.61.2, NumPy 1.26.4, glibc 2.34 (RHEL 9), on a node of OSC's Cardinal cluster (Intel Xeon Max 9470), shared with other users' jobs, so the times are indicative; where the Fortran and pyrec are timed, the two runs of a case start together and see the same load. The runs' files and scripts are in the project folder's `build/2026-11-20_cluster/` and `build/2026-12-01_round/`.
+
+### What changed on Nov 20
+
+- **Bit for bit on this computer:** glibc 2.34's libmvec has no vector log10, so gfortran's loops with LOG10 call the scalar function here, and pyrec's do the same. Numba vectorizes loops of log, exp, and pow with Intel's SVML where it is installed, whose results differ from glibc's in the last bits: `pyrec/__init__.py` sets `NUMBA_DISABLE_INTEL_SVML=1` before Numba is imported (Numba's cache does not record the setting, so a cache filled with SVML on must be emptied).
+- **The run from YAML:** `pyrec.run(config)`.
+- **The test suite's cases,** each made byte-identical: an unguarded EXP in `liburn` and divisions by zero in the Yale EOS and SCV paths (where the Fortran gets an infinity or a NaN and goes on, pyrec reproduces its result, with a comment citing the Fortran's lines); a Fortran number written without its E (`0.94922915-297`) read back; an atmosphere table's 11-column label read as a number; the settling routines compiled, with integer powers as gfortran computes them; `omegas` unset, and the rotation paths (20 files); gfortran's `*****` for a number too wide for its I5 field; gfortran's list-directed number format in EQSTAT2's message.
+- **Speed:** starspots, neutrino losses, and the helium-burning opacity in kernels; a faster writer of the model file; the rotation routines in kernels in two rounds (GETROT's and FPFT's chains, VISCOS, and COEFFT's kernel serving rotating runs; then MIXCOM, VCIRC, SETUPV, ROTGRID, MIDMOD's loops, ROTMIX's burning, GETQUA, TRIDIA, GETGRID, and PHYSIC's first step as a chain). The three 3 M☉ giants with rotation went from 13 to 17 times the Fortran (one of them capped unfinished at over 16 times) to 1.4–1.6 times.
+
+### The checks of Dec 2 on that code
+
+- **The ZAMS case** (the guard, run before every other check): all 7 files identical.
+- **YREC's test suite:** all 51 cases identical to the Fortran's runs of Nov 20, every file the Fortran wrote (`.short` with the run folders' paths and their padding masked); the 2 cases where the Fortran itself stops stop at the same model with the same exit code and files. Nine made-up cases (namelists written to reach paths the suite does not): all identical.
+- **pyrec's full suite** on an empty Numba cache, one test file per process, 8 files at once: 506 passed and 17 skipped (the plain-Python tests) in the first pass, and 17 failed, all in four of the five files whose recordings hold the path of the build folder they were made in (`test_ts_diffusion`, `test_ts_eos`, `test_ts_heburn`, `test_ts_neutrino`, `test_ts_spots`); the five files run again with that folder: 63 passed, none failed. (Two runs of these files at once in the same folder fail on each other's files, as was seen; run alone, they pass.)
+
+### The speed rounds of Dec 2
+
+- **Where the time went** (`scripts/profile_run.py` on four cases, and a py-spy sample of a rotating case with settling): the solar model with the Yale EOS, 85 s: `envint` 31 s, `coefft` 29 s, `putmodel2` 11 s, `crrect` 5 s; a rotating case without settling (`Test_m2p0_feh+0p0_vzams150_NoJNoMix_TAMS`), 106 s: `envint` 58 s, `coefft` 15 s; a rotating case with settling (`Test_m0p8feh+0p0GS98_rotp8p0d0p1mag1e4cus_TAMS`), 166 s: `envint` 58 s, the settling's routines 45 s, and 36 s in the rotation's routines still in plain Python, none of them more than a few percent.
+- **The envelope's pulsation output:** With LPULSE (the 12 solar namelists), `envint`'s two loops ran step by step; now the pulsation file's points are kept inside the two loop kernels and written after them. `crrect`'s copy of the composition is one assignment.
+- **The model file's shell table** (`putmodel2`): A kernel, `_format60_nb`, writes format 60's lines as bytes. Each field's digits come from exact integer arithmetic (the value's 53-bit integer times a power of 5, in 64-bit limbs, shifted once with ties to even), so they equal Python's `%`-formats digit for digit; what the kernel does not cover (an infinity, a NaN, a three-digit exponent, a field too narrow) goes to the path used before. All of a model's records are written with one call. Tested against the `%`-formats and the present helpers on 300,000 values in each of the four field formats (random ones, exact ties, and both sides of each power of ten) and on whole tables, row by row (`tests/test_output_util.py`, `test_format60_kernel`).
+- **Settling:** `microdiff_etm`'s body as a kernel compiled from the same source, `microdiff_setup`'s two loops over the shells as a kernel (libmvec's exp on the pairs, as gfortran's code), and `microdiff`'s copy loops as slice assignments.
+- **Rotation's plain loops** that only copy or evaluate one expression per shell, on whole arrays, the same operations in the same order: in `midmod`, `getw`, `codiff` (LCODM off), and `checkc` (whose scan for an abundance outside [0, 1] is skipped by one test where there is none).
+- **`vcirc`'s kernel where IMU = 3** (Dec 3): The meridional circulation's routine had stayed plain Python where IMU = 3, since its CC is then a division by TKHS = 0; the kernel gives the same infinity or NaN as NumPy's values do, so it now serves these cases too (the five 2 M☉ cases with rotation, byte-identical).
+- **The cold start, tried and not kept:** Filling Numba's cache in parallel from a warm cache's recorded signatures works (213 signatures, none failed) but took 98.6 s with 8 workers against about 76 s in one process, since the generated chains are one nested tree that every worker compiles again.
+
+### The checks on the final code (Dec 3, an empty Numba cache)
+
+Run twice: on the code before `vcirc`'s change, and again on the code with it, with the same counts both times.
+
+- **The ZAMS case:** all 7 files identical.
+- **YREC's test suite:** all 51 cases identical to the Fortran's runs, and the 9 made-up cases.
+- **pyrec's full suite,** one test file per process, 8 files at once: 507 passed and 17 skipped in the first pass, and the five files whose recordings hold another build folder's path, run with that folder: 63 passed, none failed. No test fails.
+- **ruff:** clean on the whole repository.
+
+### The speed table, before and after the speed rounds of Dec 2
+
+The 49 cases of YREC's test suite that the Fortran finishes, each timed with the Fortran and pyrec (text output, a warm Numba cache) started together, 4 pairs at once on 8 cores; every output file identical in every run. Seconds are whole seconds as the runs report them, so a short case's ratio is coarse.
+
+| | Before (Dec 2, 23:52) | After (Dec 3, 03:18) |
+| --- | --- | --- |
+| pyrec's time over the Fortran's, case by case | 1.24–2.50, median 1.58 | 1.06–2.33, median 1.41 |
+| All 49 cases together | 9,038 s against 5,723 s: 1.58 | 7,884 s against 5,726 s: 1.38 |
+
+| Case | Fortran, s | pyrec before, s | pyrec after, s | Ratio after |
+| --- | ---: | ---: | ---: | ---: |
+| `Test_solarGS98_base` | 98 | 150 | 120 | 1.22 |
+| `Test_solarGS98_yaleeos` | 39 | 85 | 60 | 1.54 |
+| `Test_solarGS98_dif` | 137 | 222 | 170 | 1.24 |
+| `Test_solarM22M_difkur` | 342 | 513 | 404 | 1.18 |
+| `Test_solarGS98_difrotmixper18p4d1p0` | 238 | 444 | 358 | 1.50 |
+| `Test_m0p8feh+0p0GS98_rotp8p0d0p1mag1e4std_TAMS` | 86 | 171 | 139 | 1.62 |
+| `Test_m2p0_feh+0p0_vzams150_DRIES2_TAMS` | 99 | 223 | 161 | 1.63 |
+| `Test_3Msolar_GS_rot_gray_OPALSCV_SF2_GS98_OP_CF10_RGp2diffrotI0` | 422 | 693 | 655 | 1.55 |
+| `Test_m9p0feh+0p0GS98_base_TAHB` | 628 | 827 | 793 | 1.26 |
+
+The Fortran's seconds are those of the run beside the final code (they differ from the earlier run's by up to 3 s). The largest ratios left: the three shortest cases (`Test_m0p3feh+0p0GS98_yaleeos_ZAMS`, 7 s against 3 s; `Test_m0p3feh+0p0GS98_scv_ZAMS`, 20 s against 9 s; `Test_m0p3feh+0p0GS98_allard_ZAMS`, 9 s against 5 s); every other case is at 1.63 or below. A profile of the first, 7.0 s under the profiler: Importing and loading the cache take 1.3 s, `envint` 2.3 s, and `coefft` 1.1 s. Before `vcirc`'s change, `Test_m2p0_feh+0p0_vzams150_DRIES2_TAMS` was at 2.04 (202 s), with about 49 s in `vcirc` as plain Python by a py-spy sample; it is now at 1.63 (161 s), and the other four 2 M☉ cases with rotation at 1.36 to 1.53. The cold start, into an empty cache, adds about 76 s of compiling to a run.
+
 ## Nov 19, 2026: inputs and outputs switched apart, and input files opened read-only
 
 YREC at 7be4133, gfortran 13.3.0 (-O3), Numba 0.68.1, on the same machine, shared with other jobs (two runs at once, 1-minute load 0.8–2.5).

@@ -1,8 +1,18 @@
 """Python version of ccoeft.f (YREC 7be4133): the implicit tridiagonal
-system for one step of composition mixing on the even grid."""
+system for one step of composition mixing on the even grid.
 
-from pyrec import tridi_mod
+Functions
+---------
+ccoeft : The routine, on tridi_mod's arrays.
+ccoeft_core : Its loops, the arrays a, b, c, d as arguments, so that the same source compiles as `_ccoeft_nb` (called
+    from mixcom's kernel; Nov 20, 2026).
+
+"""
+
 import numpy as np
+
+from pyrec import accel
+from pyrec import tridi_mod
 
 
 def ccoeft(cod: np.ndarray, dr: float, dt: float, ecomp: np.ndarray, em: np.ndarray, ntot: int) -> None:
@@ -20,10 +30,16 @@ def ccoeft(cod: np.ndarray, dr: float, dt: float, ecomp: np.ndarray, em: np.ndar
 
     """
 
-    a = tridi_mod.a
-    b = tridi_mod.b
-    c = tridi_mod.c
-    d = tridi_mod.d
+    ccoeft_core(cod, dr, dt, ecomp, em, ntot, tridi_mod.a, tridi_mod.b, tridi_mod.c, tridi_mod.d)
+
+
+def ccoeft_core(cod: np.ndarray, dr: float, dt: float, ecomp: np.ndarray, em: np.ndarray, ntot: int, a: np.ndarray,
+                b: np.ndarray, c: np.ndarray, d: np.ndarray) -> None:
+    """CCOEFT's loops, as ccoeft, with tridi_mod's a, b, c, d as arguments.
+
+    Translates: ccoeft.f#CCOEFT (7be4133)
+
+    """
 
     # The composition at the start of the step (Fortran lines 58–60).
     for i in range(1, ntot + 1):
@@ -48,3 +64,6 @@ def ccoeft(cod: np.ndarray, dr: float, dt: float, ecomp: np.ndarray, em: np.ndar
     a[ntot] = -fact * cod[ntot]
     b[ntot] = 1.0 + fact * cod[ntot]
     c[ntot] = 0.0
+
+
+_ccoeft_nb = accel.njit(ccoeft_core)

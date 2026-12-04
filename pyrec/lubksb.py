@@ -1,6 +1,15 @@
-"""Python version of lubksb.f (YREC development, 7be4133)."""
+"""Python version of lubksb.f (YREC development, 7be4133).
+
+Functions
+---------
+lubksb : The routine (LUBKSB); with Numba, compiled as `_lubksb_nb`, which thdiff.py's kernel calls (Nov 20,
+    2026).
+
+"""
 
 import numpy as np
+
+from pyrec import accel
 
 
 def lubksb(a: np.ndarray, n: int, np_: int, indx: np.ndarray, b: np.ndarray) -> None:
@@ -48,3 +57,6 @@ def lubksb(a: np.ndarray, n: int, np_: int, indx: np.ndarray, b: np.ndarray) -> 
             for j in range(i + 1, n + 1):  # loop 13
                 sum_ = sum_ - a[i, j] * b[j]
         b[i] = sum_ / a[i, i]
+
+
+_lubksb_nb = accel.njit(lubksb)

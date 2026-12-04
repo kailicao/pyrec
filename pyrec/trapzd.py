@@ -1,6 +1,8 @@
 """Python version of trapzd.f (YREC 7be4133): one refinement of the
 trapezoidal rule for FPFT's integral between two shells."""
 
+from pyrec import accel
+
 # The Fortran's SAVEd local: the number of intervals of the next refinement.
 it = 0
 
@@ -25,8 +27,21 @@ def trapzd(b1: float, b2: float, s: float, n: int, rho: float, rhop: float, sm: 
     """
 
     global it
+    s, q, it = trapzd_core(b1, b2, s, n, rho, rhop, sm, smp, w2, w2p, eta22, eta22p, q, qp, it)
+    return s, q
+
+
+def trapzd_core(b1: float, b2: float, s: float, n: int, rho: float, rhop: float, sm: float, smp: float, w2: float,
+                w2p: float, eta22: float, eta22p: float, q: float, qp: float, it: int) -> tuple[float, float, int]:
+    """TRAPZD, as trapzd, with its SAVE'd IT passed in and returned, so that the same source compiles as a kernel
+    (`_trapzd_nb`, called from FPFT's kernel). Returns (s, q, it).
+
+    Translates: trapzd.f#TRAPZD (7be4133)
+
+    """
+
     r0 = b2
-    r03 = r0**3
+    r03 = (r0 * r0 * r0)
 
     if n == 1:
         # The first call: the integrand at the outer shell and the
@@ -43,15 +58,15 @@ def trapzd(b1: float, b2: float, s: float, n: int, rho: float, rhop: float, sm: 
         y = b1 + 0.5 * delta
         total = 0.0                      # SUM
         drho = (rho - rhop) / dr
-        dm = (sm - smp) / (b2**2 - b1**2)
+        dm = (sm - smp) / ((b2 * b2) - (b1 * b1))
         deta2 = (eta22 - eta22p) / dr
         dw2 = (w2 - w2p) / dr
         for j in range(1, it + 1):      # loop 10
-            r03t = y**3
+            r03t = (y * y * y)
             # Suspected bug (see the page): rho, w2 and eta2 are interpolated
             # at b1 + delta for every midpoint; only m uses y.
             rhot = rhop + drho * delta
-            smt = smp + dm * (y**2 - b1**2)
+            smt = smp + dm * ((y * y) - (b1 * b1))
             w2t = w2p + dw2 * delta
             eta22t = eta22p + deta2 * delta
             q0 = (rhot * w2t * r03t * (3.0 + eta22t) / (smt * eta22t)) * r03t * y
@@ -59,4 +74,7 @@ def trapzd(b1: float, b2: float, s: float, n: int, rho: float, rhop: float, sm: 
             y = y + delta
         s = 0.5 * (s + delta * total)
         it = it * 2
-    return s, q
+    return s, q, it
+
+
+_trapzd_nb = accel.njit(trapzd_core)

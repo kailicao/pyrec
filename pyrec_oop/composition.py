@@ -18,6 +18,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from pyrec import accel
+
 # physic.f's DATA ATOMWT (index 0 unused): H, 4He, the metals (as 12C), 3He.
 ATOMIC_WEIGHT = np.array([0.0, 1.007825, 4.002603, 12.0, 3.01603])
 
@@ -52,9 +54,16 @@ def mean_molecular_weight(composition: np.ndarray, n_shells: int, x_env: float, 
         `out`.
 
     """
-    w = ATOMIC_WEIGHT
-    h = composition
-    mu = np.zeros(h.shape[1]) if out is None else out
+    mu = np.zeros(composition.shape[1]) if out is None else out
+    loop = _mu_loop_nb if accel.USE_NUMBA else _mu_loop
+    loop(composition, n_shells, x_env, y_env, z_env, he3_env, inverse_mu_ion_env, mu, ATOMIC_WEIGHT)
+    return mu
+
+
+def _mu_loop(h: np.ndarray, n_shells: int, x_env: float, y_env: float, z_env: float, he3_env: float,
+             inverse_mu_ion_env: float, mu: np.ndarray, w: np.ndarray) -> None:
+    """mean_molecular_weight's loop over the shells (physic.f lines 120–132), with the composition as `h` and the
+    atomic weights as `w`; compiled as `_mu_loop_nb`."""
     for im in range(1, n_shells + 1):
         dfx1 = h[1, im] - x_env
         dfx2 = h[2, im] - y_env
@@ -68,4 +77,7 @@ def mean_molecular_weight(composition: np.ndarray, n_shells: int, x_env: float, 
                 + 0.5 * h[3, im])
         emu2 = 1.0 / temp
         mu[im] = amu2 * emu2 / (amu2 + emu2)
-    return mu
+
+
+# The loop's kernel (accel.py): the same statements, compiled.
+_mu_loop_nb = accel.njit(_mu_loop)

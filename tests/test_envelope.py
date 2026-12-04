@@ -256,6 +256,18 @@ class Sandbox(rc.Sandbox):
         os.symlink(FIRST, os.path.join(self.dir, f"fort.{IFIRST}"))
         return r
 
+    def __exit__(self, *exc):
+        """The base class's exit, then the two units closed on the f2py side: a routine whose extension has no
+        iounits_mod (getmodel2) opens fort.<unit> implicitly, with ACTION='READWRITE' where the file is writable, and
+        the base class does not know to close it; a later replay's OPEN(..., ACTION='READ') of the same file on that
+        unit (shim.f's F2PY_OPEN_OLD) then stops the process ("Cannot change ACTION parameter in OPEN statement"; the
+        cluster's clone of Nov 20, 2026, whose start models are writable). libgfortran's units are the process's,
+        shared by every extension."""
+        r = super().__exit__(*exc)
+        if self.ext is not None:
+            for u in (unit_condopacp(), IFIRST): self.ext.f2py_close(u)
+        return r
+
 
 rc.Sandbox = Sandbox
 

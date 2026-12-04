@@ -70,9 +70,22 @@ B=${BUILD:-$(cd "$(dirname "$0")/../.." && pwd)/build}
 O=${2:-$B/f2py/obj}
 [ -f "$Y/src/$F.f" ] || { echo "no $Y/src/$F.f" >&2; exit 9; }
 if [ ! -f "$O/libyrec.a" ]; then
-  mkdir -p "$O" && cp -r "$Y/src/." "$O/"
-  (cd "$O" && make -j4 REPO_HASH=$(git -C "$Y" rev-parse --short HEAD) GNU_REL_FFLAGS="-O3 -fPIC" > make.log 2>&1 \
-     && ar rcs libyrec.a $(ls *.o | grep -v '^main\.o$'))
+  # The objects are built in a fresh folder from real copies of the sources (cp -L: a source given as a link, as in
+  # record_calls.py's parse trees, is copied as its content), then moved into OBJDIR, whose links (left by an older
+  # build) are removed first and whose files are replaced, never written in place: no copy can write through a link
+  # into the clone (Nov 20, 2026: a copy onto such links had added USE lines to four of the clone's files).
+  [ -L "$O" ] && { echo "build_f2py.sh: $O is a link; refused (the objects' folder must be a real folder)" >&2; exit 9; }
+  RY=$(realpath "$Y"); RO=$(realpath -m "$O")
+  case "$RO/" in "$RY"/*) echo "build_f2py.sh: $O lies inside the clone $Y; refused" >&2; exit 9 ;; esac
+  mkdir -p "$(dirname "$O")"
+  T=$(mktemp -d "$(dirname "$O")/obj-build.XXXXXX")
+  cp -rL "$Y/src/." "$T/"
+  (cd "$T" && make -j4 REPO_HASH=$(git -C "$Y" rev-parse --short HEAD) GNU_REL_FFLAGS="-O3 -fPIC" > make.log 2>&1 \
+     && ar rcs libyrec.a $(ls *.o | grep -v '^main\.o$')) || { echo "build_f2py.sh: make failed ($T/make.log)" >&2; exit 1; }
+  mkdir -p "$O"
+  find "$O" -type l -delete
+  cp -r --remove-destination "$T/." "$O/"
+  rm -rf "$T"
 fi
 W=$B/f2py/$F
 mkdir -p "$W" && cd "$W"
@@ -93,7 +106,11 @@ files = [stem] + sorted(mods - {stem})
 # closes the signature's python module early ("All blocks must be python module blocks but got 'module'"): in these
 # copies only, it is renamed (a local is not in the signature; the compiled code is the clone's).
 def parse_copy(t): return re.sub(r"^([ 0-9]{5} [ \t]*)END([ \t]*=(?!=))", r"\1END_F2PY\2", t, flags=re.M | re.I)
-for f in files: open(f"{f}.f", "w").write("!    -*- fix -*-\n" + parse_copy(text(f)))
+import os
+def write_new(path, content):                     # never through a link (a link is replaced by a file)
+    if os.path.islink(path): os.unlink(path)
+    open(path, "w").write(content)
+for f in files: write_new(f"{f}.f", "!    -*- fix -*-\n" + parse_copy(text(f)))
 subprocess.run(["f2py", "-m", "orig", "-h", "orig.pyf", f"{stem}.f", "--overwrite-signature"], check=True,
                capture_output=True)
 pyf = open("orig.pyf").read()
@@ -162,6 +179,10 @@ s = s.split("\n"); out, args = [], None
 for l in s:
     m = re.match(r"\s*(?:\w[\w*]*\s+)?(subroutine|function) (\w+)\((.*?)\)", l)
     if m: args = {a.strip() for a in m.group(3).split(",")} - {"alt"}
+    if m and m.group(2).endswith("_bn"):
+        # f2py renames a routine whose name it reserves (shape.f's SHAPE to shape_bn) and would call the Fortran
+        # symbol shape_bn_, which does not exist: fortranname keeps the Python name and calls SHAPE (Nov 20, 2026).
+        out.append(l); out.append(" " * (len(l) - len(l.lstrip()) + 4) + "fortranname " + m.group(2)[:-3]); continue
     elif re.match(r"\s*end (subroutine|function)", l): args = None
     elif args is not None and "::" in l and "intent(" not in l:
         n = l.split("::")[1].strip().split("=")[0].strip()
@@ -205,6 +226,7 @@ for e in need:
     mods = {m.lower() for m in re.findall(r"^ {6}\s*USE\s+(\w+)", text, re.M | re.I)}
     files = []
     for g in [os.path.basename(f)[:-2]] + sorted(mods):
+        if os.path.islink(f"callbacks/{g}.f"): os.unlink(f"callbacks/{g}.f")     # never through a link
         open(f"callbacks/{g}.f", "w").write("!    -*- fix -*-\n" + open(f"{src}/{g}.f", errors="replace").read())
         files.append(f"{g}.f")
     subprocess.run(["f2py", "-m", "cb", "-h", "cb.pyf", *files, "--overwrite-signature"], check=True,

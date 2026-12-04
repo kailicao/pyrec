@@ -244,8 +244,8 @@ OUT = ("ep", "et", "es", "er", "ed", "evel", "ebeta", "edel1", "edel2", "edel3",
 
 def kernel_ok() -> bool:
     """Whether the chain's kernels serve the run's settings: the installed EOS's and convection's `serves`
-    (families.chains_serve; the defaults': no numerical EOS derivatives, LNUMDERIV, and no spots, SPOTF, which
-    tpgrad's kernel leaves to the plain code)."""
+    (families.chains_serve; the defaults': no numerical EOS derivatives, LNUMDERIV; the spots, SPOTF, are in tpgrad's
+    kernel since Nov 20, 2026)."""
     return families.chains_serve()
 
 
@@ -266,7 +266,7 @@ def opac_args() -> tuple:
     tgr = llot95a_mod.tgr
     return (nml.tmolmin, nml.tmolmax, nml.lalex06, a.ze, a.xe, comp_mod.zenv, nml.optol, newopac_mod.l2z,
             nml.lopal95, tgr[1], tgr[getopal95_mod.NUMT], acdpth_mod.ladon and acdpth_mod.lacout, llot95_mod.ztab,
-            nml.lcondopacp and cm.krun != 12345, nml.lcondopacp)
+            nml.lcondopacp and cm.krun != 12345, nml.lcondopacp, nml.lpurez)
 
 
 _ga = np.zeros(2, dtype=np.int64)        # getopac's kernel: alot06_mod's IT and ID
@@ -336,18 +336,19 @@ def _opac_ok(tl: float, x: float, z: float, op: tuple) -> bool:
     """getopac.fast_path (with getopal95's) on opac_args()'s values: whether getopac's kernel serves the point. It
     does not depend on DL, so it is checked before the EOS."""
     (tmolmin, tmolmax, lalex06, ze, xe, zenvo, optol, l2z, lopal95, tgr1, tgrn, ladonacout, ztab, nocond,
-     lcondopacp) = op
+     lcondopacp, lpurez) = op
     lgotatm = tl <= tmolmax
     if lgotatm and (not lalex06 or abs(z - ze) > 1.0e-8 or abs(x - xe) > 1.0e-8):
         return False
     if not (tl < tmolmin and lgotatm):
         if z > 0.1 and tl > 7.0:
-            return False
-        if z > 0.12 or (abs(z - zenvo) > optol and not l2z and not lopal95):
+            if not lpurez:                  # the helium-burning path in getopac's kernel since Nov 20, 2026
+                return False
+        elif z > 0.12 or (abs(z - zenvo) > optol and not l2z and not lopal95):
             return False
         if not lopal95:
             return False
-        if tl < tgr1 or tl > tgrn or ladonacout or abs(z - ztab) / max(ztab, 1.0e-6) > 1.0e-4:
+        if tl < tgr1 or tl > tgrn or ladonacout:     # the 4D path (Z off ztab) in the kernel since Nov 20, 2026
             return False
     if nocond:
         return False
@@ -378,7 +379,7 @@ def _qenv_k(x0: float, y: np.ndarray, dydx: np.ndarray, b: float, fpl: float, ft
     lsave : bool
         LSAVE or LPUMOD: whether the point is saved (the slots after the 16th).
     cf : np.ndarray, shape: `(NCF,)`, dtype: ``float``
-        RL, set to y[3] (and qatm's TL, not used here).
+        RL, set to y[3] (and qatm's SAVE'd values, not used here).
     ci : np.ndarray, shape: `(NCI,)`, dtype: ``int64``
         KENV (incremented), KSAHA (set), the calls done since the last put (incremented), the calls begun
         (incremented; test_stop).
@@ -410,7 +411,9 @@ def _qenv_k(x0: float, y: np.ndarray, dydx: np.ndarray, b: float, fpl: float, ft
     fxion[1] = 0.0
     fxion[2] = 0.0
     fxion[3] = 0.0
-    if _eqstat_k(tl, pl, x, z, fxion, lderiv, latmo, ci[1], ea, eist, r):
+    # QDT, QDP, QCP, DELA passed in as zero: ENVINT calls QENV with LATMO false, so EQSAHA sets all four (QENV's
+    # SAVE'd values do not reach its results).
+    if _eqstat_k(tl, pl, x, z, fxion, lderiv, latmo, ci[1], 0.0, 0.0, 0.0, 0.0, ea, eist, r):
         return STAGE_EOS
     if forced and ts[1] == STAGE_EOS:
         _eqstat_forced(ea, eist)

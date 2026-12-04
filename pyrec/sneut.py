@@ -2,10 +2,52 @@
 energy-loss rate from the fits of Itoh et al. (1996, ApJS 102, 411), with
 its derivatives."""
 
-from math import cos, exp, log10, sin, sqrt
+import ctypes
+import ctypes.util
+import math
+import types
+from math import exp, log10, sqrt
 
-from pyrec.ifermi12 import ifermi12
-from pyrec.zfermim12 import zfermim12
+from pyrec import accel
+from pyrec.ifermi12 import _ifermi12_nb, ifermi12
+from pyrec.zfermim12 import _zfermim12_nb, zfermim12
+
+
+def _load_sincos():
+    """glibc's sincos through ctypes, or None."""
+    try:
+        f = ctypes.CDLL(ctypes.util.find_library("m") or "libm.so.6").sincos
+    except (OSError, AttributeError):
+        return None
+    f.argtypes = [ctypes.c_double, ctypes.POINTER(ctypes.c_double), ctypes.POINTER(ctypes.c_double)]
+    f.restype = None
+    return f
+
+
+# gfortran -O3 computes each SIN and COS of the same argument in this file with one call of glibc's sincos (sneut.o
+# calls sincos, and neither sin nor cos), whose results can differ from sin's and cos's in the last bit (242 of
+# 200,000 random arguments in [-20, 20] on glibc 2.34). sin and cos here are sincos's two results, so that the file
+# agrees with the Fortran to the last bit (Nov 20, 2026; the 3 Msun ZAHB test case first differed by cos4 below).
+_sincos = _load_sincos()
+_s, _c = ctypes.c_double(), ctypes.c_double()
+
+
+def sin(x: float) -> float:
+    """SIN as gfortran's code computes it here: the sine of glibc's sincos."""
+    if _sincos is None:
+        return math.sin(x)
+    _sincos(x, ctypes.byref(_s), ctypes.byref(_c))
+    return _s.value
+
+
+def cos(x: float) -> float:
+    """COS as gfortran's code computes it here: the cosine of glibc's sincos."""
+    if _sincos is None:
+        return math.cos(x)
+    _sincos(x, ctypes.byref(_s), ctypes.byref(_c))
+    return _c.value
+
+
 
 # The Fortran SAVEs all its locals, but each is set before it is read, so
 # no state is kept between calls here.
@@ -356,7 +398,8 @@ def sneut(temp: float, den: float, abar: float, zbar: float, snu: float, dsnudt:
         a2 = -1.25 - 4.5*0.35*cos(4.5*xnum)
 
         # Fortran lines 475–476.
-        b1 = 0.3 * exp(-1.0*(4.5*xnum + 0.9)**2)
+        # (...)**2 as gfortran computes it, a product (pow can differ in the last bit).
+        b1 = 0.3 * exp(-1.0*((4.5*xnum + 0.9)*(4.5*xnum + 0.9)))
         b2 = -b1*2.0*(4.5*xnum + 0.9)*4.5
 
         # Fortran lines 479–490.
@@ -375,7 +418,7 @@ def sneut(temp: float, den: float, abar: float, zbar: float, snu: float, dsnudt:
         # Fortran lines 493–495.
         d = 0.57 - 0.25*xnum
         a3 = c/d
-        c00 = exp(-1.0*a3**2)
+        c00 = exp(-1.0*(a3*a3))   # A3**2, a product as in gfortran's code
 
         # Fortran lines 498–502.
         f1 = -c00*2.0*a3/d
@@ -1099,7 +1142,13 @@ def sneut(temp: float, den: float, abar: float, zbar: float, snu: float, dsnudt:
         a2 = 1.0/bigj
 
         # Fortran lines 1294–1298.
-        sreco = tfac6 * 2.649e-18 * ye * zbar**13 * den * bigj*a1
+        # ZBAR**13 as gfortran's powi expands it (x2 = x*x, x3 = x2*x, x5 = x3*x2, x10 = x5*x5, x13 = x3*x10),
+        # not pow, which can differ in the last bit.
+        zb2 = zbar*zbar
+        zb3 = zb2*zbar
+        zb5 = zb3*zb2
+        zb13 = zb3*(zb5*zb5)
+        sreco = tfac6 * 2.649e-18 * ye * zb13 * den * bigj*a1
         srecodt = sreco*(bigjdt*a2 - z*(zetadt + nudt)*a1)
         srecodd = sreco*(1.0*deni + bigjdd*a2 - z*(zetadd + nudd)*a1)
         srecoda = sreco*(-1.0*abari + bigjda*a2 - z*(zetada+nuda)*a1)
@@ -1150,3 +1199,13 @@ def sneut(temp: float, den: float, abar: float, zbar: float, snu: float, dsnudt:
 
     # Fortran line 1354.
     return snu, dsnudt, dsnudd, dsnuda, dsnudz
+
+
+# The kernel (Nov 20, 2026): sneut's own body compiled, with ifermi12 and zfermim12 bound to their kernels and sin and
+# cos to math's (a copy of the function whose globals name them; the plain sneut keeps its own). LLVM, as gfortran,
+# computes each SIN and COS of one argument with a single call of glibc's sincos (checked in the kernel's assembly:
+# sincos only, no sin or cos), so the kernel needs no ctypes. The module's lower-case constants (pi, oneth, ...) are
+# fixed DATA, never rebound, so compiling them in is safe.
+_sneut_nb = accel.njit(types.FunctionType(sneut.__code__, {**sneut.__globals__, "ifermi12": _ifermi12_nb,
+                                                           "zfermim12": _zfermim12_nb, "sin": math.sin,
+                                                           "cos": math.cos}, "sneut"), _nrt=False)

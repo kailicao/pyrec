@@ -57,7 +57,7 @@ class Network(NetworkBase):
 
     Its settings and tables live in pyrec's modules (nmlpar_mod, cross_mod, constants_mod), which pyrec's setup
     fills; kernel_args() reads them into engeb.EngebData with the saved scalars (see the module's docstring).
-    `point` is engeb's kernel, `serves` its path test (not above TCUT(5)); `plain` is pyrec's engeb.
+    `point` is engeb's kernel, `serves` its path test (always True since Nov 20, 2026); `plain` is pyrec's engeb.
 
     """
 
@@ -73,7 +73,7 @@ class Network(NetworkBase):
     def point(log_density, log_temperature, composition, shell, rates, data):
         """engeb's kernel (pyrec.engeb._engeb_nb, unchanged) on the family's data, the mass fractions read from
         composition[:, shell] (`species`), SUM1 and BE7MASSFRACTION passed in as 0 (as every caller of engeb does):
-        the 11 results and status (1 above TCUT(5): then `plain`)."""
+        the 11 results and status (always 0: the neutrino losses above TCUT(5) are in the kernel, Nov 20, 2026)."""
         d = data
         c = composition
         j = shell
@@ -83,13 +83,14 @@ class Network(NetworkBase):
                          rates[10], rates[11], rates[12], rates[13], rates[14], 0.0, d.xfrac, d.rate, d.dratro,
                          d.dratt, d.utot, d.dscr, d.dsct, d.dg, d.eg, d.ssv, d.flux, d.tcut, d.weakscreening,
                          d.sstandard, d.lsnu, d.qs0e, d.qqs0ee, d.fo16, d.fc12, d.jcz, d.taucz, d.cln, d.cc13, d.cc23,
-                         d.cavog)
+                         d.cavog, d.lnulos1)
 
     @staticmethod
     @accel.njit(inline="always", _nrt=False)
     def serves(log_temperature, data):
-        """Whether `point` serves a point at log T: not above TCUT(5) (engeb's neutrino losses are plain code)."""
-        return not (log_temperature > data.tcut[5])
+        """Whether `point` serves a point at log T: always (engeb's kernel computes the neutrino losses above TCUT(5)
+        since Nov 20, 2026)."""
+        return True
 
     def kernel_args(self, saved: np.ndarray | None = None) -> EngebData:
         """engeb's kernel arguments as EngebData. saved: State.network_saved (shape (18,)), the saved scalars'

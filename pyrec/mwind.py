@@ -94,13 +94,13 @@ def mwind(bl: float, delts: float, hsbot: float, hstop: float, jstart: int, jend
 
     # Centrifugal reduction term (Matt et al. 2012, ApJ 754, L26),
     # relative to the Sun. C_2 = 0.0506 (Fortran lines 137–141).
-    fsun = (0.5 * nml.pmmsolw ** 2 * c.crsun ** 3
+    fsun = (0.5 * (nml.pmmsolw * nml.pmmsolw) * (c.crsun * c.crsun * c.crsun)
             / math.exp(c.cln * c.cgl) / c.cmsun)
     # Radius:
     rl = 0.5 * (bl + c.clsunl - c.c4pil - c.csigl - 4.0 * teffl)
-    fcorr = (0.5 * omegas ** 2 * math.exp(c.cln * (3.0 * rl - c.cgl))
+    fcorr = (0.5 * (omegas * omegas) * math.exp(c.cln * (3.0 * rl - c.cgl))
              / smass / c.cmsun)
-    fcen = ((c.c_2 ** 2 + fsun) / (c.c_2 ** 2 + fcorr)) ** nml.excen
+    fcen = (((c.c_2 * c.c_2) + fsun) / ((c.c_2 * c.c_2) + fcorr)) ** nml.excen
 
     # First guess of the change in Omega; if it exceeds Omega, use
     # several smaller steps so that Omega stays positive (Fortran lines
@@ -128,9 +128,9 @@ def mwind(bl: float, delts: float, hsbot: float, hstop: float, jstart: int, jend
             else:
                 wnow = w
             k = k + 1
-            fcorr = (0.5 * w ** 2 * math.exp(c.cln * (3.0 * rl - c.cgl))
+            fcorr = (0.5 * (w * w) * math.exp(c.cln * (3.0 * rl - c.cgl))
                      / smass / c.cmsun)
-            fcen = ((c.c_2 ** 2 + fsun) / (c.c_2 ** 2 + fcorr)) ** nml.excen
+            fcen = (((c.c_2 * c.c_2) + fsun) / ((c.c_2 * c.c_2) + fcorr)) ** nml.excen
             # Suspected bug (see the page): WNEW is the namelist input in
             # nmlpar_mod, overwritten here.
             nml.wnew = (ws - (dt / hicz) * nml.constfactor * structfactor

@@ -1,16 +1,27 @@
 """Python version of setupv.f (YREC 7be4133): the structural factors at
 the shell interfaces that the rotational-mixing criteria and circulation
-velocities need, computed once per rotational-mixing step."""
+velocities need, computed once per rotational-mixing step.
+
+Functions
+---------
+setupv : The routine: setupv_core on the modules, compiled with Numba (accel.USE_NUMBA) without LDIFAD, plain
+    otherwise.
+setupv_core : Its loops, the modules as arguments, so that the same source compiles as `_setupv_nb` (Nov 20, 2026).
+
+"""
 
 import math
+from collections import namedtuple
 
 import numpy as np
 
+from pyrec import accel
 from pyrec import constants_mod
 from pyrec import difad3_mod
 from pyrec import dimensions_mod
 from pyrec import egridder_mod
 from pyrec import intvar_mod
+from pyrec import libmvec
 from pyrec import mdphy_mod
 from pyrec import nmlpar_mod
 from pyrec import oldrot2_mod
@@ -58,18 +69,25 @@ def _interp(y: np.ndarray, faci: np.ndarray, i: int, j: int) -> float:
 
 
 def _interface_values(i: int, j: int, hd: np.ndarray, hg: np.ndarray, hl: np.ndarray, hp: np.ndarray,
-                      hs1: np.ndarray, ht: np.ndarray, faci: np.ndarray) -> None:
+                      hs1: np.ndarray, ht: np.ndarray, faci: np.ndarray, vec: bool, c, iv, md, opm: np.ndarray,
+                      cpmi: np.ndarray) -> None:
     """The physical variables at interface i, from shells j .. j+3 (the
     Fortran repeats this block three times: first, last and inner
     interfaces, lines 141–166, 191–216 and 247–282). P, T and rho are
-    interpolated in the log."""
+    interpolated in the log: with libmvec's EXP where vec (the vector
+    lanes of the vectorized loop DO 30), the scalar one otherwise (its odd
+    last iteration, and the two end interfaces). c, iv, md: constants_mod,
+    intvar_mod, mdphy_mod (or namedtuples of their fields, in the kernel);
+    opm, cpmi: setupv's SAVE'd arrays."""
 
-    c = constants_mod
-    iv = intvar_mod
-    md = mdphy_mod
-    iv.pm[i] = math.exp(c.cln*_interp(hp, faci, i, j))
-    iv.tm[i] = math.exp(c.cln*_interp(ht, faci, i, j))
-    iv.dm[i] = math.exp(c.cln*_interp(hd, faci, i, j))
+    if vec:
+        iv.pm[i] = _vexp(c.cln*_interp(hp, faci, i, j))
+        iv.tm[i] = _vexp(c.cln*_interp(ht, faci, i, j))
+        iv.dm[i] = _vexp(c.cln*_interp(hd, faci, i, j))
+    else:
+        iv.pm[i] = math.exp(c.cln*_interp(hp, faci, i, j))
+        iv.tm[i] = math.exp(c.cln*_interp(ht, faci, i, j))
+        iv.dm[i] = math.exp(c.cln*_interp(hd, faci, i, j))
     # del (radiative) is interpolated; del is set to min(dela, delr) later.
     iv.delmi[i] = _interp(md.delrm, faci, i, j)
     iv.delami[i] = _interp(md.delam, faci, i, j)
@@ -105,19 +123,36 @@ def setupv(hd: np.ndarray, hg: np.ndarray, hl: np.ndarray, hp: np.ndarray, hr: n
 
     """
 
-    c = constants_mod
-    iv = intvar_mod
-    md = mdphy_mod
-    vf = vfact_mod
-    tk = taukh_mod
-    o2 = oldrot2_mod
-    da = difad3_mod
-    rd = rotder_mod
-    eg = egridder_mod
+    if accel.USE_NUMBA and not nmlpar_mod.ldifad:
+        _setupv_nb(hd, hg, hl, hp, hr, hs1, ht, imin, imax, m, hru, qwrmax, faci, *_groups_nb(), cpmi, opm)
+    else:
+        setupv_core(hd, hg, hl, hp, hr, hs1, ht, imin, imax, m, hru, qwrmax, faci, nmlpar_mod, constants_mod,
+                    intvar_mod, mdphy_mod, vfact_mod, taukh_mod, oldrot2_mod, difad3_mod, rotder_mod, egridder_mod,
+                    cpmi, opm)
+
+
+def setupv_core(hd: np.ndarray, hg: np.ndarray, hl: np.ndarray, hp: np.ndarray, hr: np.ndarray, hs1: np.ndarray,
+                ht: np.ndarray, imin: int, imax: int, m: int, hru: np.ndarray, qwrmax: np.ndarray, faci: np.ndarray,
+                n, c, iv, md, vf, tk, o2, da, rd, eg, cpmi: np.ndarray, opm: np.ndarray) -> None:
+    """SETUPV's loops, as setupv, with the modules it reads and writes as arguments (n: nmlpar_mod, c:
+    constants_mod, iv: intvar_mod, md: mdphy_mod, vf: vfact_mod, tk: taukh_mod, o2: oldrot2_mod, da: difad3_mod,
+    rd: rotder_mod, eg: egridder_mod), the modules themselves on the plain path, namedtuples of the same values in
+    the kernel (`_setupv_nb`, used without LDIFAD: no rotating case of the test suite sets it, and its branch's
+    10.0**x, which LLVM may turn into exp10, stays plain); and the SAVE'd arrays cpmi and opm.
+
+    Translates: setupv.f#SETUPV (7be4133)
+
+    """
 
     # Unlogged radii of the model points (label 5) (Fortran lines 109–111).
+    # gfortran -O3 vectorizes this loop, DO 30 and the d Omega/dr loop
+    # below: their EXPs go through libmvec (libmvec.py; Fortran lines 110,
+    # 247–254 and 434).
     for i in range(1, m + 1):
-        hru[i] = math.exp(c.cln*hr[i])
+        if _vector_loop(1, m, i):
+            hru[i] = _vexp(c.cln*hr[i])
+        else:
+            hru[i] = math.exp(c.cln*hr[i])
 
     # Radii of the midpoints of the interfaces (label 10) (Fortran lines
     # 113–115).
@@ -130,13 +165,13 @@ def setupv(hd: np.ndarray, hg: np.ndarray, hl: np.ndarray, hp: np.ndarray, hr: n
     if imin < 3:
         _lagrange(hru, iv.rm, 2, 1, faci)
         i0 = 3
-        _interface_values(2, 1, hd, hg, hl, hp, hs1, ht, faci)
+        _interface_values(2, 1, hd, hg, hl, hp, hs1, ht, faci, False, c, iv, md, opm, cpmi)
     else:
         i0 = imin
     if imax == m:
         _lagrange(hru, iv.rm, m, m - 3, faci)
         i1 = m - 1
-        _interface_values(m, m - 3, hd, hg, hl, hp, hs1, ht, faci)
+        _interface_values(m, m - 3, hd, hg, hl, hp, hs1, ht, faci, False, c, iv, md, opm, cpmi)
     else:
         i1 = imax
 
@@ -148,9 +183,10 @@ def setupv(hd: np.ndarray, hg: np.ndarray, hl: np.ndarray, hp: np.ndarray, hr: n
     # Physical variables at the interfaces (label 30) (Fortran lines
     # 241–283).
     cg = math.exp(c.cln*c.cgl)
-    cg2 = cg**2  # noqa: F841  (unused in the Fortran too)
+    cg2 = (cg * cg)  # noqa: F841  (unused in the Fortran too)
     for i in range(i0, i1 + 1):
-        _interface_values(i, i - 2, hd, hg, hl, hp, hs1, ht, faci)
+        _interface_values(i, i - 2, hd, hg, hl, hp, hs1, ht, faci, _vector_loop(i0, i1, i), c, iv, md, opm,
+                          cpmi)
 
     # The actual del is min(del_rad, del_ad) (label 35) (Fortran lines
     # 284–286).
@@ -187,7 +223,7 @@ def setupv(hd: np.ndarray, hg: np.ndarray, hl: np.ndarray, hp: np.ndarray, hr: n
     for i in range(imin, imax + 1):
         # The mu gradient and the floors of del_ad - del (Fortran lines
         # 314–335).
-        if not nmlpar_mod.ldifad:
+        if not n.ldifad:
             delmu = ((math.log10(md.amum[i]) - math.log10(md.amum[i - 1]))
                      / (hp[i] - hp[i - 1]))
         else:
@@ -205,10 +241,10 @@ def setupv(hd: np.ndarray, hg: np.ndarray, hl: np.ndarray, hp: np.ndarray, hr: n
 
         # Scale heights and the Zahn-type factors (Fortran lines 337–355).
         o2.festime[i] = iv.pm[i]/(iv.hgm[i]*ddel*iv.dm[i])
-        hpsc = iv.pm[i]*iv.rm[i]**2/iv.dm[i]/iv.hs3[i]/cg
+        hpsc = iv.pm[i]*(iv.rm[i] * iv.rm[i])/iv.dm[i]/iv.hs3[i]/cg
         htsc = hpsc/iv.delmi[i]
         # Question (see the page): the factor 2 in eta.
-        eta = 2.0*c.cc23*iv.rm[i]**3/cg/iv.hs3[i]
+        eta = 2.0*c.cc23*(iv.rm[i] * iv.rm[i] * iv.rm[i])/cg/iv.hs3[i]
         tk.fgsfk[i] = 8.0*hpsc*eta/ddel
         ff = iv.pm[i]/(iv.hgm[i]*ddel*cpmi[i]*iv.dm[i]*iv.tm[i])
         fac = 2.0*eta*ff
@@ -238,8 +274,8 @@ def setupv(hd: np.ndarray, hg: np.ndarray, hl: np.ndarray, hp: np.ndarray, hr: n
 
         # Fictitious mu currents (Kippenhahn, IAU 66) (Fortran lines
         # 387–388).
-        vf.fact4[i] = (iv.rm[i]**2/iv.hs3[i]/cg/iv.dm[i]
-                       * (iv.pm[i] - c.ca3*iv.tm[i]**4)/math.sqrt(iv.hgm[i]))
+        vf.fact4[i] = ((iv.rm[i] * iv.rm[i])/iv.hs3[i]/cg/iv.dm[i]
+                       * (iv.pm[i] - c.ca3*((iv.tm[i] * iv.tm[i]) * (iv.tm[i] * iv.tm[i])))/math.sqrt(iv.hgm[i]))
 
         # Dynamical shear: stable when the Richardson number exceeds 1/4
         # (Fortran lines 392–393).
@@ -248,42 +284,46 @@ def setupv(hd: np.ndarray, hg: np.ndarray, hl: np.ndarray, hp: np.ndarray, hr: n
                      * 2.0*iv.hgm[i])
 
         # Secular shear inhibited by mu gradients (Fortran lines 401–402).
-        vf.fact5[i] = (iv.dm[i]*iv.hgm[i]**2/iv.pm[i]/c.cln
+        vf.fact5[i] = (iv.dm[i]*(iv.hgm[i] * iv.hgm[i])/iv.pm[i]/c.cln
                        / (hp[i] - hp[i - 1])
-                       * (c.ca3*iv.tm[i]**4/iv.pm[i] - 1.0)
-                       / (1.0 + 3.0*c.ca3*iv.tm[i]**4/iv.pm[i]))
+                       * (c.ca3*((iv.tm[i] * iv.tm[i]) * (iv.tm[i] * iv.tm[i]))/iv.pm[i] - 1.0)
+                       / (1.0 + 3.0*c.ca3*((iv.tm[i] * iv.tm[i]) * (iv.tm[i] * iv.tm[i]))/iv.pm[i]))
 
     # Terms of order d Omega/dr from Zahn and Maeder 1998; imin >= 2, so
     # shell imin-1 exists (Fortran lines 407–465). qqqcod is read by no
     # routine: unused? (see the page).
-    if nmlpar_mod.ldifad:
+    if n.ldifad:
         htm = (math.exp(c.cln*(hp[imin - 1] + 2.0*hr[imin - 1]
                                - hd[imin - 1]))
                / hs1[imin - 1]/cg/md.delrm[imin - 1])
         eg.qqqcod[imin - 1] = htm
         for i in range(imin, imax + 1):
-            hpsc = iv.pm[i]*iv.rm[i]**2/iv.dm[i]/iv.hs3[i]/cg
+            hpsc = iv.pm[i]*(iv.rm[i] * iv.rm[i])/iv.dm[i]/iv.hs3[i]/cg
             htsc = hpsc/iv.delmi[i]
             f1 = iv.pm[i]/(iv.hgm[i]*o2.ddelm[i]*cpmi[i]*iv.dm[i]*iv.tm[i])
             f2 = iv.alm[i]*iv.rm[i]/iv.hs3[i]/3.0
-            f3 = 0.75*iv.hs3[i]/(c.cpi*iv.dm[i]*iv.rm[i]**3)
+            f3 = 0.75*iv.hs3[i]/(c.cpi*iv.dm[i]*(iv.rm[i] * iv.rm[i] * iv.rm[i]))
             # v0, qc1r, qqc1rr, qqchitr, htp2 and qhtr feed only
             # commented-out formulas: unused? (see the page).
             v0 = -f1*f2*f3  # noqa: F841  (unused in the Fortran too)
-            ff = iv.rm[i]**3/iv.hs3[i]
-            c1 = c.cc23*iv.rm[i]**4/cg/iv.hs3[i]
+            ff = (iv.rm[i] * iv.rm[i] * iv.rm[i])/iv.hs3[i]
+            c1 = c.cc23*((iv.rm[i] * iv.rm[i]) * (iv.rm[i] * iv.rm[i]))/cg/iv.hs3[i]
             eg.qqcod[i] = c1
             qc1r = 4.0*c.cc23*ff/cg*(1.0 - c.cpi*iv.dm[i]*ff)  # noqa: F841  (unused in the Fortran too)
             dr = 10.0**hr[i] - 10.0**hr[i - 1]
             qdr = (10.0**hd[i] - 10.0**hd[i - 1])/dr
             qqc1rr = (8.0*ff/cg/iv.rm[i]  # noqa: F841  (unused in the Fortran too)
                       * (1.0 - c.cc13*c.cpi*ff*(1.0e1*iv.dm[i] - iv.rm[i]*qdr)
-                         + c.cc13*8.0*(c.cpi*iv.dm[i]*ff)**2))
+                         + c.cc13*8.0*((c.cpi*iv.dm[i]*ff) * (c.cpi*iv.dm[i]*ff))))
             # d ln chi / d ln T = 3 - d ln kappa / d ln T
             qchit = 3.0 - 0.5*(rd.sqot[i] + rd.sqot[i - 1])
             qqchitr = (rd.sqot[i - 1] - rd.sqot[i])/dr  # noqa: F841  (unused in the Fortran too)
-            htp = (math.exp(c.cln*(hp[i] + 2.0*hr[i] - hd[i]))
-                   / hs1[i]/cg/md.delm[i])
+            if _vector_loop(imin, imax, i):
+                htp = (_vexp(c.cln*(hp[i] + 2.0*hr[i] - hd[i]))
+                       / hs1[i]/cg/md.delm[i])
+            else:
+                htp = (math.exp(c.cln*(hp[i] + 2.0*hr[i] - hd[i]))
+                       / hs1[i]/cg/md.delm[i])
             eg.qqqcod[i] = htp
             htp2 = dr/c.cln/(ht[i - 1] - ht[i])  # noqa: F841  (unused in the Fortran too)
             qhtr = (abs(htp) - abs(htm))/dr  # noqa: F841  (unused in the Fortran too)
@@ -294,6 +334,57 @@ def setupv(hd: np.ndarray, hg: np.ndarray, hl: np.ndarray, hp: np.ndarray, hr: n
                                    + iv.epsilm[i]*(1.0 - fnu - qchit)))
             da.fv2b[i] = da.fv2b[i] + vf.fact7[i]/f1
             vf.fact8[i] = 0.0
-            fl = iv.alm[i]/c.c4pi/iv.dm[i]/iv.rm[i]**2
+            fl = iv.alm[i]/c.c4pi/iv.dm[i]/(iv.rm[i] * iv.rm[i])
             da.facd2[i] = f1*(fl*qchit - iv.epsilm[i]*htsc)
             da.facd3[i] = -f1*fl
+
+# --- The kernel (Nov 20, 2026) ---------------------------------------------------------------------------------------
+# In plain Python, SETUPV took about 4 s of a 150-model cut of a rotating 3 Msun giant (once a model). As in vcirc,
+# the kernel reads the modules' values through namedtuples of the fields the core uses, built at each call.
+
+_N_FIELDS = ('ldifad',)
+_C_FIELDS = ('c4pi', 'ca3', 'cc13', 'cc23', 'cgl', 'cln', 'clsun', 'cpi')
+_IV_FIELDS = ('alm', 'delami', 'delmi', 'dm', 'epsilm', 'hgm', 'hs3', 'pm', 'qdtmi', 'rm', 'tm')
+_MD_FIELDS = ('amum', 'cpm', 'delam', 'delm', 'delrm', 'esumm', 'om', 'qdtm')
+_VF_FIELDS = ('fact1', 'fact2', 'fact3', 'fact4', 'fact5', 'fact7', 'fact8')
+_TK_FIELDS = ('fact6', 'fes1', 'fes2', 'fes3', 'fgsfj', 'fgsfk')
+_O2_FIELDS = ('ddelm', 'festime', 'thm')
+_DA_FIELDS = ('facd2', 'facd3', 'fv0', 'fv1a', 'fv1b', 'fv2a', 'fv2b')
+_RD_FIELDS = ('fracnuc', 'sqet', 'sqot')
+_EG_FIELDS = ('qqcod', 'qqqcod')
+
+_N_T = namedtuple('_N_T', _N_FIELDS)
+_C_T = namedtuple('_C_T', _C_FIELDS)
+_IV_T = namedtuple('_IV_T', _IV_FIELDS)
+_MD_T = namedtuple('_MD_T', _MD_FIELDS)
+_VF_T = namedtuple('_VF_T', _VF_FIELDS)
+_TK_T = namedtuple('_TK_T', _TK_FIELDS)
+_O2_T = namedtuple('_O2_T', _O2_FIELDS)
+_DA_T = namedtuple('_DA_T', _DA_FIELDS)
+_RD_T = namedtuple('_RD_T', _RD_FIELDS)
+_EG_T = namedtuple('_EG_T', _EG_FIELDS)
+
+
+def _groups_nb() -> tuple:
+    """The modules' fields the core reads, as namedtuples, in the core's order of arguments (n, c, ..., eg)."""
+    return (_N_T(*[getattr(nmlpar_mod, f) for f in _N_FIELDS]),
+            _C_T(*[getattr(constants_mod, f) for f in _C_FIELDS]),
+            _IV_T(*[getattr(intvar_mod, f) for f in _IV_FIELDS]),
+            _MD_T(*[getattr(mdphy_mod, f) for f in _MD_FIELDS]),
+            _VF_T(*[getattr(vfact_mod, f) for f in _VF_FIELDS]),
+            _TK_T(*[getattr(taukh_mod, f) for f in _TK_FIELDS]),
+            _O2_T(*[getattr(oldrot2_mod, f) for f in _O2_FIELDS]),
+            _DA_T(*[getattr(difad3_mod, f) for f in _DA_FIELDS]),
+            _RD_T(*[getattr(rotder_mod, f) for f in _RD_FIELDS]),
+            _EG_T(*[getattr(egridder_mod, f) for f in _EG_FIELDS]))
+
+
+# The core's libmvec names (the ctypes function, or the scalar one without libmvec), rebound to the kernels' in
+# _setupv_nb.
+_vexp = libmvec.exp
+_vector_loop = libmvec.vector_loop
+_lagrange_nb = accel.njit(_lagrange)
+_interp_nb = accel.njit(_interp)
+_interface_values_nb = accel.njit_as(_interface_values, _interp=_interp_nb, _vexp=libmvec.exp_nb)
+_setupv_nb = accel.njit_as(setupv_core, _lagrange=_lagrange_nb, _interface_values=_interface_values_nb,
+                           _vexp=libmvec.exp_nb, _vector_loop=libmvec.vector_loop_nb)

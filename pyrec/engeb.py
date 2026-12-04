@@ -9,7 +9,7 @@ engeb_fprf : Salpeter's degeneracy factor F'/F.
 engeb_screen : The screening factors of the 13 reactions and their derivatives (loop 30).
 engeb_r1 : The S-factor polynomial of reactions 1-7 (loop 40) and of Be7+p.
 _screen_weak_or_int : Weak or intermediate screening of Be7+p and He3+p (the plain code's).
-engeb : Energy generation at one point (the routine; its Numba kernel when accel.USE_NUMBA, but above TCUT(5)).
+engeb : Energy generation at one point (the routine; its Numba kernel when accel.USE_NUMBA).
 state_in, state_out : The SAVE'd scalars to and from the kernel's array.
 kernel_args : The arrays and module variables the kernel takes, in its order.
 EngebData, data_in, _engeb_point : OOP network (Nov 18, 2026): the kernel's arguments as one named tuple, and pyrec's
@@ -51,7 +51,7 @@ from pyrec import fluxes_mod
 from pyrec import libmvec
 from pyrec import nmlpar_mod
 from pyrec import ovrtrn_mod
-from pyrec.neutrino import neutrino
+from pyrec.neutrino import _neutrino_nb, neutrino
 
 # ---- DATA (all arrays with index 0 unused) ----
 
@@ -358,7 +358,7 @@ def engeb(epp1: float, epp2: float, epp3: float, ecn: float, e3al: float, pep: f
         if r[11] == 0:
             state_out(ssv)
             return r[:11]
-        # status 1: the neutrino losses (above TCUT(5)), which the plain code computes; nothing was changed
+        # status 1: never since Nov 20, 2026 (the kernel computes the neutrino losses); the plain code if it were
     c = constants_mod
     nml = nmlpar_mod
     cr = cross_mod
@@ -812,10 +812,11 @@ def engeb(epp1: float, epp2: float, epp3: float, ecn: float, e3al: float, pep: f
 
 # --- The Numba kernel (accel.py) -----------------------------------------------------------------------------------
 #
-# The plain code's operations, compiled, for every path but the neutrino losses (above TCUT(5), which the solar run
-# never reaches: status 1, nothing changed, the plain code runs). The SAVE'd arrays are passed in; the SAVE'd scalars
-# go in one array (ssv, SSV_NAMES), filled from the module-level names and written back by the routine (state_in,
-# state_out), or kept by a calling kernel (coefft's) between its calls. Callable from other kernels.
+# The plain code's operations, compiled, for every path, the neutrino losses above TCUT(5) included (since Nov 20,
+# 2026: before, status 1 sent those points to the plain code; NEUTRINO through neutrino._neutrino_nb). The SAVE'd
+# arrays are passed in; the SAVE'd scalars go in one array (ssv, SSV_NAMES), filled from the module-level names and
+# written back by the routine (state_in, state_out), or kept by a calling kernel (coefft's) between its calls.
+# Callable from other kernels.
 
 SSV_NAMES = ("f1", "f2", "f3", "f4", "rho", "t9", "t9m1", "t9m12", "t9m13", "t9m23", "t9p13", "tm1", "xxl8", "z58",
              "z28", "be7proton", "be7electron", "convert")
@@ -842,7 +843,7 @@ def kernel_args() -> tuple:
     cr = cross_mod
     return (xfrac, rate, dratro, dratt, utot, dscr, dsct, dg, eg, _ssv, fluxes_mod.flux, nml.tcut,
             nml.weakscreening, nml.sstandard, nml.lsnu, cr.qs0e, cr.qqs0ee, cr.fo16, cr.fc12, deuter_mod.jcz,
-            ovrtrn_mod.taucz, c.cln, c.cc13, c.cc23, c.cavog)
+            ovrtrn_mod.taucz, c.cln, c.cc13, c.cc23, c.cavog, bool(nml.lnulos1))
 
 
 # --- OOP network (Nov 18, 2026): the kernel's arguments as one named tuple ------------------------------------------
@@ -856,7 +857,7 @@ def kernel_args() -> tuple:
 
 ENGEB_FIELDS = ("xfrac", "rate", "dratro", "dratt", "utot", "dscr", "dsct", "dg", "eg", "ssv", "flux", "tcut",
                 "weakscreening", "sstandard", "lsnu", "qs0e", "qqs0ee", "fo16", "fc12", "jcz", "taucz", "cln", "cc13",
-                "cc23", "cavog")
+                "cc23", "cavog", "lnulos1")
 EngebData = collections.namedtuple("EngebData", ENGEB_FIELDS)
 
 
@@ -881,13 +882,14 @@ def _engeb_point(dl: float, tl: float, hcomp: np.ndarray, iu: int, hrs: tuple, d
                      hrs[4], hrs[5], hrs[6], hrs[7], hrs[8], hrs[9], hrs[10], hrs[11], hrs[12], hrs[13], hrs[14], 0.0,
                      d.xfrac, d.rate, d.dratro, d.dratt, d.utot, d.dscr, d.dsct, d.dg, d.eg, d.ssv, d.flux, d.tcut,
                      d.weakscreening, d.sstandard, d.lsnu, d.qs0e, d.qqs0ee, d.fo16, d.fc12, d.jcz, d.taucz, d.cln,
-                     d.cc13, d.cc23, d.cavog)
+                     d.cc13, d.cc23, d.cavog, d.lnulos1)
 
 
 @accel.njit(inline="always", _nrt=False)
 def _engeb_serves(tl: float, d: EngebData) -> bool:
-    """Whether _engeb_point serves a point at log T tl: not above TCUT(5) (the plain code's neutrino losses)."""
-    return not (tl > d.tcut[5])
+    """Whether _engeb_point serves a point at log T tl: always, since the kernel computes the neutrino losses above
+    TCUT(5) (Nov 20, 2026)."""
+    return True
 
 
 @accel.njit(_nrt=False)
@@ -899,18 +901,16 @@ def _engeb_nb(sum1: float, dl: float, tl: float, x: float, y: float, xhe3: float
               utot: np.ndarray, dscr: np.ndarray, dsct: np.ndarray, dg: np.ndarray, eg: np.ndarray, ssv: np.ndarray,
               flux: np.ndarray, tcut: np.ndarray, weakscreening: float, sstandard: np.ndarray, lsnu: bool,
               qs0e: np.ndarray, qqs0ee: np.ndarray, fo16: float, fc12: float, jcz: int, taucz: float, cln: float,
-              cc13: float, cc23: float, cavog: float) -> tuple:
+              cc13: float, cc23: float, cavog: float, lnulos1: bool) -> tuple:
     """engeb's kernel. Returns (epp1, epp2, epp3, ecn, e3al, pep, pet, sum1, be7massfraction, ealpca, enu,
-    status): status 1 above TCUT(5), where nothing is computed or changed (the plain code's neutrino losses).
+    status): status always 0 (the neutrino losses above TCUT(5) compiled too, Nov 20, 2026; nmlpar_mod's LNULOS1
+    passed in last).
 
     The arguments: engeb's (from sum1 to be7massfraction), then kernel_args()'s: the SAVE'd arrays, the SAVE'd
     scalars ssv, fluxes_mod.flux, the namelist settings (tcut, weakscreening, sstandard, lsnu), cross_mod's (qs0e,
     qqs0ee, fo16, fc12), deuter_mod.jcz, ovrtrn_mod.taucz, and constants_mod's cln, cc13, cc23, cavog.
 
     """
-    # Above TCUT(5): status 1, the plain code's neutrino losses (Fortran line 1228).
-    if tl > tcut[5]:
-        return 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, sum1, be7massfraction, 0.0, 0.0, 1
     # The SAVE'd scalars from ssv.
     f1 = ssv[0]
     f2 = ssv[1]
@@ -1252,6 +1252,64 @@ def _engeb_nb(sum1: float, dl: float, tl: float, x: float, y: float, xhe3: float
                 flux[k] = 1.0e-10 * flux[k]
                 if flux[k] <= 0.0:
                     flux[k] = 0.0
+    # Neutrino losses, above TCUT(5) (Fortran lines 1228–1315), as the plain code.
+    if tl > tcut[5]:
+        zc = xc12 + xc13
+        zo = xo16 + xo18
+        t = 10.0**tl
+        d = 10.0**dl
+        if lnulos1:
+            snu, dsnudt, dsnudd = _neutrino_nb(t, d, x, y, zc, zo)
+            enu = -snu
+            dsnudt = -dsnudt * t / enu
+            dsnudd = -dsnudd * d / enu
+            sum1 = sum1 + enu
+            pep = pep + dsnudd
+            pet = pep + dsnudt  # Suspected bug (see the page): PEP, not PET.
+        else:
+            el = t9 / 5.9302
+            eli = 1.0 / el
+            ez = math.exp(cc13 * cln * (dl - 9.0)) * eli * (0.7937 + 0.2063 * x)
+            ez3 = (ez * ez) * ez
+            emue = 0.5 * (1.0 + x)
+            ex1 = 0.0
+            el2 = 0.0
+            polx10 = 0.0
+            polx11 = 0.0
+            polx12 = 0.0
+            if t9 >= SP_0P2:
+                el2 = el * el
+                polx10 = 1.0 + el2 * (-13.04 + el2 * (133.5 + el2 * (1534.0 + el2 * 918.6)))
+                polx11 = V1[1] + ez * (V1[2] + ez * V1[3])
+                polx12 = ez3 + eli * (V1[4] + eli * (V1[5] + eli * V1[6]))
+                ex1 = math.exp(-ez * V1[7] - eli - eli - cln * dl) * polx10 * polx11 / polx12
+            polx21 = V2[1] + ez * (V2[2] + ez * V2[3])
+            polx22 = ez3 + eli * (V2[4] + eli * (V2[5] + eli * V2[6]))
+            el2_ = el * el
+            ex2 = emue * ((el2_ * el) * el2_) * math.exp(-ez * V2[7]) * polx21 / polx22
+            polx31 = V3[1] + ez * (V3[2] + ez * V3[3])
+            polx32 = ez3 + eli * (V3[4] + eli * (V3[5] + eli * V3[6]))
+            ex3 = ((emue * emue) * emue) * math.exp(-ez * V3[7] + cln * (dl + dl)) * polx31 / polx32
+            enu = -(ex1 + ex2 + ex3)
+            sum1 = sum1 + enu
+            qetnx = 0.0
+            qednx = 0.0
+            if t9 >= SP_0P2:
+                qedn = ez * (V1[2] + 2.0 * ez * V1[3]) / polx11 - ez * V1[7] - 3.0 * ez3 / polx12
+                qetn = -qedn + eli * (V1[4] + eli * (2.0 * V1[5] + 3.0 * eli * V1[6])) / polx12
+                qetnx = el2 * (-26.08 + el2 * (534.0 + el2 * (9204.0 + el2 * 7348.8))) / polx10
+                qetnx = (qetnx + qetn + eli + eli) * ex1
+                qednx = (-1.0 + cc13 * qedn) * ex1
+            qedn = ez * (V2[2] + 2.0 * ez * V2[3]) / polx21 - ez * V2[7] - 3.0 * ez3 / polx22
+            qetn = -qedn + eli * (V2[4] + eli * (2.0 * V2[5] + 3.0 * eli * V2[6])) / polx22
+            qetnx = qetnx + (5.0 + qetn) * ex2
+            qednx = qednx + cc13 * qedn * ex2
+            qedn = ez * (V3[2] + 2.0 * ez * V3[3]) / polx31 - ez * V3[7] - 3.0 * ez3 / polx32
+            qetn = -qedn + eli * (V3[4] + eli * (2.0 * V3[5] + 3.0 * eli * V3[6])) / polx32
+            qetnx = qetnx + qetn * ex3
+            qednx = qednx + (2.0 + cc13 * qedn) * ex3
+            pet = pet - qetnx
+            pep = pep - qednx
     ssv[0] = f1
     ssv[1] = f2
     ssv[2] = f3

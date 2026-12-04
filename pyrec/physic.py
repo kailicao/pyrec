@@ -4,6 +4,10 @@ physics at every shell, and the shear-stability limit on dOmega/dln r.
 Functions
 ---------
 physic : The physics at every shell and the limit (plain Python: two calls in the run).
+chain : Step 1 of the OOP version's PHYSIC (pyrec_oop.profiles: the EOS, opacity, and gradients at every shell) from a
+    shell on, through `_physic_nb` (Nov 20, 2026), the module state passed in and written back.
+_physic_nb : That loop compiled, calling the installed families' kernels (`eos_point`, `opacity_point`,
+    `convection_point`; a chain of families.py, generated for the installed families as coefft's `_coefft_nb`).
 
 Constants
 ---------
@@ -19,15 +23,33 @@ import math
 
 import numpy as np
 
+from pyrec import accel
+from pyrec import acdpth_mod
+from pyrec import alot06_mod
 from pyrec import comp2_mod
 from pyrec import comp_mod
+from pyrec import condopacp as condopacp_mod
 from pyrec import constants_mod
 from pyrec import debhu_mod
 from pyrec import dpmix_mod
 from pyrec import dwmax_mod
+from pyrec import eos06misc_mod
+from pyrec import eqstat as eqstat_mod
+from pyrec import eqstat2 as eqstat2_mod
+from pyrec import esac06 as esac06_mod
+from pyrec import getopal95 as getopal95_mod
+from pyrec import llot95_mod
+from pyrec import llot95a_mod
+from pyrec import newopac_mod
 from pyrec import nmlpar_mod
+from pyrec import pualpha_mod
 from pyrec import scrtch_mod
+from pyrec import scveos_mod
 from pyrec import temp_mod
+from pyrec.coefft import _eos_to_buf
+from pyrec.eqstat2 import _eos_point as eos_point  # OOP eos: the chain's EOS (families.py)
+from pyrec.getopac import _getopac_point as opacity_point  # OOP pilot: the chain's opacity (families.py)
+from pyrec.tpgrad import _tpgrad_point as convection_point  # OOP convection: the chain's gradient (families.py)
 from pyrec.families import eqstat  # OOP eos: the installed EOS family's plain code
 from pyrec.getopac import getopac
 from pyrec.intrp2 import intrp2
@@ -194,3 +216,245 @@ def physic(fp: np.ndarray, ft: np.ndarray, hcomp: np.ndarray, hd: np.ndarray, hg
             qwrmax[im] = 2.0 * math.sqrt(temp)
         else:
             qwrmax[im] = 0.0
+
+
+# --- The OOP version's step 1 as a chain (Nov 20, 2026) --------------------------------------------------------------
+# pyrec_oop.profiles (PHYSIC's place, called by HPOINT and GETW with rotation) evaluated the EOS, the opacity, and the
+# gradients shell by shell through the families' plain code: about a quarter of a rotating 3 Msun giant's run.
+# _physic_nb runs that loop from `start`, calling the families' kernels with the plain calls' arguments (EQSTAT
+# without derivatives, LDERIV and LATMO false; GETOPAC; TPGRAD without derivatives, the shell as the overshoot point),
+# as coefft's chain does with derivatives; at a shell it does not cover it stops and returns the shell and a stage,
+# with what it has done of that shell in buf: 1 before the shell (getopac's kernel would not serve it: getopac's
+# fast_path, as coefft's chain tests it); 2 after the EOS, when eqstat2's kernel has a message to write or a status to
+# handle; 3 after the EOS, when getopac's kernel stopped; 4 after the EOS and the opacity, when tpgrad's kernel sent
+# the call to the plain code. pyrec_oop.profiles then does the rest of that shell in plain Python, and the chain
+# resumes at the next. On every return the module state the chain kept is written back (chain).
+
+_buf = np.zeros(32)                      # a stopped shell's results so far (stages 2-4)
+_comp = np.zeros(16)                     # the shell's composition (HCOMP's column), for eos_point
+_ist = np.zeros(8, dtype=np.int64)       # integer state: idtscv, idp, k3, l2, esac06's flags st[13:16]
+_fst = np.zeros(3)                       # float state: xxdh, yydh, zzdh
+
+
+def chain(start: int, m: int, ksaha: int, hs: np.ndarray, ht: np.ndarray, hp: np.ndarray, hr: np.ndarray,
+          hl: np.ndarray, hcomp: np.ndarray, hd: np.ndarray, fp: np.ndarray, ft: np.ndarray, teffl: float,
+          cmixl: float, lc: np.ndarray, sdel: np.ndarray, so: np.ndarray, cp: np.ndarray, sqdt: np.ndarray,
+          svel: np.ndarray, fxion: np.ndarray) -> tuple[int, int, int]:
+    """pyrec_oop.profiles' step 1 from shell `start` through the chain for the installed families (families.chains()'s
+    `_physic_nb`), the module state passed in and written back, as coefft's _kernel does: (stage, shell, ksaha), stage
+    0 when every shell is done, else the shell where it stopped and why (see above), its results so far in _buf.
+
+    Arguments: the shells' log m, log T, log P, log r, L, composition, log rho (the EOS's starting guess, not set),
+    f_P, f_T; log Teff and the mixing length; the outputs (the convection flags lc; SDEL's rows 1-3, the opacity so,
+    c_P, dlnrho/dlnT, and the convective velocity, set in place); the ionization fractions fxion (physic's SAVE'd
+    FXION, read and set by the EOS and the opacity).
+
+    """
+    nml = nmlpar_mod
+    dh = debhu_mod
+    scv = scveos_mod
+    m6 = eos06misc_mod
+    cmp = comp_mod
+    ist, fst = _ist, _fst
+    ist[:] = (scv.idtscv, scv.idp, m6.k3, m6.l2, 0, 0, 0, 0)
+    fst[:] = (dh.xxdh, dh.yydh, dh.zzdh)
+    fam = families.opacity()
+    gop = fam.kernel_args()
+    tgr = llot95a_mod.tgr
+    a = alot06_mod
+    cm = condopacp_mod
+    opac = (nml.tmolmin, nml.tmolmax, nml.lalex06, a.ze, a.xe, cmp.zenv, nml.optol, newopac_mod.l2z, nml.lopal95,
+            tgr[1], tgr[getopal95_mod.NUMT], acdpth_mod.ladon and acdpth_mod.lacout, llot95_mod.ztab,
+            nml.lcondopacp, nml.lcondopacp and cm.krun != 12345, nml.lpurez)
+    stage, im, ksaha, kssahax = families.chains()._physic_nb(
+        start, m, ksaha, hs, ht, hp, hr, hl, hcomp, hd, fp, ft, cmixl, lc, sdel, so, cp, sqdt, svel, fxion, opac,
+        nml.ldh, ist, fst, _buf, esac06_mod.eos_tuple(), eqstat2_mod.eq2_tuple(), families.eos().kernel_args(),
+        families.saha_guess(), _comp, gop, families.convection_args(teffl))
+
+    # Write back what the chain kept: the module scalars of the shells it did.
+    fam.kernel_args_out(gop)
+    idtscv, idp, _, _, f13, f14, f15, _ = ist.tolist()
+    scv.idtscv, scv.idp = idtscv, idp
+    dh.xxdh, dh.yydh, dh.zzdh = fst.tolist()
+    if kssahax >= 0:
+        eqstat_mod.kssahax = kssahax
+    if im > start or stage >= 2:                  # tpgrad's wrapper's zeros (always zero)
+        pualpha_mod.alfmlt = 0.0
+        pualpha_mod.phmlt = 0.0
+        pualpha_mod.cmxmlt = 0.0
+    if f13 or f14 or f15:
+        # esac06's module scalars, as the last call to set each left them (no messages: a call with any stopped
+        # the chain before its flags were merged here).
+        st = esac06_mod.st
+        st[12] = 0
+        st[13] = f13
+        st[14] = f14
+        st[15] = f15
+        esac06_mod.finish(0, 0.0, 0.0, 0.0)
+    return stage, im, ksaha
+
+
+@accel.njit(_nrt=False)
+def _physic_nb(start: int, m: int, ksaha: int, hs: np.ndarray, ht: np.ndarray, hp: np.ndarray, hr: np.ndarray,
+               hl: np.ndarray, hcomp: np.ndarray, hd: np.ndarray, fp: np.ndarray, ft: np.ndarray, cmixl: float,
+               lc: np.ndarray, sdel: np.ndarray, so: np.ndarray, cp: np.ndarray, sqdt: np.ndarray, svel: np.ndarray,
+               fxion: np.ndarray, opac: tuple, ldh: bool, ist: np.ndarray, fst: np.ndarray, buf: np.ndarray, es: tuple,
+               gs: tuple, eosd: tuple, saha_guess: np.ndarray, comp: np.ndarray, gop: tuple,
+               tpg: tuple) -> tuple[int, int, int, int]:
+    """pyrec_oop.profiles' step 1 from `start`, compiled (see above). Returns (stage, shell, ksaha, kssahax): stage 0
+    when the loop is done (shell m + 1), else the shell where it stopped and why; kssahax, eqstat's KSSAHAX (the last
+    call's KSAHA in), or -1 if no EOS call was made.
+
+    The arguments: chain's, then opac (getopac.fast_path's tests that do not depend on the shell, as coefft's), LDH,
+    ist and fst (the state: idtscv, idp, k3, l2, esac06's merged flags; xxdh, yydh, zzdh), buf, es and gs (esac06's and
+    eqstat2's arrays, as named tuples), eosd (the EOS family's data), saha_guess (eqsaha's starting guess), comp (the
+    work array of the shell's composition), gop (the opacity family's data), tpg (the convection family's data).
+
+    """
+    (tmolmin, tmolmax, lalex06, ze, xe, zenvo, optol, l2z, lopal95, tgr1, tgrn, ladonacout, ztab, lcondopacp,
+     nocond, lpurez) = opac
+    idtscv = ist[0]
+    idp = ist[1]
+    k3 = ist[2]
+    l2 = ist[3]
+    xxdh = fst[0]
+    yydh = fst[1]
+    zzdh = fst[2]
+    st = es.sti
+    f13 = 0
+    f14 = 0
+    f15 = 0
+    kssahax = -1
+    zdh = gs.zdh
+    stage = 0
+    im = start
+    while im <= m:
+        sl = hs[im]
+        tl = ht[im]
+        pl = hp[im]
+        rl = hr[im]
+        b = hl[im]
+        x = hcomp[1, im]
+        z = hcomp[3, im]
+        dl = hd[im]
+        fpl = fp[im]
+        ftl = ft[im]
+
+        # The paths of getopac's kernel (getopac.fast_path, which does not depend on DL; as coefft's chain tests
+        # them): else the shell is the plain code's (stage 1).
+        ok = True
+        lgotatm = tl <= tmolmax
+        if lgotatm and (not lalex06 or abs(z - ze) > 1.0e-8 or abs(x - xe) > 1.0e-8):
+            ok = False
+        if not (tl < tmolmin and lgotatm):
+            if z > 0.1 and tl > 7.0:
+                if not lpurez:
+                    ok = False
+            elif z > 0.12 or (abs(z - zenvo) > optol and not l2z and not lopal95):
+                ok = False
+            if not lopal95:
+                ok = False
+            elif tl < tgr1 or tl > tgrn or ladonacout:
+                ok = False
+        if nocond:
+            ok = False
+        if not ok:
+            stage = 1
+            break
+
+        # The Debye-Hueckel composition (physic.f lines 98-107).
+        if ldh:
+            xxdh = hcomp[1, im]
+            yydh = hcomp[2, im] + hcomp[4, im]
+            zzdh = hcomp[3, im]
+            zdh[1] = hcomp[5, im] + hcomp[6, im]
+            zdh[2] = hcomp[7, im] + hcomp[8, im]
+            zdh[3] = hcomp[9, im] + hcomp[10, im] + hcomp[11, im]
+
+        # The equation of state: eqstat without derivatives calls eqstat2 once (QDT, QDP, QCP, DELA in as zero, as
+        # the plain call passes them).
+        kssahax = ksaha
+        for k in range(comp.shape[0]):
+            comp[k] = hcomp[k, im]
+        r = eos_point(tl, pl, dl, x, z, comp, fxion, 0.0, 0.0, 0.0, 0.0, False, False, ksaha, xxdh, yydh, zzdh,
+                      idtscv, idp, k3, l2, saha_guess, eosd)
+        t = r[0]
+        p = r[1]
+        dl = r[2]
+        d = r[3]
+        qdt = r[11]
+        qdp = r[12]
+        qcp = r[13]
+        dela = r[14]
+        ksaha = r[21]
+        flags = r[24]
+        status = r[25]
+        if flags != 0 or status != 0 or st[12] != 0:
+            # A message or a status: the plain code handles them (stage 2), with esac06's flags of the earlier
+            # shells merged into this call's.
+            _eos_to_buf(buf, r)
+            buf[22] = r[22]
+            buf[23] = r[23]
+            buf[24] = flags
+            buf[25] = status
+            buf[26] = r[26]
+            buf[27] = r[27]
+            st[13] = st[13] | f13
+            st[14] = st[14] | f14
+            st[15] = st[15] | f15
+            f13 = 0
+            f14 = 0
+            f15 = 0
+            stage = 2
+            break
+        idtscv = r[22]
+        idp = r[23]
+        if st[13] != 0:
+            f13 = 1
+            k3 = st[8]
+            l2 = st[3]
+        if st[14] != 0:
+            f14 = 1
+        if st[15] != 0:
+            f15 = 1
+
+        # The opacity.
+        o, ol, qod, qot, gstat = opacity_point(dl, tl, x, z, fxion, gop)
+        if gstat != 0:
+            _eos_to_buf(buf, r)
+            stage = 3
+            break
+
+        # The gradients, without derivatives (the EOS's second derivatives come back from eqstat as passed in,
+        # zero), the shell as the overshoot point.
+        g = convection_point(tl, t, pl, p, d, rl, sl, b, o, qdt, qdp, qot, qod, qcp, dela, 0.0, 0.0, 0.0, 0.0, 0.0,
+                             0.0, 0.0, 0.0, 0.0, False, fpl, ftl, cmixl, im, tpg)
+        if g[7] != 0:
+            _eos_to_buf(buf, r)
+            buf[28] = o
+            buf[29] = ol
+            buf[30] = qod
+            buf[31] = qot
+            stage = 4
+            break
+        lc[im] = g[6]
+        sdel[1, im] = g[1]
+        sdel[2, im] = g[0]
+        sdel[3, im] = dela
+        so[im] = o
+        cp[im] = qcp
+        sqdt[im] = qdt
+        svel[im] = g[5]
+        im += 1
+
+    ist[0] = idtscv
+    ist[1] = idp
+    ist[2] = k3
+    ist[3] = l2
+    ist[4] = f13
+    ist[5] = f14
+    ist[6] = f15
+    fst[0] = xxdh
+    fst[1] = yydh
+    fst[2] = zzdh
+    return stage, im, ksaha, kssahax

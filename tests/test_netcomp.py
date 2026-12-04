@@ -7,13 +7,19 @@ Run from the repository (it compiles the network's grid chain on a cold cache):
     PYTHONPATH=. NUMBA_CACHE_DIR=<cache> python -m pytest -q tests/test_netcomp.py
 """
 
+import ctypes
+import hashlib
 import math
+import os
+import shutil
+import subprocess
 import warnings
 
 import numpy as np
 import pytest
 
-from pyrec import constants_mod, cross_mod, engeb, families, ovrtrn_mod
+from pyrec import accel, constants_mod, cross_mod, engeb, families, nmlpar_mod, ovrtrn_mod
+from pyrec import neutrino as neutrino_m
 from pyrec import mix as pmix
 from pyrec_oop import composition, physics, shear
 from pyrec_oop.diffusion import Diffusion
@@ -98,7 +104,8 @@ def test_plain_network_warns_and_matches(physics_constants, monkeypatch):
 
 def test_network_serves_and_saved_state():
     d = Network().kernel_args()
-    assert Network.serves(float(d.tcut[5]), d) and not Network.serves(float(d.tcut[5]) + 0.01, d)
+    # The kernel computes the neutrino losses above TCUT(5) since Nov 20, 2026: it serves every point.
+    assert Network.serves(float(d.tcut[5]), d) and Network.serves(float(d.tcut[5]) + 0.01, d)
     s = State(jmax=JMAX)
     s.network_saved[:] = np.arange(18.0)
     d2 = Network().kernel_args(saved=s.network_saved)
@@ -221,3 +228,70 @@ def test_network_size_is_data():
         MassLoss().rate(State(jmax=JMAX))
     with pytest.raises(NotImplementedError):
         Diffusion()(State(jmax=JMAX), None, 1.0, mixing=np.zeros(JMAX + 1))
+
+
+# --- The neutrino losses above TCUT(5) in engeb's kernel (Nov 20, 2026) ----------------------------------------------
+
+_PROJ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+_NU_FILES = ("neutrino", "nulosses", "sneut", "ifermi12", "zfermim12")
+
+
+def _hot_grid():
+    """Points above TCUT(5) = 7.5 (the default): log T 7.55-9.3, log rho -1 to 6.5."""
+    tl = np.repeat(np.linspace(7.55, 9.3, 12), 8)
+    dl = np.tile(np.linspace(-1.0, 6.5, 8), 12)
+    comp = np.zeros((16, tl.size))
+    comp[1], comp[2], comp[3], comp[4] = 0.30, 0.68, 0.02, 1.0e-6
+    comp[5], comp[6], comp[7], comp[9], comp[11], comp[12] = 2e-4, 4e-6, 1.2e-2, 6e-3, 1e-6, 0.0
+    return dl, tl, comp
+
+
+@pytest.mark.parametrize("lnulos1", [False, True])
+def test_network_above_tcut5_matches_plain_engeb(physics_constants, monkeypatch, lnulos1):
+    """engeb's kernel above TCUT(5) against engeb's plain code, bit for bit, both neutrino-loss branches. With LNULOS1
+    the plain code's NEUTRINO is the kernel's (_neutrino_nb, checked against the Fortran below): this interpreter's
+    math.sin and math.cos need not be the C library's that gfortran and Numba call."""
+    monkeypatch.setattr(ovrtrn_mod, "taucz", 0.0)
+    monkeypatch.setattr(nmlpar_mod, "lnulos1", lnulos1)
+    monkeypatch.setattr(engeb, "neutrino", lambda t, d, x, y, zc, zo, *_: neutrino_m._neutrino_nb(t, d, x, y, zc, zo))
+    dl, tl, comp = _hot_grid()
+    keep = engeb.state_in().copy()
+    a, ar = _stack(Network()(dl, tl, comp))
+    engeb.state_out(keep)
+    monkeypatch.setattr(accel, "USE_NUMBA", False)
+    ref, ref_rates = _reference(dl, tl, comp)
+    engeb.state_out(keep)
+    assert np.isfinite(a).all() and (a[10] < 0).all()           # ENU, the losses, negative everywhere here
+    assert a.tobytes() == ref.tobytes()
+    assert ar.tobytes() == ref_rates.tobytes()
+
+
+@pytest.mark.skipif(shutil.which("gfortran") is None, reason="gfortran not found")
+def test_neutrino_kernel_matches_fortran():
+    """neutrino._neutrino_nb against YREC's NEUTRINO (with NULOSSES, SNEUT, IFERMI12, ZFERMIM12), compiled with
+    gfortran -O3 as the Makefile's release build, on random points, bit for bit."""
+    src = [os.path.join(_PROJ, "yrec", "src", f + ".f") for f in _NU_FILES]
+    if not all(os.path.isfile(f) for f in src):
+        pytest.skip("YREC's sources not beside the repository")
+    key = hashlib.sha1(b"".join(open(f, "rb").read() for f in src)).hexdigest()[:12]
+    out = os.path.join(os.environ.get("BUILD", os.path.join(_PROJ, "build")), "test-cwd-netcomp", f"libnu-{key}.so")
+    if not os.path.isfile(out):
+        os.makedirs(os.path.dirname(out), exist_ok=True)
+        flags = ["-ffixed-line-length-132", "-cpp", "-O3", "-w", "-fPIC", "-shared"]
+        subprocess.run(["gfortran", *flags, "-o", out, *src], check=True)
+    lib = ctypes.CDLL(out)
+    rng = np.random.default_rng(20261120)
+    bad = 0
+    for _ in range(2000):
+        t = 10.0 ** rng.uniform(7.0, 9.8)
+        d = 10.0 ** rng.uniform(-3.0, 9.0)
+        x = rng.uniform(0.0, 0.75)
+        zc = rng.uniform(0.0, 0.01)
+        zo = rng.uniform(0.0, 0.01)
+        y = 1.0 - x - zc - zo - 0.002
+        v = [ctypes.c_double(u) for u in (t, d, x, y, zc, zo, 0.0, 0.0, 0.0)]
+        lib.neutrino_(*[ctypes.byref(u) for u in v])
+        f = np.array([v[6].value, v[7].value, v[8].value])
+        k = np.array(neutrino_m._neutrino_nb(t, d, x, y, zc, zo))
+        bad += f.tobytes() != k.tobytes()
+    assert bad == 0

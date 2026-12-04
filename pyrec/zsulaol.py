@@ -45,7 +45,7 @@ def zsulaol() -> None:
     # gfortran -O3 vectorizes this loop: pairs of values go through libmvec's log10, a last odd one (assumed: the
     # recorded table has 52) through the scalar log10, which can differ in the last bit (pyrec/libmvec.py).
     for it in range(1, z.numtz + 1):
-        z.zot[it] = (libmvec.log10 if libmvec.vector_loop(1, z.numtz, it) else math.log10)(z.zot[it])
+        z.zot[it] = (libmvec.log10 if libmvec.vector_loop(1, z.numtz, it, log10=True) else math.log10)(z.zot[it])
 
     # For each temperature, a spline in density (Fortran lines 26–49).
     for it in range(1, z.numtz + 1):

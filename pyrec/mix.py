@@ -281,10 +281,7 @@ def _settle(delts: float, hcomp: np.ndarray, hd: np.ndarray, hp: np.ndarray, hr:
     # Fortran lines 417–420. DO 130 is vectorized: EXP is libmvec's vector
     # exp but on an odd last iteration (Fortran line 419).
     stot = math.exp(c.cln * hstot)
-    for i in range(1, m + 1):  # DO 130: d ln P/dr = -G m rho / (r^2 P)
-        vexp = libmvec.exp if libmvec.vector_loop(1, m, i) else math.exp
-        hqpr[i] = -vexp(c.cln * (hd[i] + c.cgl + hs[i] - 2.0 * hr[i]
-                                 - hp[i]))
+    (_pressure_gradient_nb if accel.USE_NUMBA else _pressure_gradient)(m, hd, hs, hr, hp, hqpr, c.cln, c.cgl)
 
     # The outer boundary: the surface convection zone, or the first point
     # (inward from JENV) where Y exceeds YMIN (Fortran lines 421–438).
@@ -699,3 +696,20 @@ def _mix_dburn_nb(hcomp, ht, hs2, m, ddage, nrzone, nzone, mrzone, mxzone, tcut,
     for k in range(1, nzone + 1):
         dburn_m._dburn_nb(mxzone[k, 1], mxzone[k, 2], m, hs2, hcomp, dt, hcompp, drate, drate0, fmassacc, compacc,
                           lmdot, dmdt0)
+
+
+def _pressure_gradient(m: int, hd: np.ndarray, hs: np.ndarray, hr: np.ndarray, hp: np.ndarray, hqpr: np.ndarray,
+                       cln: float, cgl: float) -> None:
+    """d ln P/dr = -G m rho / (r^2 P) by shell (DO 130; Fortran line 419), with libmvec's EXP where the Fortran's
+    loop is vectorized; compiled as `_pressure_gradient_nb`."""
+    for i in range(1, m + 1):
+        if _vector_loop(1, m, i):
+            hqpr[i] = -_vexp(cln * (hd[i] + cgl + hs[i] - 2.0 * hr[i] - hp[i]))
+        else:
+            hqpr[i] = -math.exp(cln * (hd[i] + cgl + hs[i] - 2.0 * hr[i] - hp[i]))
+
+
+# The kernel's libmvec names (the ctypes function, or the scalar one without libmvec), rebound to the kernels' below.
+_vexp = libmvec.exp
+_vector_loop = libmvec.vector_loop
+_pressure_gradient_nb = accel.njit_as(_pressure_gradient, _vexp=libmvec.exp_nb, _vector_loop=libmvec.vector_loop_nb)

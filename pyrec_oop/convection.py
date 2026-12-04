@@ -21,7 +21,6 @@ from typing import ClassVar
 
 from pyrec import accel
 from pyrec import dpmix_mod
-from pyrec import nmlpar_mod
 from pyrec import tpgrad as _tpgrad
 from pyrec.tpgrad import _tpgrad_nb
 from pyrec_oop.physics import ConvectionBase
@@ -40,7 +39,8 @@ NAMES = {
     # (dnabla_dlnt, dnabla_dlnp, dnabla_dlnr: in and out, as TPGRAD's QACT, QACP, QACR are; returned as passed in
     # where the kernel sets none)
     # kernel_args (tpgrad.ConvectionData): constants_mod's CLN, CLSUNL, CGL, CDELRL, CMIXL2, CMIXL3, CC13; nmlpar_mod's
-    # LADOV, TGCUT; dpmix_mod's IOV1, IOV2 (the overshoot region's shells).
+    # LADOV, TGCUT, SPOTF, SPOTX, LSDEPTH (the spots); dpmix_mod's IOV1, IOV2 (the overshoot region's shells); and
+    # TEFFL, log Teff as the chain's caller passes it (pyrec.families.convection_args), read only with spots.
 }
 
 
@@ -57,7 +57,8 @@ class Convection(ConvectionBase):
 
     `point` is pyrec's tpgrad kernel (tpgrad._tpgrad_nb, unchanged) on the family's data (tpgrad.data_in(): the
     constants and settings); its status 1 (the negative square root's stop, the cubic's non-convergence) goes to
-    `plain`, pyrec's tpgrad, as in pyrec. `serves()` is False with spots (SPOTF), which only the plain code has.
+    `plain`, pyrec's tpgrad, as in pyrec. The kernel holds the spots' correction (SPOTF, SPOTX,
+    LSDEPTH; Nov 20, 2026), so `serves()` is always True.
 
     """
 
@@ -80,13 +81,14 @@ class Convection(ConvectionBase):
                           d2lnrho_dlnt2, d2lnrho_dlnt_dlnp, dnabla_ad_dlnt, dnabla_ad_dlnp, dnabla_dlnt,
                           dnabla_dlnp, dnabla_dlnr, dcp_dlnt, dcp_dlnp, want_derivatives, distortion_fp,
                           distortion_ft, mixing_length, d.cln, d.clsunl, d.cgl, d.cdelrl, d.cmixl2, d.cmixl3,
-                          d.cc13, d.ladov, overshoot_point, d.iov1, d.iov2, d.tgcut)
+                          d.cc13, d.ladov, overshoot_point, d.iov1, d.iov2, d.tgcut, d.teffl, d.spotf, d.spotx,
+                          d.lsdepth)
 
     def kernel_args(self):
         return _tpgrad.data_in()
 
     def serves(self) -> bool:
-        return nmlpar_mod.spotf == 0.0
+        return True                    # the spots (SPOTF) are in the kernel (Nov 20, 2026)
 
     def plain(self, *args, overshoot_point: int | None = None):
         """pyrec's tpgrad (33 arguments, 7 results); with overshoot_point, DPMIX_MOD's IOVIM is set for the call and

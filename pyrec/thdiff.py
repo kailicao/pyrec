@@ -1,12 +1,20 @@
 """Python version of thdiff.f (YREC 7be4133): Burgers' equations for the
-diffusion of the species in a fully ionised plasma (Thoul et al. 1994)."""
+diffusion of the species in a fully ionised plasma (Thoul et al. 1994).
+
+Functions
+---------
+thdiff : The routine (THDIFF); with Numba, compiled from the same source as `_thdiff_nb` (calling the kernels of
+    ludcmp and lubksb), which microdiff_cod.py's kernel calls (Nov 20, 2026).
+
+"""
 
 import math
 
 import numpy as np
 
-from pyrec.lubksb import lubksb
-from pyrec.ludcmp import ludcmp
+from pyrec import accel
+from pyrec.lubksb import _lubksb_nb, lubksb
+from pyrec.ludcmp import _ludcmp_nb, ludcmp
 
 MMAX = 20
 NMAX = 42
@@ -30,7 +38,7 @@ def thdiff(m: int, a: np.ndarray, z: np.ndarray, x: np.ndarray, cl: np.ndarray, 
 
     # Work arrays (Fortran lines 48–56).
     # Suspected bug (see the page): no check that m <= MMAX.
-    indx = np.zeros(NMAX + 1, dtype=int)
+    indx = np.zeros(NMAX + 1, dtype=np.int64)
     c = np.zeros(MMAX + 1)
     xx = np.zeros((MMAX + 1, MMAX + 1))
     y = np.zeros((MMAX + 1, MMAX + 1))
@@ -70,9 +78,10 @@ def thdiff(m: int, a: np.ndarray, z: np.ndarray, x: np.ndarray, cl: np.ndarray, 
             xx[i, j] = a[j] / (a[i] + a[j])
             y[i, j] = a[i] / (a[i] + a[j])
             yy[i, j] = 3.0 * y[i, j] + 1.3 * xx[i, j] * a[j] / a[i]
+            # Z(I)**2 as gfortran computes it, z*z (README, Values; precheck, Nov 20, 2026).
             k[i, j] = (1.0 * cl[i, j]
                        * math.sqrt(a[i] * a[j] / (a[i] + a[j])) * c[i] * c[j]
-                       * z[i]**2 * z[j]**2)
+                       * (z[i] * z[i]) * (z[j] * z[j]))
 
     # Right-hand sides: alpha (pressure), nu (temperature), gamma
     # (concentrations) (Fortran lines 118–164).
@@ -182,3 +191,6 @@ def thdiff(m: int, a: np.ndarray, z: np.ndarray, x: np.ndarray, cl: np.ndarray, 
         at[i] = nu[i]
         for j in range(1, m + 1):
             ax[i, j] = gamma[i, j]
+
+
+_thdiff_nb = accel.njit_as(thdiff, ludcmp=_ludcmp_nb, lubksb=_lubksb_nb)

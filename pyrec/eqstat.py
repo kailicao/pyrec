@@ -256,8 +256,10 @@ def eos_tail(r: np.ndarray, tl: float, pl: float, x: float, z: float, fxion: np.
     status, rlast, t6 = int(r[25]), float(r[26]), float(r[27])
     if flags & 1:
         fo = eqstat2_mod.fo
-        iounits_mod.write(iounits_mod.ishort, f" EQSTAT2: BETA is negative: TL,PL,BETA,1-BETA "
-                                              f"{tl} {pl} {float(fo[0])} {1.0 - float(fo[0])}")
+        # list-directed (eqstat2.f lines 159-162)
+        iounits_mod.write(iounits_mod.ishort, " EQSTAT2: BETA is negative: TL,PL,BETA,1-BETA"
+                                              + "".join(iounits_mod.list_real(v) for v in
+                                                        (tl, pl, float(fo[0]), 1.0 - float(fo[0]))))
     if flags & 2:
         eqsaha_mod._failure(tl, pl)
     if flags & 4:
@@ -277,13 +279,16 @@ def eos_tail(r: np.ndarray, tl: float, pl: float, x: float, z: float, fxion: np.
 
 @accel.njit(_nrt=False)
 def _eqstat_k(tl: float, pl: float, x: float, z: float, fxion: np.ndarray, lderiv: bool, latmo: bool, ksaha: int,
-              ea: tuple, ist: np.ndarray, r: np.ndarray) -> bool:
+              qdt: float, qdp: float, qcp: float, dela: float, ea: tuple, ist: np.ndarray, r: np.ndarray) -> bool:
     """eqstat's dispatch without numerical derivatives, through eqstat2's kernel, for a chain.
 
     Parameters
     ----------
     tl, pl, x, z, lderiv, latmo, ksaha
-        As eqstat's; T, P, DL, D, and the derivatives passed in are zero, as qatm and qenv pass them.
+        As eqstat's; T, P, DL, D, and the second derivatives passed in are zero, as qatm and qenv pass them.
+    qdt, qdp, qcp, dela : float
+        QDT, QDP, QCP, DELA passed in: qatm's SAVE'd values, which with LATMO the EOS may leave as they are (qatm.eqsv);
+        zero from qenv, whose EOS call sets them.
     fxion : np.ndarray, shape: `(4,)`, dtype: ``float``
         Set: the ionization fractions (index 0 unused).
     ea : tuple
@@ -313,8 +318,8 @@ def _eqstat_k(tl: float, pl: float, x: float, z: float, fxion: np.ndarray, lderi
     zzdh = ec[18]
     ist[7] = ksaha                                  # KSSAHAX = KSAHA (eqstat's misspelling)
     # OOP eos: through `eos_point` (_eos_point, eqstat2's kernel; or the installed family's, families.py).
-    v = eos_point(tl, pl, 0.0, x, z, comp, fxion, 0.0, 0.0, lderiv, latmo, ksaha, xxdh, yydh, zzdh, ist[0], ist[1],
-                  ist[2], ist[3], ssv, data)
+    v = eos_point(tl, pl, 0.0, x, z, comp, fxion, qdt, qdp, qcp, dela, lderiv, latmo, ksaha, xxdh, yydh, zzdh, ist[0],
+                  ist[1], ist[2], ist[3], ssv, data)
     r[0] = v[0]
     r[1] = v[1]
     r[2] = v[2]

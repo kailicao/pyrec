@@ -59,8 +59,7 @@ def _read_values(unit: int, n: int) -> list:
     vals = []
     while len(vals) < n:
         rec = iounits_mod.read(unit)
-        vals.extend(float(v.replace('D', 'E').replace('d', 'e'))
-                    for v in rec.replace(',', ' ').split())
+        vals.extend(iounits_mod.fortran_real(v) for v in rec.replace(',', ' ').split())
     return vals[:n]
 
 

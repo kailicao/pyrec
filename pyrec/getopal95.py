@@ -6,7 +6,7 @@ Functions
 getopal95_stencil : The first of the four grid points around a value, searched from the last call's (Fortran lines
     113–131 in log T, 143–161 in log R).
 getopal95 : The routine (its Numba kernel when accel.USE_NUMBA and fast_path).
-fast_path : Whether the kernel's paths (2D and 3D) serve a call.
+fast_path : Whether the kernel's paths (2D, 3D, and, since Nov 20, 2026, 4D) serve a call.
 kernel_args : The module arrays the kernel takes, in its order (the work array last).
 state_in, state_out : The module scalars and SAVE'd locals to and from the kernel's arrays.
 kernel : The kernel's call, the scalars written back.
@@ -15,8 +15,8 @@ _getopal95_nb, _getopal95_stencil_nb, _x_stencil_nb : The kernels; getopac's cal
 
 Constants
 ---------
-WK_STENCIL, WK_OP95, NWK : The first rows of the kernel's work array for _x_stencil's and op953d's (op952d's)
-    arrays, and its rows (the kernels allocate nothing: they run without reference counting in the chains).
+WK_STENCIL, WK_OP95, NWK : The first rows of the kernel's work array for _x_stencil's and op953d's (op952d's,
+    op954d's) arrays, and its rows (the kernels allocate nothing: they run without reference counting in the chains).
 
 The empty cells of the tables hold 9.9 or more (the literal 9.9D0 of Fortran lines 177–199, kept where written).
 
@@ -35,7 +35,7 @@ from pyrec.interp import _interp_nb, interp
 from pyrec.intrp2 import _intrp2_nb, intrp2
 from pyrec.op952d import _op952d_nb, op952d
 from pyrec.op953d import _op953d_nb, op953d
-from pyrec.op954d import op954d
+from pyrec.op954d import _op954d_nb, op954d
 
 NUMT = 70
 NUMD = 19
@@ -45,10 +45,11 @@ ZTAB_TOL = 1.0e-4  # Relative distance of Z from the table's ZTAB served by the 
 ZTAB_MIN = 1.0e-6  # The floor of the relative distance's denominator (1.0D-6, line 255).
 XOP95_TOL = 1.0e-4  # Distance of X from the surface table's XOP95 served by the 2D path (1.0D-4, line 256).
 # The kernels' work array: rows 0-2 for A, B, C, rows 3-4 for _x_stencil's A, B, rows 5- for op953d's (or op952d's)
-# local arrays; getalex06's kernel, called before getopal95's by getopac's, uses rows 0-6 (Nov 17, 2026).
+# local arrays (op954d's eight, C ... CZD, on the 4D path); getalex06's kernel, called before getopal95's by
+# getopac's, uses rows 0-6 (Nov 17, 2026).
 WK_STENCIL = 3
 WK_OP95 = 5
-NWK = WK_OP95 + 5
+NWK = WK_OP95 + 8
 
 # GETOPAL95 has SAVE: its locals keep their values between calls. Only
 # LSHIFT is read before it is set (a suspected bug, see the page); the work arrays A, B, C are
@@ -130,6 +131,9 @@ def _x_stencil(k: int, x: float, zz: float) -> None:
 
     jx = op95interp_mod.jx
     xxg = llot95a_mod.xxg
+    if accel.USE_NUMBA:     # the same statements compiled (Nov 20, 2026: the 4D path's plain calls, 4 a point)
+        _x_stencil_nb(k, x, zz, jx, xxg, op95interp_mod.bx, _wk[WK_STENCIL:])
+        return
 
     # Stencil in X (Fortran lines 263–281, 366–384).
     if x > xxg[jx[k, 1] + 2]:
@@ -213,10 +217,10 @@ def getopal95(dl: float, tl: float, x: float, z: float, o: float, ol: float, qod
     jd = im.jd
     jx = im.jx
 
-    # The Numba kernel (accel.py), for the 2D and 3D paths (the solar run's); the 4D path and the stop for a T
-    # outside the table stay in plain Python, below.
+    # The Numba kernel (accel.py), for the 2D, 3D, and 4D paths; the stop for a T outside the table, and the 4D path
+    # forced for the acoustic-depth output, stay in plain Python, below.
     if accel.USE_NUMBA and fast_path(tl, z):
-        return kernel(dl, tl, x)
+        return kernel(dl, tl, x, z)
 
     # log R = log rho - 3 (log T - 6), and the check of T (Fortran lines 88–96).
     im.rho_t63l = dl - 3.0 * (tl - 6.0)
@@ -361,8 +365,9 @@ def getopal95(dl: float, tl: float, x: float, z: float, o: float, ol: float, qod
 # (RHO_T63L, RHO_T63LL), written back by kernel(). getopac's kernel calls _getopal95_nb directly.
 
 def fast_path(tl: float, z: float) -> bool:
-    """True when the kernel's paths serve the call: T within the table, and Z that of the table (no 4D path;
-    Fortran lines 92 and 254–255).
+    """True when the kernel's paths serve the call: T within the table, and the 4D path not forced for the
+    acoustic-depth output (Fortran lines 92 and 254). Before Nov 20, 2026 the 4D path (Z off the table's) was plain
+    Python too.
 
     Parameters
     ----------
@@ -372,25 +377,23 @@ def fast_path(tl: float, z: float) -> bool:
     Returns
     -------
     bool
-        False for the stop (T outside the table) and the 4D path.
+        False for the stop (T outside the table) and the forced 4D path.
 
     """
     tgr = llot95a_mod.tgr
-    ztab = llot95_mod.ztab
-    return (not (tl < tgr[1] or tl > tgr[NUMT]) and not (acdpth_mod.ladon and acdpth_mod.lacout)
-            and abs(z - ztab) / max(ztab, ZTAB_MIN) <= ZTAB_TOL)
+    return not (tl < tgr[1] or tl > tgr[NUMT]) and not (acdpth_mod.ladon and acdpth_mod.lacout)
 
 
 def kernel_args() -> tuple:
-    """op95interp_mod's and the tables' arrays, as _getopal95_nb takes them after (dl, tl, x), then the kernels' work
-    array (_wk, shape `(NWK, 5)`)."""
+    """op95interp_mod's and the tables' arrays, as _getopal95_nb takes them after (dl, tl, x, z), then the kernels'
+    work array (_wk, shape `(NWK, 5)`)."""
     im = op95interp_mod
     return (im.jx, im.jd, im.bt, im.btt, im.bd, im.bdd, im.bx, im.rlh, im.lexh, llot95a_mod.tgr, llot95a_mod.r0gr,
             llot95a_mod.xxg, llot95_mod.cappa, llot95a_mod.cappa2, llot95e_mod.cappae, llot95_mod.ztab,
-            llot95e_mod.xop95, _wk)
+            llot95e_mod.xop95, llot95a_mod.zzg, llot95a_mod.nz, im.bz, _wk)
 
 
-_ist = np.zeros(5, dtype=np.int64)    # reused at each call (building new arrays costs more than the kernel's work)
+_ist = np.zeros(6, dtype=np.int64)    # reused at each call (building new arrays costs more than the kernel's work)
 _fst = np.zeros(2)
 _wk = np.zeros((NWK, 5))    # the kernels' work array (kernel_args)
 
@@ -400,8 +403,8 @@ def state_in() -> tuple:
 
     Returns
     -------
-    ist : np.ndarray, shape: `(5,)`, dtype: ``int64``
-        JT, LEXTL, LEXTH (op95interp_mod), LSHIFT, LCHK (this file's SAVE'd locals).
+    ist : np.ndarray, shape: `(6,)`, dtype: ``int64``
+        JT, LEXTL, LEXTH (op95interp_mod), LSHIFT, LCHK (this file's SAVE'd locals), JZ (op95interp_mod).
     fst : np.ndarray, shape: `(2,)`, dtype: ``float64``
         RHO_T63L, RHO_T63LL (op95interp_mod).
 
@@ -413,6 +416,7 @@ def state_in() -> tuple:
     ist[2] = im.lexth
     ist[3] = lshift
     ist[4] = lchk
+    ist[5] = im.jz
     fst[0] = im.rho_t63l
     fst[1] = im.rho_t63ll
     return ist, fst
@@ -422,16 +426,16 @@ def state_out(ist: np.ndarray, fst: np.ndarray) -> None:
     """Write the kernel's ist and fst (as state_in's) back to op95interp_mod and this file's LSHIFT, LCHK."""
     global lshift, lchk
     im = op95interp_mod
-    jt, lextl, lexth, lsh, lch = ist.tolist()
-    im.jt = jt
+    jt, lextl, lexth, lsh, lch, jz = ist.tolist()
+    im.jt, im.jz = jt, jz
     im.lextl, im.lexth, lshift, lchk = lextl != 0, lexth != 0, lsh != 0, lch != 0
     im.rho_t63l, im.rho_t63ll = fst.tolist()
 
 
-def kernel(dl: float, tl: float, x: float) -> tuple[float, float, float, float]:
-    """The kernel's call on getopal95's (dl, tl, x), the module scalars written back: (o, ol, qod, qot)."""
+def kernel(dl: float, tl: float, x: float, z: float) -> tuple[float, float, float, float]:
+    """The kernel's call on getopal95's (dl, tl, x, z), the module scalars written back: (o, ol, qod, qot)."""
     ist, fst = state_in()
-    r = _getopal95_nb(dl, tl, x, *kernel_args(), ist, fst)
+    r = _getopal95_nb(dl, tl, x, z, *kernel_args(), ist, fst)
     state_out(ist, fst)
     return r
 
@@ -486,14 +490,16 @@ def _x_stencil_nb(k: int, x: float, zz: float, jx: np.ndarray, xxg: np.ndarray, 
 
 
 @accel.njit(_nrt=False)
-def _getopal95_nb(dl: float, tl: float, x: float, jx: np.ndarray, jd: np.ndarray, bt: np.ndarray, btt: np.ndarray,
-                  bd: np.ndarray, bdd: np.ndarray, bx: np.ndarray, rlh: np.ndarray, lexh: np.ndarray,
-                  tgr: np.ndarray, r0gr: np.ndarray, xxg: np.ndarray, cappa: np.ndarray, cappa2: np.ndarray,
-                  cappae: np.ndarray, ztab: float, xop95: float, wk: np.ndarray, ist: np.ndarray,
+def _getopal95_nb(dl: float, tl: float, x: float, z: float, jx: np.ndarray, jd: np.ndarray, bt: np.ndarray,
+                  btt: np.ndarray, bd: np.ndarray, bdd: np.ndarray, bx: np.ndarray, rlh: np.ndarray,
+                  lexh: np.ndarray, tgr: np.ndarray, r0gr: np.ndarray, xxg: np.ndarray, cappa: np.ndarray,
+                  cappa2: np.ndarray, cappae: np.ndarray, ztab: float, xop95: float, zzg: np.ndarray, nz: np.ndarray,
+                  bz: np.ndarray, wk: np.ndarray, ist: np.ndarray,
                   fst: np.ndarray) -> tuple[float, float, float, float]:
-    """getopal95's kernel on the 2D and 3D paths (Fortran lines 88–103, 113–326): the module arrays as kernel_args()
-    gives them (changed in place; wk the work array, shape `(NWK, 5)`), the scalars in ist and fst as state_in()
-    gives them; returns (o, ol, qod, qot)."""
+    """getopal95's kernel on the 2D, 3D, and 4D paths (Fortran lines 88–103, 113–427; the 4D path since Nov 20,
+    2026): the module arrays as kernel_args() gives them (changed in place; wk the work array, shape `(NWK, 5)`),
+    the scalars in ist and fst as state_in() gives them; returns (o, ol, qod, qot). The caller checked that T is
+    within the table and that the 4D path is not forced (fast_path)."""
     a = wk[0]
     b = wk[1]
     c = wk[2]
@@ -570,10 +576,44 @@ def _getopal95_nb(dl: float, tl: float, x: float, jx: np.ndarray, jd: np.ndarray
     ist[4] = lchk
     fst[0] = rho_t63l
     fst[1] = rho_t63ll
-    # The 2D or 3D path (the caller checked that Z is the table's).
-    if abs(x - xop95) <= XOP95_TOL:
-        return _op952d_nb(jx, jt, jd, bd, bdd, bt, btt, bx, lextl, lexth, lexh, rho_t63l, rho_t63ll, rlh, cappae,
+    # 2D, 3D, or 4D (Fortran lines 254–326; fast_path left out the 4D path forced for the acoustic-depth output).
+    if abs(z - ztab) / max(ztab, ZTAB_MIN) <= ZTAB_TOL:
+        if abs(x - xop95) <= XOP95_TOL:
+            return _op952d_nb(jx, jt, jd, bd, bdd, bt, btt, bx, lextl, lexth, lexh, rho_t63l, rho_t63ll, rlh, cappae,
+                              wk[WK_OP95:])
+        _x_stencil_nb(1, x, ztab, jx, xxg, bx, wk[WK_STENCIL:])
+        return _op953d_nb(jx, jt, jd, bd, bdd, bt, btt, bx, lextl, lexth, lexh, rho_t63l, rho_t63ll, rlh, cappa,
                           wk[WK_OP95:])
-    _x_stencil_nb(1, x, ztab, jx, xxg, bx, wk[WK_STENCIL:])
-    return _op953d_nb(jx, jt, jd, bd, bdd, bt, btt, bx, lextl, lexth, lexh, rho_t63l, rho_t63ll, rlh, cappa,
-                      wk[WK_OP95:])
+    # label 153: 4D in Z, X, T, rho; the nearest tables in Z (Fortran lines 330–361), as the plain code.
+    jz = ist[5]
+    if z > zzg[jz + 2]:
+        found = False
+        for i in range(jz + 3, NUMZ):
+            if z < zzg[i]:
+                jz = i - 2
+                found = True
+                break
+        if not found:
+            jz = NUMZ - 3
+    else:
+        found = False
+        for i in range(jz + 1, 1, -1):
+            if z >= zzg[i]:
+                jz = i - 1
+                found = True
+                break
+        if not found:
+            jz = 1
+    jz = min(jz, NUMZ - 3)
+    ist[5] = jz
+    for i in range(1, 5):
+        a[i] = zzg[jz + i - 1]
+    _intrp2_nb(a, b, z)
+    for i in range(1, 5):
+        bz[i] = b[i]
+    # The nearest tables in X at each Z, then the 4D interpolation (Fortran lines 363–427).
+    for k in range(1, 5):
+        _x_stencil_nb(k, x, zzg[jz + k - 1], jx, xxg, bx, wk[WK_STENCIL:])
+    w = wk[WK_OP95:]
+    return _op954d_nb(nz, jz, jx, jt, jd, bd, bdd, bt, btt, bx, bz, lextl, lexth, lexh, rho_t63l, rho_t63ll, rlh,
+                      cappa2, w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7])

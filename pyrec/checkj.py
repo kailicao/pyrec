@@ -3,6 +3,7 @@ angular-momentum transport."""
 
 import numpy as np
 
+from pyrec import accel
 from pyrec import difad2_mod
 from pyrec import difad_mod
 from pyrec import egrid_mod
@@ -92,15 +93,8 @@ def checkj(hd: np.ndarray, hjmp: np.ndarray, hjmsav: np.ndarray, hr: np.ndarray,
 
     # Convergence: the largest fractional change of j over the iteration,
     # and where it occurs; hjmp becomes hjm (Fortran lines 171–189).
-    delji[it] = (hjm[1] - hjmp[1]) / hjmp[1]
-    hjmp[1] = hjm[1]
-    imaxi[it] = 1
-    for i in range(2, m + 1):
-        dj = (hjm[i] - hjmp[i]) / hjmp[i]
-        if abs(dj) > abs(delji[it]):
-            delji[it] = dj
-            imaxi[it] = i
-        hjmp[i] = hjm[i]
+    largest = _largest_change_nb if accel.USE_NUMBA else _largest_change
+    delji[it], imaxi[it] = largest(m, hjm, hjmp)
     if abs(delji[it]) <= n.djok:
         lok = True
 
@@ -301,3 +295,22 @@ def _detailed_print(hjm: np.ndarray, hjmsav: np.ndarray, hv: np.ndarray, imin: i
                 iounits_mod.write(imodpt, f" {i:5d}"
                                   + "".join(f"{v:12.3E}" for v in vals))
     return idm
+
+
+def _largest_change(m: int, hjm: np.ndarray, hjmp: np.ndarray) -> tuple[float, int]:
+    """The largest fractional change of j over the iteration and its shell, with hjmp set to hjm (Fortran lines
+    171–186); compiled as `_largest_change_nb`. Returns (delji, imaxi)."""
+    delji = (hjm[1] - hjmp[1]) / hjmp[1]
+    hjmp[1] = hjm[1]
+    imaxi = 1
+    for i in range(2, m + 1):
+        dj = (hjm[i] - hjmp[i]) / hjmp[i]
+        if abs(dj) > abs(delji):
+            delji = dj
+            imaxi = i
+        hjmp[i] = hjm[i]
+    return delji, imaxi
+
+
+# The kernel (accel.py): the same statements, compiled.
+_largest_change_nb = accel.njit(_largest_change)

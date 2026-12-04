@@ -56,6 +56,11 @@ fmilne = fmodpt = fopale06 = fscomp = ''
 fshort = fsnu = fstch = fstor = ftrack = fcondopacp = ''
 fcalcad = ''        # FCLCD
 yrec1 = yrec2 = ''
+# Not in the Fortran: a run's settings from a configuration (pyrec_oop's run, from YAML) in place of the two
+# namelist files: (label, [(where, name, value), ...]), each value stored where its variable lives, as the namelist
+# reader stores it (`apply_settings`); the label is printed where the namelists' paths would be. None: the namelists
+# named on the command line, as in YREC.
+settings = None
 cmd = ''
 sum_frac = 0.0
 last_slash_idx = 0  # Suspected bug (see the page): unset without a '/'
@@ -224,6 +229,9 @@ def _l(flag):
     return 'T' if flag else 'F'
 
 
+_iw = iounits_mod.iw   # an integer in an Iw format, as gfortran writes it (asterisks when it does not fit)
+
+
 def _e0(v: float, w: int, d: int) -> str:
     """Fortran Ew.d under the scale factor 0P, as gfortran writes it.
 
@@ -272,7 +280,7 @@ def _value(token, like):
     number = token.replace('d', 'e').replace('D', 'E')
     if isinstance(like, (int, np.integer)):
         return int(float(number))
-    return float(number)
+    return iounits_mod.fortran_real(token)  # every form of a real Fortran's namelist input reads
 
 
 def _fortran_order(shape, start):
@@ -340,6 +348,118 @@ def _read_namelist(path, group, members, owners):
                 where = next(place)
                 like = current[where]
                 current[where] = _value(item, like)
+
+
+def apply_settings(values, owners) -> None:
+    """Not in the Fortran: store a configuration's values where the namelist reader would (`_read_namelist`).
+
+    Every value is checked against the type and shape of the member it sets before any is stored, so that a
+    wrong value stores nothing.
+
+    Parameters
+    ----------
+    values : list of (str, str, object)
+        (where, name, value) for members of _CONTROL and _PHYSICS; an array's value is a list (nested for a
+        matrix, its rows the first index) from index 1 on, the entries not given left as they are.
+    owners : dict
+        Where each kind of member lives (`_owners`).
+
+    Raises
+    ------
+    KeyError
+        For a name that is not a member of the two namelists.
+    ValueError
+        For a value of the wrong type or shape (`settings_value`), naming the member.
+
+    """
+    members = set(_CONTROL) | set(_PHYSICS)
+    stores = []
+    for where, name, value in values:
+        if (where, name) not in members:
+            raise KeyError(f"{name}: not a member of the CONTROL or PHYSICS namelist")
+        owner = owners[where]
+        current = getattr(owner, name)
+        if isinstance(current, (np.ndarray, list)):
+            for index, item in _entries(name, value, current):
+                stores.append((current, index, settings_value(name, item, current[index])))
+        else:
+            stores.append((owner, name, settings_value(name, value, current)))
+    for target, key, value in stores:
+        if isinstance(target, (np.ndarray, list)):
+            target[key] = value
+        else:
+            setattr(target, key, value)
+
+
+def _entries(name, value, current):
+    """Not in the Fortran: an array member's value as (index, entry) pairs, index 1 on, checked against its shape."""
+
+    shape = (len(current),) if isinstance(current, list) else current.shape
+    if isinstance(value, np.ndarray):
+        value = value.tolist()
+    out = []
+
+    def walk(v, index):
+        depth = len(index)
+        if depth == len(shape):
+            if isinstance(v, (list, tuple, np.ndarray)):
+                raise ValueError(f"{name}: {len(shape)} dimension(s) expected, more given")
+            out.append((tuple(index) if len(shape) > 1 else index[0], v))
+            return
+        if not isinstance(v, (list, tuple)):
+            raise ValueError(f"{name}: {len(shape)} dimension(s) expected (a list"
+                             + (" of lists" if len(shape) > 1 else '') + f"), {depth} given: {v!r}")
+        if len(v) > shape[depth] - 1:
+            raise ValueError(f"{name}: {len(v)} entries given along dimension {depth + 1}, at most "
+                             f"{shape[depth] - 1}")
+        for i, item in enumerate(v, start=1):
+            walk(item, index + [i])
+
+    walk(value, [])
+    return out
+
+
+_NUMBER = re.compile(r'[+-]?(\d+\.?\d*|\.\d+)([eEdDqQ][+-]?\d+|[+-]\d+)?$')  # a real as Fortran reads it
+_LOGICAL = re.compile(r'\.?[TtFf]')
+
+
+def settings_value(name, value, like):
+    """Not in the Fortran: a configuration's value in the type of the member it sets, checked as the namelist
+    reader reads (`_value`): a logical from a bool or Fortran's T, F, .TRUE., .FALSE. (any case); a number
+    from a number or a numeric string (a D exponent allowed), an integer only from an integral value; a
+    CHARACTER member only from a string. None (an empty YAML value) is refused.
+
+    Raises
+    ------
+    ValueError
+        Naming the member, for a value of the wrong type.
+
+    """
+    if isinstance(value, np.generic):
+        value = value.item()
+    if value is None:
+        raise ValueError(f"{name}: no value given (an empty YAML value)")
+    if isinstance(like, (bool, np.bool_)):
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, str) and _LOGICAL.match(value.strip()):
+            return _value(value.strip(), like)
+        raise ValueError(f"{name}: a logical expected (true/false, or Fortran's T, F, .true., .false.), "
+                         f"{value!r} given")
+    if isinstance(like, str):
+        if isinstance(value, str):
+            return value
+        raise ValueError(f"{name}: a string expected, {value!r} given" + (
+            " (YAML reads an unquoted yes/no/on/off as a logical: quote it)" if isinstance(value, bool) else ''))
+    if isinstance(value, str) and _NUMBER.match(value.strip()):
+        value = iounits_mod.fortran_real(value)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{name}: a number expected, {value!r} given")
+    if isinstance(like, (int, np.integer)):
+        if isinstance(value, float) and not value.is_integer():
+            raise ValueError(f"{name}: an integer expected, {value!r} given")
+        return int(value)
+    return float(value)
 
 
 # The declared lengths of the namelists' CHARACTER members (Fortran lines
@@ -552,18 +672,27 @@ def parmin(falex06: str, fallard: str, fatm: str, ffermi: str, fliv95: str, fpat
 
     # The namelist files from the command line, or the defaults (JVS 02/11)
     # (Fortran lines 758–771).
-    yrec1 = sys.argv[1] if len(sys.argv) > 1 else ''
+    # Not in the Fortran: with `settings` (a configuration), its label in place of both paths, and its values
+    # stored as the namelists' would be.
+    if settings is not None:
+        yrec1 = yrec2 = settings[0]
+    else:
+        yrec1 = sys.argv[1] if len(sys.argv) > 1 else ''
     if yrec1[:2].strip() == '':
         yrec1 = 'yrec8.nml1'
     print('  ')            # print *, ' ': the leading blank and the ' '
     print(f" CONTROL namelist :  {yrec1.rstrip()}")
-    yrec2 = sys.argv[2] if len(sys.argv) > 2 else ''
+    if settings is None:
+        yrec2 = sys.argv[2] if len(sys.argv) > 2 else ''
     if yrec2[:2].strip() == '':
         yrec2 = 'yrec8.nml2'
     print(f" PHYSICS namelist :  {yrec2.rstrip()}")
-    # OPEN, READ(NML=...) and CLOSE of ISTAND and IRUN.
-    _read_namelist(yrec1, 'CONTROL', _CONTROL, owners)
-    _read_namelist(yrec2, 'PHYSICS', _PHYSICS, owners)
+    if settings is not None:
+        apply_settings(settings[1], owners)
+    else:
+        # OPEN, READ(NML=...) and CLOSE of ISTAND and IRUN.
+        _read_namelist(yrec1, 'CONTROL', _CONTROL, owners)
+        _read_namelist(yrec2, 'PHYSICS', _PHYSICS, owners)
 
     # Map the newer inputs onto the vectors the code uses (MHP 8/14)
     # (Fortran lines 772–775).
@@ -980,11 +1109,11 @@ def parmin(falex06: str, fallard: str, fatm: str, ffermi: str, fliv95: str, fpat
             if nml.nmodls[nkind] > 0:
                 if nml.lfirst[nkind]:
                     _screen_and_short(
-                        f"\n RUN #{nkind:3d}   EVOLVE {nml.nmodls[nkind]:5d}"
+                        f"\n RUN #{nkind:3d}   EVOLVE {_iw(nml.nmodls[nkind], 5)}"
                         ' MODELS, STARTING WITH THE INPUT "FIRST MODEL".')
                 else:
                     _screen_and_short(
-                        f"\n RUN #{nkind:3d}   EVOLVE {nml.nmodls[nkind]:5d}"
+                        f"\n RUN #{nkind:3d}   EVOLVE {_iw(nml.nmodls[nkind], 5)}"
                         " MODELS, STARTING WITH THE PREVIOUS RUN'S LAST "
                         "MODEL.")
                 if rl.lendag[nkind] or rl.lsetdt[nkind]:
@@ -1039,7 +1168,7 @@ def _relax_text(nmodls, nkind):
     """Format 452: the rescaling of a rescale card."""
 
     r = runloop_mod.rescal
-    return (f" RELAX RESCALED MODEL{nmodls:3d} TIMES. RESCALE THE FOLLOWING"
+    return (f" RELAX RESCALED MODEL{_iw(nmodls, 3)} TIMES. RESCALE THE FOLLOWING"
             f"(0=USE CURRENT VALUE):\n MASS {r[1, nkind]:9.6f}   X"
             f"{r[2, nkind]:9.6f}   Z{r[3, nkind]:9.6f}   CORE MASS"
             f"{r[4, nkind]:9.6f}")

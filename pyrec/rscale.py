@@ -249,7 +249,7 @@ def rscale(hl: np.ndarray, hcomp: np.ndarray, hs: np.ndarray, hstot: float, m: i
                 hs[i] = hs[i] + hstot1
             shift = dcor * c.cmsun
             for i in range(jxbeg, jxend + 1):  # vectorized by gfortran -O3: libmvec's EXP and LOG10 (libmvec.py)
-                vec = libmvec.vector_loop(jxbeg, jxend, i)
+                vec = libmvec.vector_loop(jxbeg, jxend, i, log10=True)
                 temp = (libmvec.exp if vec else math.exp)(c.cln * hs[i])
                 hs[i] = (libmvec.log10 if vec else math.log10)(temp + shift)
             sfactor = ((math.exp(c.cln * hs[m])

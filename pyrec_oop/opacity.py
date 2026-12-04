@@ -51,8 +51,8 @@ class Opacity(OpacityBase):
         d = data
         return _getopac_nb(log_density, log_temperature, x, z, ionization, d.tmolmin, d.tmolmax, d.lcondopacp,
                            d.capalex06, d.tgr06, d.r0gr06, d.cln, d.ga, d.jx, d.jd, d.bt, d.btt, d.bd, d.bdd, d.bx,
-                           d.rlh, d.lexh, d.tgr, d.r0gr, d.xxg, d.cappa, d.cappa2, d.cappae, d.ztab, d.xop95, d.wk,
-                           d.ist, d.fst, d.at, d.ar, d.az, d.akap, d.guess)
+                           d.rlh, d.lexh, d.tgr, d.r0gr, d.xxg, d.cappa, d.cappa2, d.cappae, d.ztab, d.xop95, d.zzg,
+                           d.nz, d.bz, d.wk, d.ist, d.fst, d.at, d.ar, d.az, d.akap, d.guess, d.purez)
 
     def kernel_args(self):
         return _getopac.data_in(self._ga, self._guess)

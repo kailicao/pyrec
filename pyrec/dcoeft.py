@@ -49,11 +49,11 @@ def dcoeft(ecod: np.ndarray, dr: float, dt: float, ei: np.ndarray, ej: np.ndarra
         c[1] = -fact * ecod[2]
 
         # The interior rows (Fortran lines 92–97).
-        for i in range(2, ntot):  # label 20
-            fact = fact0 / ei[i]
-            a[i] = -fact * ecod[i]
-            b[i] = 1.0 + fact * (ecod[i] + ecod[i + 1])
-            c[i] = -fact * ecod[i + 1]
+        # (label 20; on whole arrays: each element by the Fortran's operations)
+        facts = fact0 / ei[2:ntot]
+        a[2:ntot] = -facts * ecod[2:ntot]
+        b[2:ntot] = 1.0 + facts * (ecod[2:ntot] + ecod[3:ntot + 1])
+        c[2:ntot] = -facts * ecod[3:ntot + 1]
 
         # The surface row: no flux, or a fixed Omega (Fortran lines
         # 98–107).

@@ -40,11 +40,14 @@ def codiff(hru: np.ndarray, m: int, rmid: np.ndarray, cod: np.ndarray, cod2: np.
 
     # The interfaces' radii; HLE set to zero, unused? (Fortran lines
     # 101–106).
+    # The loops over the interfaces are written on whole arrays where LCODM is off: the same operations in the same
+    # order on each element (Dec 2, 2026).
     t2.hle[1] = 0.0
     rmid[1] = 0.0
-    for i in range(2, m + 1):
-        t2.hle[i] = 0.0
-        rmid[i] = 0.5 * (hru[i] + hru[i - 1])
+    if m >= 2:
+        t2.hle[2:m + 1] = 0.0
+        rmid[2:m + 1] = 0.5 * (hru[2:m + 1] + hru[1:m])
+    n = slice(2, m + 1)
 
     # The coefficients, with a constant FC or a variable f_c, and with
     # LCODM a background CODM added to cod only (Fortran lines 107–141).
@@ -52,30 +55,29 @@ def codiff(hru: np.ndarray, m: int, rmid: np.ndarray, cod: np.ndarray, cod2: np.
     if not nml.lcodm:
         if not nml.lvfc:
             con2 = con1 * nml.fc
-            for i in range(2, m + 1):
-                cod[i] = con1 * (t2.ves[i] + t2.vgsf[i] + t2.vss[i]) * rmid[i]
-                cod2[i] = con2 * (nml.fesc * t2.ves[i] + nml.fgsfc * t2.vgsf[i]
-                                  + nml.fssc * t2.vss[i]) * rmid[i]
+            if m >= 2:
+                cod[n] = con1 * (t2.ves[n] + t2.vgsf[n] + t2.vss[n]) * rmid[n]
+                cod2[n] = con2 * (nml.fesc * t2.ves[n] + nml.fgsfc * t2.vgsf[n] + nml.fssc * t2.vss[n]) * rmid[n]
         else:
-            for i in range(2, m + 1):
-                cod[i] = con1 * (t2.ves[i] + t2.vgsf[i] + t2.vss[i]) * rmid[i]
-                cod2[i] = cod[i] * vfc[i]
+            if m >= 2:
+                cod[n] = con1 * (t2.ves[n] + t2.vgsf[n] + t2.vss[n]) * rmid[n]
+                cod2[n] = cod[n] * vfc[n]
     else:
         if not nml.lvfc:
             con2 = con1 * nml.fc
-            for i in range(2, m + 1):
-                cod[i] = con1 * (nml.codm + (t2.ves[i] + t2.vgsf[i]
-                                             + t2.vss[i]) * rmid[i])
-                cod2[i] = con2 * (nml.fesc * t2.ves[i] + nml.fgsfc * t2.vgsf[i]
-                                  + nml.fssc * t2.vss[i]) * rmid[i]
+            # On whole arrays: each element by the Fortran's operations, in its order.
+            sl = slice(2, m + 1)
+            cod[sl] = con1 * (nml.codm + (t2.ves[sl] + t2.vgsf[sl]
+                                          + t2.vss[sl]) * rmid[sl])
+            cod2[sl] = con2 * (nml.fesc * t2.ves[sl] + nml.fgsfc * t2.vgsf[sl]
+                               + nml.fssc * t2.vss[sl]) * rmid[sl]
         else:
-            for i in range(2, m + 1):
-                cod[i] = con1 * (t2.ves[i] + t2.vgsf[i] + t2.vss[i]) * rmid[i]
-                cod2[i] = cod[i] * vfc[i]
-                cod[i] = cod[i] + con1 * nml.codm
+            sl = slice(2, m + 1)
+            cod[sl] = con1 * (t2.ves[sl] + t2.vgsf[sl] + t2.vss[sl]) * rmid[sl]
+            cod2[sl] = cod[sl] * vfc[sl]
+            cod[sl] = cod[sl] + con1 * nml.codm
 
     # LNOJ: no angular-momentum transport, so zero coefficients (MHP 9/93)
     # (Fortran lines 142–147).
     if nml.lnoj:
-        for i in range(2, m + 1):
-            cod[i] = 0.0
+        cod[2:m + 1] = 0.0
