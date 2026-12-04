@@ -4,8 +4,7 @@ import numpy as np
 import pytest
 
 from pyrec import accel
-from pyrec import checkj, eq2mod, getw, hpoint, mix, mixgrid, rotmix, seculr
-from pyrec_oop import composition, shear
+from pyrec import checkj, eq2mod, getw, hpoint, mix, mixgrid, physic, rotmix, seculr
 
 pytestmark = pytest.mark.skipif(not accel.HAVE_NUMBA, reason="Numba is not installed")
 
@@ -89,12 +88,12 @@ def test_small_kernels(seed):
         pick(k, mixgrid._scale, mixgrid._scale_nb)(M, e, yval * 1.0e3, cln)
         out[0][:] = e
     _same(scale, lambda: out[:1])
-    # pyrec_oop: the mean molecular weight and the shear-stability limit.
+    # physic: the mean molecular weight and the shear-stability limit.
     h = rng.uniform(0.0, 0.5, (16, M + 1))
-    _same(lambda k: pick(k, composition._mu_loop, composition._mu_loop_nb)(h, M, 0.7, 0.28, 0.02, 3.0e-5, 0.6, out[0],
-                                                                          composition.ATOMIC_WEIGHT), lambda: out[:1])
+    _same(lambda k: pick(k, physic._mean_mu, physic._mean_mu_nb)(h, M, 0.7, 0.28, 0.02, 3.0e-5, 0.6, out[0]),
+          lambda: out[:1])
     lc = rng.uniform(size=M + 1) < 0.3
-    nab, nad = rng.uniform(0.1, 0.4, M + 1), rng.uniform(0.2, 0.4, M + 1)
-    _same(lambda k: pick(k, shear._stability_loop, shear._stability_loop_nb)(hs, hp, hd, pos * 1.0e4, lc, nab, nad, M,
-                                                                            out[0], cln, np.zeros(5), np.zeros(5)),
+    sdel = rng.uniform(0.1, 0.4, (4, M + 1))
+    _same(lambda k: pick(k, physic._shear_limit, physic._shear_limit_nb)(hs, hp, hd, pos * 1.0e4, lc, sdel, M, out[0],
+                                                                        cln, np.zeros(5), np.zeros(5)),
           lambda: out[:1])

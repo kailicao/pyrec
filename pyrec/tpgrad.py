@@ -7,8 +7,8 @@ tpgrad_cubic : The mixing-length cubic solved by Newton's method (Fortran lines 
 tpgrad_derivs : The convective gradient's logarithmic derivatives (Fortran lines 197–222).
 tpgrad : The routine (its Numba kernel when accel.USE_NUMBA).
 _tpgrad_nb : The kernel; the structure's and the envelope's kernels call it directly.
-ConvectionData, data_in, _tpgrad_point : OOP convection (Nov 18, 2026): the kernel's settings as one named tuple, and
-    pyrec's own binding of the chains' `convection_point` (pyrec/families.py).
+ConvectionData, data_in, _tpgrad_point : The kernel's settings as one named tuple (Nov 18, 2026), and the kernel on
+    it, which the chains call as `convection_point`.
 
 The utilities' kernels are `_<name>_nb`, compiled from the same source.
 
@@ -370,15 +370,14 @@ def _tpgrad_nb(tl: float, t: float, pl: float, p: float, d: float, rl: float, sl
     return dele, delr, qact, qacp, qacr, vel, True, 0
 
 
-# --- OOP convection (Nov 18, 2026): the kernel's settings as one named tuple ---------------------------------------
+# --- The kernel's settings as one named tuple (Nov 18, 2026) --------------------------------------------------------
 #
-# The compiled chains (coefft's loop, qenv's kernel) call the gradient as `convection_point(tl, ..., qcpt, qcpp,
-# lderiv, fpl, ftl, cmixl, iovim, data)`: pyrec's own binding is _tpgrad_point below; pyrec_oop's convection family
-# binds its own static method instead (families.py, the generated chains). `data` holds the settings _tpgrad_nb takes
+# The compiled chains (coefft's loop, physic's, qenv's kernel) call the gradient as `convection_point(tl, ..., qcpt,
+# qcpp, lderiv, fpl, ftl, cmixl, iovim, data)`, bound to _tpgrad_point below. `data` holds the settings _tpgrad_nb takes
 # after IOVIM, read where the chains read them before (coefft._kernel, bsstep.Chain.open): constants_mod's CLN,
 # CLSUNL, CGL, CDELRL, CMIXL2, CMIXL3, CC13; nmlpar_mod's LADOV, TGCUT, SPOTF, SPOTX,
 # LSDEPTH (the spots, Nov 20, 2026); dpmix_mod's IOV1, IOV2; and TEFFL, the chain's log Teff, which the spots read
-# (set by families.convection_args from the chain's caller; a 31st argument of `convection_point` would make CPython
+# (passed to data_in by the chain's caller; a 31st argument of `convection_point` would make CPython
 # compile its calls with *args, which Numba cannot inline). No saved state.
 
 CONVECTION_FIELDS = ("cln", "clsunl", "cgl", "cdelrl", "cmixl2", "cmixl3", "cc13", "ladov", "iov1", "iov2", "tgcut",
@@ -388,7 +387,7 @@ ConvectionData = collections.namedtuple("ConvectionData", CONVECTION_FIELDS)
 
 def data_in(teffl: float = 0.0) -> ConvectionData:
     """_tpgrad_nb's settings after IOVIM, from the modules (no saved state: nothing to write back), and teffl, log Teff
-    as the chain's caller passes it (read only with spots; families.convection_args sets it)."""
+    as the chain's caller passes it (read only with spots)."""
     c = constants_mod
     nml = nmlpar_mod
     return ConvectionData(float(c.cln), float(c.clsunl), float(c.cgl), float(c.cdelrl), float(c.cmixl2),

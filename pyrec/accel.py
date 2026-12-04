@@ -58,7 +58,7 @@ if HAVE_NUMBA and not os.environ.get("PYREC_BLAS_CHECK"):
     _skip_blas_check()
 
 
-_OWN_KERNEL = re.compile(r"_ZN\d+(?:pyrec\d|pyrec_oop\d|_gen_)")  # the symbol of a function in pyrec's modules
+_OWN_KERNEL = re.compile(r"_ZN\d+pyrec\d")  # the symbol of a function in pyrec's modules
 
 
 def _index_as_fortran() -> None:
@@ -68,9 +68,8 @@ def _index_as_fortran() -> None:
     Python lets `a[-1]` mean the last element, so Numba puts a test of the index's sign, and an addition of the
     dimension's size, before every element access with a signed index. The Fortran has no such index, and neither
     do pyrec's kernels: their indices are the Fortran's own, from 1 (element 0 unused). The test is left out of
-    the functions of pyrec's own modules (`pyrec`, `pyrec_oop`, and the generated chains), recognized by the name
-    of the function being compiled; everything else Numba compiles in the same process (its own library code, a
-    user's kernels, a family written outside pyrec) is compiled as usual. A negative index written as a constant
+    the functions of pyrec's own modules, recognized by the name of the function being compiled; everything else
+    Numba compiles in the same process (its own library code, a user's kernels) is compiled as usual. A negative index written as a constant
     (`a[-1]`) keeps the test, so it still means what it does in Python; a computed one would read before the
     array's start, as it would in the Fortran, and is caught by a run with NUMBA_BOUNDSCHECK=1 (README, Conventions).
 

@@ -11,7 +11,7 @@ from pyrec import masschg2_mod
 from pyrec import nmlpar_mod
 from pyrec import ovrtrn_mod
 from pyrec.alsurfp import alsurfp
-from pyrec.families import eqstat  # OOP eos: the installed EOS family's plain code
+from pyrec.eqstat import eqstat
 from pyrec.mdot import mdot
 
 # Efficiency factor for the thermal energy content of accreted matter (DATA

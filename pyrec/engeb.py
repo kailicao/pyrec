@@ -12,8 +12,8 @@ _screen_weak_or_int : Weak or intermediate screening of Be7+p and He3+p (the pla
 engeb : Energy generation at one point (the routine; its Numba kernel when accel.USE_NUMBA).
 state_in, state_out : The SAVE'd scalars to and from the kernel's array.
 kernel_args : The arrays and module variables the kernel takes, in its order.
-EngebData, data_in, _engeb_point : OOP network (Nov 18, 2026): the kernel's arguments as one named tuple, and pyrec's
-    own binding of the chains' `network_point` (pyrec/families.py).
+EngebData, data_in, _engeb_point : The kernel's arguments as one named tuple (Nov 18, 2026), and the kernel on it,
+    which coefft's chain calls as `network_point`.
 
 The utilities' kernels are `_<name>_nb`, compiled from the same source; the routine's kernel is `_engeb_nb`, which
 coefft's kernel calls directly.
@@ -729,7 +729,7 @@ def engeb(epp1: float, epp2: float, epp3: float, ecn: float, e3al: float, pep: f
 
     # Neutrino losses, above TCUT(5) (Fortran line 1228).
     if tl <= nml.tcut[5]:
-        state_in()   # OOP: _ssv (State.network_saved) follows the plain code's SAVE'd scalars
+        state_in()   # _ssv follows the plain code's SAVE'd scalars
         return (epp1, epp2, epp3, ecn, e3al, pep, pet, sum1,
                 be7massfraction, ealpca, enu)
 
@@ -805,7 +805,7 @@ def engeb(epp1: float, epp2: float, epp3: float, ecn: float, e3al: float, pep: f
         qednx = qednx + (2.0 + c.cc13 * qedn) * ex3
         pet = pet - qetnx
         pep = pep - qednx
-    state_in()   # OOP: _ssv (State.network_saved) follows the plain code's SAVE'd scalars
+    state_in()   # _ssv follows the plain code's SAVE'd scalars
     return (epp1, epp2, epp3, ecn, e3al, pep, pet, sum1, be7massfraction,
             ealpca, enu)
 
@@ -846,11 +846,10 @@ def kernel_args() -> tuple:
             ovrtrn_mod.taucz, c.cln, c.cc13, c.cc23, c.cavog, bool(nml.lnulos1))
 
 
-# --- OOP network (Nov 18, 2026): the kernel's arguments as one named tuple ------------------------------------------
+# --- The kernel's arguments as one named tuple (Nov 18, 2026) -------------------------------------------------------
 #
 # coefft's compiled loop calls the energy generation as `network_point(dl, tl, hcomp, iu, hrs, data)` (the composition
-# array whole, read at shell iu: any number of species): pyrec's own binding is _engeb_point below; pyrec_oop's
-# network family binds its own static method instead (families.py, the generated chains). `hrs` is the tuple of the
+# array whole, read at shell iu), bound to _engeb_point below. `hrs` is the tuple of the
 # 15 per-point rate arrays (HR1 - HR13, HF1, HF2), set at index iu; `data` holds what _engeb_nb takes after
 # be7massfraction, in its order (kernel_args()): the SAVE'd arrays, the SAVE'd scalars (ssv, which state_out() writes
 # back), fluxes_mod.flux, the settings, cross_mod's, deuter_mod.jcz, ovrtrn_mod.taucz, and the constants.

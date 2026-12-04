@@ -18,7 +18,6 @@ import numpy as np
 
 from pyrec import accel
 from pyrec import acdpth_mod
-from pyrec import families
 from pyrec import atmos_mod
 from pyrec import atmprt_mod
 from pyrec import atmstruct_mod
@@ -40,11 +39,12 @@ from pyrec import bsstep as bsstep_mod
 from pyrec import mmid as mmid_mod
 from pyrec import ratext as ratext_mod
 from pyrec.bsstep import STATUS_UNDERFLOW, WHERE_MMID, Chain, _step_k, bsstep
-from pyrec.families import eqstat  # OOP eos: the installed EOS family's plain code
+from pyrec.eqstat import eqstat
 from pyrec.getopac import getopac
 from pyrec.hra import hra
 from pyrec.kcsurfp import kcsurfp
-from pyrec.qenv import STAGE_DONE, kernel_ok
+from pyrec.qatm import qatm
+from pyrec.qenv import STAGE_DONE, kernel_ok, qenv
 from pyrec.surfp import surfp
 from pyrec.taucal import taucal
 
@@ -269,9 +269,6 @@ def envint(b: float, fpl: float, ftl: float, gl: float, hstot: float, ie: int, l
     ystart = np.zeros(4)
     err = np.zeros(4)
     fxion = np.zeros(4)
-
-    # OOP atmosphere: the installed atmosphere family's integrands, from Python (pyrec's qatm and qenv by default).
-    qatm, qenv = families.atmosphere().atmosphere_plain, families.atmosphere().envelope_plain
 
     # QENV is called through BSSTEP with a fixed argument list, so CMIXL
     # reaches it through qenvmix_mod (Fortran line 204).
@@ -1075,7 +1072,7 @@ def _atm_loop(y: np.ndarray, dydx: np.ndarray, yscal: np.ndarray, err: np.ndarra
     _pn[0] = 0
     ast = (atm.atmop, atm.atmot, atm.atmod, atm.abetas, atm.agam1, atm.aqdt, atm.afxions, atm.atmoo, atm.atmocp,
            atm.atmor, atm.adels, _pv, _pn)
-    loop_k = families.chains()._atm_loop_k    # OOP pilot: the chain for the installed families (families.py)
+    loop_k = _atm_loop_k
     try:
         status = _run_loop(chain, loop_k, y, dydx, (y, dydx, yscal, err, errsum, lf, li, prm, ast), _post(chain), b,
                            fpl, ftl, gl, latmo, lderiv, lsave, teffl, x, z)
@@ -1144,7 +1141,7 @@ def _env_loop(y: np.ndarray, dydx: np.ndarray, ystart: np.ndarray, yscal: np.nda
     _pn[0] = 0
     est = (env.envd, env.envp, env.envr, env.envs, env.envt, env.envx, env.envz, env.lcenv, env.edels, env.evels,
            env.ebetas, env.egam1, env.eqcp, env.efxions, env.envo, env.envl, env.eqdt, _pv, _pn)
-    loop_k = families.chains()._env_loop_k    # OOP pilot: the chain for the installed families (families.py)
+    loop_k = _env_loop_k
     try:
         status = _run_loop(chain, loop_k, y, dydx, (y, dydx, ystart, yscal, err, errsum, lf, li, prm, ps, rs, ts,
                                                          estore, est), _post(chain), b, fpl, ftl, gl, latmo, lderiv,

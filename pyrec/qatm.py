@@ -5,7 +5,7 @@ Functions
 ---------
 qatm : The routine; with Numba, one call of the chain's kernel (bsstep.Chain.deriv).
 get, put : qatm's module scalars (and its SAVE'd TL) to and from the chain's slots (OUT).
-cons_in : OOP atmosphere (Nov 18, 2026): the integrands' settings, the chain's `cons` (bsstep.Chain.open).
+cons_in : The integrands' settings (Nov 18, 2026), the chain's `cons` (bsstep.Chain.open).
 
 The kernel is `_qatm_k`, a link of the envelope's chain (qenv.py); `_qatm_plain` is the plain body, which finishes a
 call the kernel stopped at (its stage).
@@ -19,15 +19,15 @@ import numpy as np
 from pyrec import accel
 from pyrec import atmos_mod
 from pyrec import atmprt_mod
-from pyrec import comp_mod  # OOP atmosphere (cons_in)
+from pyrec import comp_mod  # cons_in
 from pyrec import eqstat as eqstat_mod
 from pyrec import constants_mod
 from pyrec import nmlpar_mod
 from pyrec import pulse1_mod
 from pyrec import pulse2_mod
-from pyrec import qenvmix_mod  # OOP atmosphere (cons_in)
+from pyrec import qenvmix_mod  # cons_in
 from pyrec.eqstat import _eqstat_forced, _eqstat_k
-from pyrec.families import eqstat  # OOP eos: the installed EOS family's plain code
+from pyrec.eqstat import eqstat
 from pyrec.getopac import getopac
 from pyrec.hra import _hra_nb, hra
 from pyrec.qenv import STAGE_DONE, STAGE_EOS, STAGE_OPAC, STAGE_START, _getopac_c, _opac_ok, kernel_ok
@@ -315,8 +315,7 @@ def _qatm_k(x0: float, y: np.ndarray, dydx: np.ndarray, fpl: float, gl: float, l
 
 
 def cons_in() -> tuple:
-    """OOP atmosphere (Nov 18, 2026): the integrands' settings, the chain's `cons` (as bsstep.Chain.open read
-    them before; the atmosphere family's kernel_args): constants_mod's CLN, C4PIL, CGL, CLSUNL, CDELRL, CMIXL2, CMIXL3,
+    """The integrands' settings (Nov 18, 2026), the chain's `cons` (as bsstep.Chain.open read them before): constants_mod's CLN, C4PIL, CGL, CLSUNL, CDELRL, CMIXL2, CMIXL3,
     CC13, CC23; comp_mod's STOTAL; qenvmix_mod's CMIXLQ; nmlpar_mod's KTTAU; atmos_mod's HRAS."""
     c = constants_mod
     return (c.cln, c.c4pil, c.cgl, c.clsunl, c.cdelrl, c.cmixl2, c.cmixl3, c.cc13, c.cc23, float(comp_mod.stotal),

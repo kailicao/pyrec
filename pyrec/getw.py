@@ -35,7 +35,7 @@ from pyrec.mwind import mwind
 from pyrec.ovrot import ovrot
 from pyrec.seculr import seculr
 from pyrec.wczimp import wczimp
-from pyrec import families  # OOP: profiles, physic's place
+from pyrec.physic import physic
 
 JSON = dimensions_mod.json
 
@@ -224,7 +224,7 @@ def getw(bl: float, delts: float, dwmax: float, fp: np.ndarray, ft: np.ndarray, 
 
     # Physics and the overturn time, once per step; ENVR, GETTAU's RBCZ,
     # is never read: unused? (see the page) (Fortran lines 240–244).
-    families.profiles(fp, ft, hcomp, hd, hg, hl, hp, hr, hs, ht, lc, m, teffl, cmixl)  # OOP (15)
+    physic(fp, ft, hcomp, hd, hg, hl, hp, hr, hs, ht, lc, m, teffl, cmixl)
     envr = 0.0
     envr = gettau(hcomp, hr, hp, hd, hs1, ht, fp, ft, teffl,  # noqa: F841  (unused in the Fortran too)
                   hstot, bl, m, lc, envr, cmixl)

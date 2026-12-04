@@ -18,7 +18,7 @@ import numpy as np
 from pyrec import constants_mod
 from pyrec import debhu_mod
 from pyrec import nmlpar_mod
-from pyrec.families import eqstat  # OOP eos: the installed EOS family's plain code
+from pyrec.eqstat import eqstat
 
 # SAVE: the ionization fractions from the equation of state.
 fxion = np.zeros(3 + 1)

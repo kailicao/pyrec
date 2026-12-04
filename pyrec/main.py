@@ -45,7 +45,6 @@ from pyrec import deuter_mod
 from pyrec import dimensions_mod
 from pyrec import disk_mod
 from pyrec import entrop_mod
-from pyrec import families  # OOP numerics, OOP netcomp: the stage families
 from pyrec import fluxes_mod
 from pyrec import iounits_mod
 from pyrec import label_mod
@@ -61,11 +60,16 @@ from pyrec.chkcal import chkcal
 from pyrec.chkscal import chkscal
 from pyrec.convec import convec
 from pyrec.crrect import crrect
+from pyrec.engeb import engeb
 from pyrec.findsh import findsh
 from pyrec.fpft import fpft
 from pyrec.getnewenv import getnewenv
+from pyrec.getw import getw
 from pyrec.hpoint import hpoint
 from pyrec.htimer import htimer
+from pyrec.liburn import liburn
+from pyrec.lirate88 import lirate88
+from pyrec.massloss import massloss
 from pyrec.mix import mix
 from pyrec.mixcz import mixcz
 from pyrec.parmin import parmin
@@ -81,9 +85,6 @@ from pyrec.wrtlst import wrtlst
 from pyrec.wrtout import wrtout
 
 JSON = dimensions_mod.json
-
-# Not in the Fortran: whether main() has started in this process (pyrec_oop's run then runs a case in a new process).
-started = False
 
 # How a step ends (the model loop's exits).
 NEXT = 0       # the next model (label 100)
@@ -373,52 +374,6 @@ def step(s: State) -> int:
             fp, ft, eta2, omega, r0, itdone, hg, hi, hjm, itlvl,
             mxzone, qiw, hkerot, hkeroto, cmixl)
 
-    # OOP numerics: the stage families (pyrec/families.py) take the state as a pyrec_oop State; main()'s scalars go
-    # into s before a family's stage and come back after (the arrays are s's own, changed in place).
-    rez, sol, tst = families.stage("rezoner"), families.stage("solver"), families.stage("timestep")
-
-    def _put():
-        s.bl, s.dage, s.ddage, s.delts, s.deltsh, s.delts0 = bl, dage, ddage, delts, deltsh, delts0
-        s.ftri, s.hstot, s.smass, s.teffl, s.dwmax, s.gl = ftri, hstot, smass, teffl, dwmax, gl
-        s.sjtot, s.skerot, s.senvold, s.vel = sjtot, skerot, senvold, vel
-        s.cmixl, s.xmsol, s.alri = cmixl, xmsol, alri
-        s.pol1, s.pot1, s.poa1, s.polen = pol1, pot1, poa1, polen
-        s.ikut, s.istore, s.jcore, s.jenv, s.jenv0 = ikut, istore, jcore, jenv, jenv0
-        s.jxbeg, s.jxend, s.jxmid, s.m, s.model = jxbeg, jxend, jxmid, m, model
-        s.nrzone, s.nzone, s.nzone0, s.itdone = nrzone, nzone, nzone0, itdone
-        s.nk, s.modeln, s.nao = nk, modeln, nao
-        s.latmo, s.lderiv, s.lmix, s.locond, s.lnew = latmo, lderiv, lmix, locond, lnew
-        s.lshell, s.lnewfit, s.lprt0, s.large, s.lreset = lshell, lnewfit, lprt0, large, lreset
-        s.lpunch, s.lsavpu, s.lstar, s.lpassr = lpunch, lsavpu, lstar, lpassr
-        s.compmix, s.fpatm, s.fpenv, s.fpmod = compmix, fpatm, fpenv, fpmod
-
-    def _get():
-        nonlocal bl, dage, ddage, delts, deltsh, delts0, ftri, hstot, smass, teffl, dwmax, gl, sjtot, skerot, senvold
-        nonlocal vel, cmixl, xmsol, alri, pol1, pot1, poa1, polen, ikut, istore, jcore, jenv, jenv0, jxbeg, jxend, jxmid
-        nonlocal m, model, nrzone, nzone, nzone0, itdone, nk, modeln, nao, latmo, lderiv, lmix, locond, lnew, lshell
-        nonlocal lnewfit, lprt0, large, lreset, lpunch, lsavpu, lstar, lpassr, compmix, fpatm, fpenv, fpmod
-        bl, dage, ddage, delts, deltsh, delts0 = s.bl, s.dage, s.ddage, s.delts, s.deltsh, s.delts0
-        ftri, hstot, smass, teffl, dwmax, gl = s.ftri, s.hstot, s.smass, s.teffl, s.dwmax, s.gl
-        sjtot, skerot, senvold, vel = s.sjtot, s.skerot, s.senvold, s.vel
-        cmixl, xmsol, alri = s.cmixl, s.xmsol, s.alri
-        pol1, pot1, poa1, polen = s.pol1, s.pot1, s.poa1, s.polen
-        ikut, istore, jcore, jenv, jenv0 = s.ikut, s.istore, s.jcore, s.jenv, s.jenv0
-        jxbeg, jxend, jxmid, m, model = s.jxbeg, s.jxend, s.jxmid, s.m, s.model
-        nrzone, nzone, nzone0, itdone = s.nrzone, s.nzone, s.nzone0, s.itdone
-        nk, modeln, nao = s.nk, s.modeln, s.nao
-        latmo, lderiv, lmix, locond, lnew = s.latmo, s.lderiv, s.lmix, s.locond, s.lnew
-        lshell, lnewfit, lprt0, large, lreset = s.lshell, s.lnewfit, s.lprt0, s.large, s.lreset
-        lpunch, lsavpu, lstar, lpassr = s.lpunch, s.lsavpu, s.lstar, s.lpassr
-        compmix, fpatm, fpenv, fpmod = s.compmix, s.fpatm, s.fpenv, s.fpmod
-
-    def _stage(call):
-        _put()
-        st = families.state_view(s)
-        result = call(st)
-        families.state_back(st, s)
-        _get()
-        return result
-
     # Fortran lines 609–612.
     if nml.lrwsh:
         io.rewind(io.ishort)
@@ -506,15 +461,10 @@ def step(s: State) -> int:
         # Mass loss, mixing and the age (Fortran lines 721–741).
         if lage:
             # Mass loss.
-            # OOP netcomp: the mass-loss family, on a State-like view (its scalars read back).
-            fv = families.view(
-                log_luminosity=bl, age=dage, composition=hcomp, log_density=hd, specific_angular_momentum=hjm,
-                log_pressure=hp, log_radius=hr, log_mass=hs, shell_mass=hs1, mass_between_centers=hs2,
-                log_total_mass=hstot, log_temperature=ht, envelope_base_shell=jenv, new_envelope=lnew, n_shells=m,
-                omega=omega, mass=smass, log_teff=teffl, envelope_fit_mass_old=senvold, new_fitting_point=lnewfit)
-            delts = families.stage("mass_loss")(fv, delts)
-            hstot, lnew, smass, senvold, lnewfit = (fv.log_total_mass, fv.new_envelope, fv.mass,
-                                                    fv.envelope_fit_mass_old, fv.new_fitting_point)
+            delts, hstot, lnew, smass, senvold, lnewfit = massloss(
+                bl, dage, delts, hcomp, hd, hjm, hp, hr, hs, hs1,
+                hs2, hstot, ht, jenv, lnew, m, omega, smass, teffl,
+                senvold, lnewfit)
             # The composition at the start of the step.
             nspec = NSPEC
             if nml.lexcom:
@@ -532,38 +482,29 @@ def step(s: State) -> int:
             ddage = delts / c.csecyr
             dage = dage + 1.0e-9 * ddage
 
-        if rez is not None:  # OOP numerics: the rezone stage (main.f 763-796) by the installed family
-            _stage(rez)
+        # Rezone, except for He-flash runs, which only keep the old
+        # model for PTIME (Fortran lines 763–790).
+        if not nml.lkuthe:
+            m, lreset, jcore, jenv, sjtot, skerot = hpoint(
+                m, hstot, hs, hs1, hs2, ht, hp, hr, lc, hl, hd,
+                hcomp, ps, rs, estore, istore, lreset, jxbeg, model,
+                lshell, jcore, jenv, omega, eta2, r0, hi, hjm,
+                hkerot, sjtot, skerot, fp, ft, hg, qiw, teffl, cmixl)
+            deuter_mod.jcz = jenv
         else:
-            # Rezone, except for He-flash runs, which only keep the old
-            # model for PTIME (Fortran lines 763–790).
-            if not nml.lkuthe:
-                m, lreset, jcore, jenv, sjtot, skerot = hpoint(
-                    m, hstot, hs, hs1, hs2, ht, hp, hr, lc, hl, hd,
-                    hcomp, ps, rs, estore, istore, lreset, jxbeg, model,
-                    lshell, jcore, jenv, omega, eta2, r0, hi, hjm,
-                    hkerot, sjtot, skerot, fp, ft, hg, qiw, teffl, cmixl)
-                deuter_mod.jcz = jenv
-            else:
-                for i in range(1, m + 1):
-                    old.hpo[i] = hp[i]
-                    old.hto[i] = ht[i]
-                    old.hro[i] = hr[i]
-                    old.hlo[i] = hl[i]
-                    old.hdo[i] = hd[i]
-                old.tefflo = teffl
-                old.hlsuro = hl[m]
+            for i in range(1, m + 1):
+                old.hpo[i] = hp[i]
+                old.hto[i] = ht[i]
+                old.hro[i] = hr[i]
+                old.hlo[i] = hl[i]
+                old.hdo[i] = hd[i]
+            old.tefflo = teffl
+            old.hlsuro = hl[m]
 
-            # Fortran lines 792–796.
-            if nml.lrot:
-                for i in range(1, m + 1):
-                    hkeroto[i] = hkerot[i]
-
-        if sol is not None:  # OOP numerics: the structure stage (main.f 799-1010) by the installed family
-            result = _stage(lambda st: sol(st, None, None, delts if lage else -abs(delts)))
-            if not result.converged:
-                continue                              # go to 15 (large set)
-            break
+        # Fortran lines 792–796.
+        if nml.lrot:
+            for i in range(1, m + 1):
+                hkeroto[i] = hkerot[i]
 
         # Light elements at the start of the step (Fortran lines 799–816).
         if nml.lexcom:
@@ -576,8 +517,7 @@ def step(s: State) -> int:
             else:
                 liov_mod.pscal0 = 0.0
             # J = 2: the start-of-step rates, from the saved model.
-            families.stage("network").light_elements_start(families.view(  # OOP netcomp
-                composition=hcomp, log_density=hd, log_temperature=ht, n_shells=m))
+            lirate88(hcomp, hd, ht, m, 2)
 
         # Flags for CRRECT: LNEW0, a new envelope triangle on the
         # first iteration; LFINI, converged; LARGE, diverged (Fortran lines 824–829).
@@ -682,27 +622,22 @@ def step(s: State) -> int:
                 else:
                     lprt0 = False
                 # The new Omega: transport and wind loss.
-                # The distortion terms (FPFT) too. OOP netcomp: the rotation family, on a State-like view.
-                fv = families.view(
-                    log_luminosity=bl, max_omega_change=dwmax, distortion_fp=fp, distortion_ft=ft, composition=hcomp,
-                    log_density=hd, specific_angular_momentum=hjm, luminosity=hl, log_pressure=hp, log_radius=hr,
-                    log_mass=hs, shell_mass=hs1, mass_between_centers=hs2, log_total_mass=hstot,
-                    log_temperature=ht, convective=lc, n_shells=m, mass=smass, log_teff=teffl, radau_eta2=eta2,
-                    mean_gravity=hg, moment_of_inertia=hi, omega=omega, dinertia_domega=qiw, equivalent_radius=r0,
-                    envelope_base_shell_start=jenv0, mixing_length=cmixl, rotation_summary=lprt0)
-                families.stage("rotation")(fv, None, delts)
-                bl, dwmax, jenv0 = fv.log_luminosity, fv.max_omega_change, fv.envelope_base_shell_start
+                ljdot = nml.ljdot0
+                bl, dwmax, ljdot, jenv0 = getw(
+                    bl, delts, dwmax, fp, ft, hcomp, hd, hjm, hl, hp,
+                    hr, hs, hs1, hs2, hstot, ht, lc, ljdot, m, smass,
+                    teffl, eta2, hg, hi, omega, qiw, r0, jenv0,
+                    cmixl, lprt0)
+                # The distortion terms.
+                fpft(hd, hr, hs, m, omega, eta2, fp, ft, hg, r0)
 
         if goto15:
             continue                              # go to 15
         break
 
     # The H-burning shell and convection-zone edges again (Fortran lines 1013–1014).
-    if rez is not None:  # OOP numerics: findsh by the rezoner (locate_zones)
-        _stage(rez.locate_zones)
-    else:
-        jcore, jenv, jxbeg, jxend, jxmid, lshell = findsh(
-            hcomp, hl, lc, m, jcore, jenv, jxbeg, jxend, jxmid, lshell)
+    jcore, jenv, jxbeg, jxend, jxmid, lshell = findsh(
+        hcomp, hl, lc, m, jcore, jenv, jxbeg, jxend, jxmid, lshell)
 
     # Light-element burning (with rotational mixing, GETW does it) (Fortran lines 1016–1036).
     if nml.lexcom and model >= 0 and delts > 0.0:
@@ -718,14 +653,11 @@ def step(s: State) -> int:
             else:
                 liov_mod.pscal1 = 0.0
             # J = 1: the end-of-step rates, from the new model.
-            families.stage("network").light_elements(families.view(  # OOP netcomp
-                composition=hcomp, log_density=hd, log_temperature=ht, n_shells=m, log_radius=hr, shell_mass=hs1,
-                mass_between_centers=hs2, envelope_base_shell=jenv1, envelope_base_shell_start=jenv0), None, delts)
+            lirate88(hcomp, hd, ht, m, 1)
+            liburn(delts, hcomp, hr, hs1, hs2, ht, jenv1, jenv0, m)
 
     # Restore the earlier fitting point after accretion (MHP 07/02) (Fortran lines 1039–1047).
-    if rez is not None:  # OOP numerics: the fitting point by the rezoner
-        _stage(rez.restore_fitting_point)
-    elif lnewfit:
+    if lnewfit:
         senvold, sjtot, skerot, m, lnew = getnewenv(
             senvold, hcomp, hd, hl, hp, hr, hs, hs1, hs2, hstot, ht,
             lc, eta2, hi, hjm, qiw, r0, hkerot, bl, sjtot, skerot,
@@ -735,26 +667,23 @@ def step(s: State) -> int:
 
     # The time step for the next model (HTIMER also locates the
     # H-burning shell) (Fortran lines 1051–1057).
-    if tst is not None:  # OOP numerics: the time step (main.f 1051-1075) by the installed family
-        _stage(tst)
-    else:
-        delts = abs(delts)
-        delts0 = delts
-        delts, deltsh, ddage, dwmax = htimer(
-            delts, deltsh, m, hd, hl, hs1, hs2, ht, hcomp, jcore, jxmid,
-            tlumx, dage, ddage, nk, hp, hr, omega, dwmax, jxbeg, teffl)
+    delts = abs(delts)
+    delts0 = delts
+    delts, deltsh, ddage, dwmax = htimer(
+        delts, deltsh, m, hd, hl, hs1, hs2, ht, hcomp, jcore, jxmid,
+        tlumx, dage, ddage, nk, hp, hr, omega, dwmax, jxbeg, teffl)
 
-        # At a fixed final age, write the previous step, floored at 1D-3
-        # of the age (DAGE in Gyr), rather than the clipped last one, so
-        # that the sequence can be continued (Fortran lines 1062–1075).
-        if rl_.lendag[nk] and nml.endage[nk] > 0.0:
-            if nml.endage[nk] - dage * 1.0e9 <= 1.0:
-                delts = max(delts0, 1.0e-3 * dage * 1.0e9 * c.csecyr)
-                ddage = delts / c.csecyr
-            else:
-                delts0 = delts
+    # At a fixed final age, write the previous step, floored at 1D-3
+    # of the age (DAGE in Gyr), rather than the clipped last one, so
+    # that the sequence can be continued (Fortran lines 1062–1075).
+    if rl_.lendag[nk] and nml.endage[nk] > 0.0:
+        if nml.endage[nk] - dage * 1.0e9 <= 1.0:
+            delts = max(delts0, 1.0e-3 * dage * 1.0e9 * c.csecyr)
+            ddage = delts / c.csecyr
         else:
             delts0 = delts
+    else:
+        delts0 = delts
 
     # The model number, and the output driver (Fortran lines 1076–1082).
     if rl_.iresca[nk] != 2:
@@ -768,47 +697,44 @@ def step(s: State) -> int:
 
     # Stop conditions (MHP 10/24) (Fortran lines 1087–1115).
     # Suspected bug (see the page): LENDAG is set only for KINDRN = 1.
-    if tst is not None:  # OOP numerics: YREC's stops (pyrec_oop.model.yrec_stops), with the time step's family
-        outcome = {'next': NEXT, 'end_kind': END_KIND, 'rescale': RESCALE}[_stage(families.stop_outcome)]
+    outcome = NEXT
+    if (rl_.lendag[nk] and nml.endage[nk] > 0.0
+            and (nml.endage[nk] - dage * 1.0e9) <= 1.0):
+        outcome = END_KIND                                # go to 110
     else:
-        outcome = NEXT
-        if (rl_.lendag[nk] and nml.endage[nk] > 0.0
-                and (nml.endage[nk] - dage * 1.0e9) <= 1.0):
-            outcome = END_KIND                                # go to 110
-        else:
-            lend_kind = False
-            if (rl_.lendag[nk] and nml.end_dcen[nk] > 0.0
-                    and hcomp[12, 1] < nml.end_dcen[nk]):
-                print(f"CENTRAL D {_e0p(hcomp[12, 1], 12, 4)} BELOW STOP VALUE "
-                      f"{_e0p(nml.end_dcen[nk], 12, 4)}")            # format 104
-                lend_kind = True
-            if (rl_.lendag[nk] and nml.end_xcen[nk] > 0.0
-                    and hcomp[1, 1] < nml.end_xcen[nk]):
-                print(f"CENTRAL X {_e0p(hcomp[1, 1], 12, 4)} BELOW STOP VALUE "
-                      f"{_e0p(nml.end_xcen[nk], 12, 4)}")            # format 105
-                lend_kind = True
-            if (rl_.lendag[nk] and nml.end_ycen[nk] > 0.0
-                    and hcomp[2, 1] < nml.end_ycen[nk]):
-                print(f"CENTRAL Y {_e0p(hcomp[2, 1], 12, 4)} BELOW STOP VALUE "
-                      f"{_e0p(nml.end_ycen[nk], 12, 4)}")            # format 106
-                lend_kind = True
-            if lend_kind:
-                nml.lpulse = lsavpu
-                sound_mod.lsound = True
-                lprt0 = True
-                outcome = END_KIND                            # go to 110
+        lend_kind = False
+        if (rl_.lendag[nk] and nml.end_dcen[nk] > 0.0
+                and hcomp[12, 1] < nml.end_dcen[nk]):
+            print(f"CENTRAL D {_e0p(hcomp[12, 1], 12, 4)} BELOW STOP VALUE "
+                  f"{_e0p(nml.end_dcen[nk], 12, 4)}")            # format 104
+            lend_kind = True
+        if (rl_.lendag[nk] and nml.end_xcen[nk] > 0.0
+                and hcomp[1, 1] < nml.end_xcen[nk]):
+            print(f"CENTRAL X {_e0p(hcomp[1, 1], 12, 4)} BELOW STOP VALUE "
+                  f"{_e0p(nml.end_xcen[nk], 12, 4)}")            # format 105
+            lend_kind = True
+        if (rl_.lendag[nk] and nml.end_ycen[nk] > 0.0
+                and hcomp[2, 1] < nml.end_ycen[nk]):
+            print(f"CENTRAL Y {_e0p(hcomp[2, 1], 12, 4)} BELOW STOP VALUE "
+                  f"{_e0p(nml.end_ycen[nk], 12, 4)}")            # format 106
+            lend_kind = True
+        if lend_kind:
+            nml.lpulse = lsavpu
+            sound_mod.lsound = True
+            lprt0 = True
+            outcome = END_KIND                            # go to 110
 
-            # Is the model near the desired Teff and L? If not, rescale and
-            # try again (Fortran lines 1117–1126).
-            elif nml.lcalst and not lstar:
-                if nk % 2 == 0:
-                    if modeln == 1:
-                        teffi = 10.0**teffl  # noqa: F841  (unused in the Fortran too)
-                    else:
-                        alri, lstar, lpassr = chkscal(bl, teffl, dage, nk,
-                                                      alri, lstar, lpassr)
-                        if lpassr:
-                            outcome = RESCALE                 # go to 200
+        # Is the model near the desired Teff and L? If not, rescale and
+        # try again (Fortran lines 1117–1126).
+        elif nml.lcalst and not lstar:
+            if nk % 2 == 0:
+                if modeln == 1:
+                    teffi = 10.0**teffl  # noqa: F841  (unused in the Fortran too)
+                else:
+                    alri, lstar, lpassr = chkscal(bl, teffl, dage, nk,
+                                                  alri, lstar, lpassr)
+                    if lpassr:
+                        outcome = RESCALE                 # go to 200
 
     # The scalars back into the state (label 100, or the exits to 110 and 200).
     s.bl, s.dage, s.ddage, s.delts, s.deltsh, s.delts0 = bl, dage, ddage, delts, deltsh, delts0
@@ -837,9 +763,6 @@ def main() -> None:
     No arguments; it ends with STOP (SystemExit).
 
     """
-    # Not in the Fortran: this process has started a run (pyrec's modules hold its state from now on).
-    global started
-    started = True
 
     c = constants_mod
     nml = nmlpar_mod
@@ -868,10 +791,6 @@ def main() -> None:
     # recorded as NPZ; PYREC_IO sets both. Chosen here and passed to nothing compiled.
     tables_io, output_io = npyio.io_modes_from_env()
     npyio.start(tables_io, record=output_io == "npy")
-    # OOP: pyrec_oop's driver (a Model with YREC's families, installed now) runs each kind card's model loop;
-    # None: pyrec's step() (PYREC_FAMILIES=0, PYREC_MODEL=0, or PYREC_STAGES set).
-    drv = families.driver()
-
     # Start: the version; IOWR (PARMIN sets it again) (Fortran lines 351–355).
     yrecver, githash = setversion('', '')
     io.iowr = 9
@@ -978,19 +897,29 @@ def main() -> None:
                 fluxes_mod.fluxtot[j] = 0.0
                 for k in range(1, m + 1):
                     fluxi0[j, k] = 0.0
-            hcf = hcomp.copy()     # OOP network: the family reads the composition whole; XH2 = 0 here, as below
-            hcf[12] = 0.0
             for i in range(1, m + 1):
                 dl = hd[i]
                 tl = ht[i]
                 if tl < 6.0:
                     break                                 # go to 666
+                x = hcomp[1, i]
+                y = hcomp[2, i]
                 z = hcomp[3, i]  # noqa: F841  (unused in the Fortran too)
+                xhe3 = hcomp[4, i]
+                xc12 = hcomp[5, i]
+                xc13 = hcomp[6, i]
+                xn14 = hcomp[7, i]
                 xn15 = hcomp[8, i]  # noqa: F841  (unused in the Fortran too)
+                xo16 = hcomp[9, i]
                 xo17 = hcomp[10, i]  # noqa: F841  (unused in the Fortran too)
+                xo18 = hcomp[11, i]
+                xh2 = 0.0  # Fortran: undefined here
                 (epp1, epp2, epp3, ecn, e3al, pep, pet, sum1,
-                 be7massfraction, ealpca, enu) = families.network().plain(  # OOP network
-                    dl, tl, hcf, iu, (hr1, hr2, hr3, hr4, hr5, hr6, hr7, hr8, hr9, hr10, hr11, hr12, hr13, hf1, hf2))
+                 be7massfraction, ealpca, enu) = engeb(
+                    0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, dl, tl, x, y,
+                    xhe3, xc12, xc13, xn14, xo16, xo18, xh2, iu, hr1, hr2,
+                    hr3, hr4, hr5, hr6, hr7, hr8, hr9, hr10, hr11, hr12,
+                    hr13, hf1, hf2, 0.0, 0.0, 0.0)
                 be7m[i] = be7massfraction
                 # From erg/g/s to erg/s for each shell.
                 for j in range(1, 11):
@@ -1071,18 +1000,14 @@ def main() -> None:
 
         # The model loop (DO 100): one evolutionary step each, step() (Fortran lines 608–1129).
         goto200 = False
-        if drv is not None:   # OOP: the Model's step, on a State over s's arrays
-            outcome = {'next': NEXT, 'end_kind': END_KIND, 'rescale': RESCALE}[drv.run_kind(s, nk)]
-            goto200 = outcome == RESCALE
-        else:
-            for modeln in range(1, nml.nmodls[nk] + 1):
-                s.modeln = modeln
-                outcome = step(s)
-                if outcome == END_KIND:
-                    break                                     # go to 110
-                if outcome == RESCALE:
-                    goto200 = True
-                    break                                     # go to 200
+        for modeln in range(1, nml.nmodls[nk] + 1):
+            s.modeln = modeln
+            outcome = step(s)
+            if outcome == END_KIND:
+                break                                     # go to 110
+            if outcome == RESCALE:
+                goto200 = True
+                break                                     # go to 200
         # label 100 (end of the model loop)
         if goto200:
             continue                                      # go to 200

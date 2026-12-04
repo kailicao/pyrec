@@ -29,6 +29,7 @@ from pyrec import constants_mod
 from pyrec import dpmix_mod
 from pyrec import envprt_mod
 from pyrec import eqstat as eqstat_mod
+from pyrec import getopac as getopac_mod
 from pyrec import getopal95 as getopal95_mod
 from pyrec import llot95_mod
 from pyrec import llot95a_mod
@@ -39,11 +40,11 @@ from pyrec import pulse1_mod
 from pyrec import pulse2_mod
 from pyrec import qenvmix_mod
 from pyrec.eqstat import _eqstat_forced, _eqstat_k
-from pyrec.families import eqstat  # OOP eos: the installed EOS family's plain code
-from pyrec import families
+from pyrec.eqstat import eqstat
+from pyrec.tpgrad import tpgrad
 from pyrec.getopac import getopac
-from pyrec.getopac import _getopac_point as opacity_point  # OOP pilot: the chains' opacity (families.py)
-from pyrec.tpgrad import _tpgrad_point as convection_point  # OOP convection: the chains' gradient (families.py)
+from pyrec.getopac import _getopac_point as opacity_point  # the chain's opacity
+from pyrec.tpgrad import _tpgrad_point as convection_point  # the chain's gradient
 
 
 # The stages at which a chain's derivative kernel (_qenv_k, qatm._qatm_k) stops, for the plain body to finish the
@@ -154,7 +155,7 @@ def _qenv_plain(x0: float, y: np.ndarray, dydx: np.ndarray, b: float, fpl: float
     else:
         o, ol, qod, qot = r[28:32].tolist()
     dpmix_mod.iovim = -1
-    (dele, delr, qact, qacp, qacr, vel, lconv) = families.convection().plain(     # OOP convection: the family's
+    (dele, delr, qact, qacp, qacr, vel, lconv) = tpgrad(
         tl, t, pl, p, d, rl, sl, b, o, qdt, qdp, qot, qod, qcp, 0.0,
         0.0, dela, qdtt, qdtp, qat, qap, 0.0, 0.0, 0.0, qcpt, qcpp,
         0.0, lderiv, False, fpl, ftl, teffl, qenvmix_mod.cmixlq)
@@ -243,10 +244,9 @@ OUT = ("ep", "et", "es", "er", "ed", "evel", "ebeta", "edel1", "edel2", "edel3",
 
 
 def kernel_ok() -> bool:
-    """Whether the chain's kernels serve the run's settings: the installed EOS's and convection's `serves`
-    (families.chains_serve; the defaults': no numerical EOS derivatives, LNUMDERIV; the spots, SPOTF, are in tpgrad's
-    kernel since Nov 20, 2026)."""
-    return families.chains_serve()
+    """Whether the chain's kernels serve the run's settings: not with numerical EOS derivatives (LNUMDERIV); the
+    spots (SPOTF) are in tpgrad's kernel since Nov 20, 2026."""
+    return not nmlpar_mod.lnumderiv
 
 
 def opac_args() -> tuple:
@@ -269,20 +269,15 @@ def opac_args() -> tuple:
             nml.lcondopacp and cm.krun != 12345, nml.lcondopacp, nml.lpurez)
 
 
-_ga = np.zeros(2, dtype=np.int64)        # getopac's kernel: alot06_mod's IT and ID
-_guess = np.zeros(3, dtype=np.int64)     # condopacp's guesses
-
-
 def gop_in() -> tuple:
-    """getopac's kernel's arguments after (dl, tl, x, z, fxion), as the installed opacity family's data (OOP pilot:
-    families.opacity().kernel_args(); for pyrec's own binding, getopac.data_in()'s named tuple: the settings, the
-    tables, and the module scalars it sets read into small arrays); gop_out() writes the scalars back."""
-    return families.opacity().kernel_args()
+    """getopac's kernel's arguments after (dl, tl, x, z, fxion) (getopac.kernel_args(): the settings, the tables,
+    and the module scalars it sets read into small arrays); gop_out() writes the scalars back."""
+    return getopac_mod.kernel_args()
 
 
 def gop_out(gop: tuple) -> None:
-    """getopac's module scalars back from gop_in()'s arrays (OOP pilot: the installed family's kernel_args_out)."""
-    families.opacity().kernel_args_out(gop)
+    """getopac's module scalars back from gop_in()'s arrays."""
+    getopac_mod.data_out(gop)
 
 
 def get(out: np.ndarray) -> None:
@@ -359,8 +354,8 @@ def _opac_ok(tl: float, x: float, z: float, op: tuple) -> bool:
 def _getopac_c(dl: float, tl: float, x: float, z: float, fxion: np.ndarray, op: tuple, go: tuple,
                cln: float) -> tuple:
     """getopac's kernel on the chain's context (op = opac_args(), go = gop_in()): (O, OL, QOD, QOT, status).
-    OOP pilot: the call goes through `opacity_point` (pyrec's getopac._getopac_point, or the installed family's
-    kernel in the generated chains, families.py), go its data; op and cln are no longer read here."""
+    The call goes through `opacity_point` (getopac._getopac_point), go its data; op and cln are no longer read
+    here."""
     return opacity_point(dl, tl, x, z, fxion, go)
 
 
@@ -399,7 +394,7 @@ def _qenv_k(x0: float, y: np.ndarray, dydx: np.ndarray, b: float, fpl: float, ft
     ci[3] = ci[3] + 1
     forced = ci[3] == ts[0]
     cln, c4pil, cgl, clsunl, cdelrl, cmixl2, cmixl3, cc13, cc23, stotal, cmixlq, kttau, hras = cons
-    # OOP convection: tpg is the convection family's data (families.py), read by convection_point.
+    # tpg is tpgrad's settings (tpgrad.data_in), read by convection_point.
     # The state; getopac's fast path checked first (Fortran lines 58–61).
     pl = x0
     sl = y[1] + stotal
@@ -436,7 +431,7 @@ def _qenv_k(x0: float, y: np.ndarray, dydx: np.ndarray, b: float, fpl: float, ft
     r[29] = ol
     r[30] = qod
     r[31] = qot
-    # OOP convection: the installed convection family's point.
+    # tpgrad's kernel at the point.
     g = convection_point(tl, t, pl, p, d, rl, sl, b, o, qdt, qdp, qot, qod, qcp, dela, r[15], r[16], r[17], r[18],
                          0.0, 0.0, 0.0, r[19], r[20], lderiv, fpl, ftl, cmixlq, -1, tpg)
     if g[7] != 0 or (forced and ts[1] == STAGE_GRAD):

@@ -9,14 +9,6 @@ that every caller in plain Python goes through the timer. Nothing in pyrec's fil
 kernels are not seen: Their time stays with the routine that called the kernel (the EOS inside coefft's kernel is
 structure time).
 
-The object-oriented version (pyrec_oop, the default path) holds its own references to pyrec's routines (`from
-pyrec.crrect import crrect`, and class attributes such as `staticmethod(qatm)`): Unless `PYREC_FAMILIES=0`, its
-model, driver, and bridge are imported before the timers go in, and every loaded pyrec_oop module's namespace and
-classes are patched the same way (the family modules imported later take the timed functions from pyrec's modules,
-each timed routine's module being loaded first), so that the routines it calls are timed too; its own Python has
-two groups, `model (OOP)` (the Model's step, stages, and copy; the driver's kind-card loop and step) and `bridge
-(OOP)` (the State's load, store, bind, and rebind) (Nov 19, 2026; first used on Nov 18, from a wrapper).
-
 Times are exclusive: When a routine of one group calls a routine of another, the time of the call goes to the
 callee's group (crrect's call of surfbc is envelope time; wrtout's call of gettau too). Numba's compiling and cache
 loading (Dispatcher.compile, which loads from the disk cache or compiles) is a group of its own, and the seconds
@@ -45,7 +37,6 @@ main : The command line: install, run pyrec.main.main(), write the table.
 Constants
 ---------
 GROUPS : The routines timed, by group: `module.function` (the pyrec module and the Fortran routine's function).
-OOP_GROUPS : The object-oriented layer's own methods timed, by group: (module, class, methods, method prefix).
 COMPILE : The group of Numba's compiling and cache loading.
 OTHER : The group of what no wrapper covers.
 
@@ -54,7 +45,6 @@ OTHER : The group of what no wrapper covers.
 import argparse
 import importlib
 import json
-import os
 import sys
 import time
 import types
@@ -96,11 +86,6 @@ GROUPS = {
     "output": ["putmodel2.putmodel2", "putstore.putstore", "wrthead.wrthead", "wrtlst.wrtlst",
                "wrtout.wrtout"],
 }
-OOP_GROUPS = {
-    "model (OOP)": [("pyrec_oop.model", "Model", ["model", "copy"], "_stage_"),
-                    ("pyrec_oop.driver", "YRECDriver", ["run_kind", "_step"], None)],
-    "bridge (OOP)": [("pyrec_oop.bridge", "PyrecStorage", ["load", "store", "bind", "rebind"], None)],
-}
 
 COMPILE = "numba compile/load"  # Dispatcher.compile: the disk cache's loading, or compiling.
 OTHER = "other"  # main's own lines, unwrapped helpers, and what no wrapper covers.
@@ -123,8 +108,6 @@ class GroupTimer:
         Calls per group entered from another group (a group's calls in the table).
     compile_seconds : float
         Seconds in Numba's outermost "numba:compile" events.
-    oop_patched : int
-        The references to pyrec's routines replaced in pyrec_oop's modules and classes.
 
     Methods
     -------
@@ -139,7 +122,6 @@ class GroupTimer:
         self.calls = defaultdict(int)
         self.entries = defaultdict(int)
         self.compile_seconds = 0.0
-        self.oop_patched = 0
         self._stack = [OTHER]
         self._last = time.perf_counter()
 
@@ -198,10 +180,8 @@ class GroupTimer:
 def install(timer: GroupTimer) -> list[str]:
     """Wrap the routines of GROUPS, and Numba's Dispatcher.compile, in a GroupTimer.
 
-    Each routine's function is replaced, by identity, in every loaded pyrec module's namespace that holds it, and,
-    on the object-oriented path, in every loaded pyrec_oop module and its classes (functions and static methods);
-    the OOP layer's own methods (OOP_GROUPS) are timed as groups of their own. Only plain Python functions are
-    wrapped: A Numba dispatcher (a kernel) is left alone, since other kernels call it.
+    Each routine's function is replaced, by identity, in every loaded pyrec module's namespace that holds it. Only
+    plain Python functions are wrapped: A Numba dispatcher (a kernel) is left alone, since other kernels call it.
 
     Parameters
     ----------
@@ -216,14 +196,6 @@ def install(timer: GroupTimer) -> list[str]:
     """
 
     skipped = []
-    oop = os.environ.get("PYREC_FAMILIES", "1") != "0"
-    if oop:
-        try:
-            for name in ("pyrec_oop.model", "pyrec_oop.driver", "pyrec_oop.bridge"):
-                importlib.import_module(name)
-        except ImportError as err:
-            oop = False
-            skipped.append(f"pyrec_oop: {err}")
     for labels in GROUPS.values():  # a timed routine's module loaded now, so that a later import takes the wrapper
         for label in labels:
             try:
@@ -231,7 +203,6 @@ def install(timer: GroupTimer) -> list[str]:
             except ImportError:
                 pass
     pyrec_modules = [m for name, m in sys.modules.items() if name.startswith("pyrec.") and m is not None]
-    wrapped = {}  # id(original) -> its timed wrapper
     for group, labels in GROUPS.items():
         for label in labels:
             mod_name, fn_name = label.split(".")
@@ -241,13 +212,10 @@ def install(timer: GroupTimer) -> list[str]:
                 skipped.append(f"{label}: {'not found' if fn is None else type(fn).__name__}")
                 continue
             timed = timer.wrap(fn, label, group)
-            wrapped[id(fn)] = timed
             for m in pyrec_modules:
                 for key, value in list(vars(m).items()):
                     if value is fn:
                         setattr(m, key, timed)
-    if oop:
-        timer.oop_patched = _install_oop(timer, wrapped)
 
     # Numba: Dispatcher.compile (load from the disk cache, or compile), and the compile events.
     try:
@@ -283,52 +251,6 @@ def install(timer: GroupTimer) -> list[str]:
 
     event.register("numba:compile", CompileListener())
     return skipped
-
-
-def _install_oop(timer: GroupTimer, wrapped: dict) -> int:
-    """The object-oriented layer: pyrec's routines replaced by their timed wrappers in every loaded pyrec_oop module
-    and class (functions and static methods), and the OOP layer's own methods (OOP_GROUPS) wrapped.
-
-    Parameters
-    ----------
-    timer : GroupTimer
-        The timers.
-    wrapped : dict
-        {id(original function): its timed wrapper}, from install().
-
-    Returns
-    -------
-    int
-        The references replaced.
-
-    """
-
-    patched = 0
-    for name, m in list(sys.modules.items()):
-        if not name.startswith("pyrec_oop.") or m is None:
-            continue
-        for key, value in list(vars(m).items()):
-            if id(value) in wrapped:
-                setattr(m, key, wrapped[id(value)])
-                patched += 1
-            elif isinstance(value, type) and value.__module__ == name:
-                for ck, cv in list(vars(value).items()):
-                    if isinstance(cv, staticmethod) and id(cv.__func__) in wrapped:
-                        setattr(value, ck, staticmethod(wrapped[id(cv.__func__)]))
-                        patched += 1
-                    elif id(cv) in wrapped:
-                        setattr(value, ck, wrapped[id(cv)])
-                        patched += 1
-    for group, specs in OOP_GROUPS.items():
-        labels = GROUPS.setdefault(group, [])
-        for mod, cls_name, names, prefix in specs:
-            cls = getattr(sys.modules[mod], cls_name)
-            for key, fn in list(vars(cls).items()):
-                if isinstance(fn, types.FunctionType) and (key in names or (prefix and key.startswith(prefix))):
-                    label = f"{cls_name}.{key}"
-                    setattr(cls, key, timer.wrap(fn, label, group))
-                    labels.append(label)
-    return patched
 
 
 def wrapper_cost() -> float:
@@ -404,13 +326,9 @@ def report(timer: GroupTimer, total: float, import_s: float, cost: float, skippe
             continue
         sec, n = timer.seconds[label], timer.calls[label]
         lines.append(f"| {label} | {timer.group_of[label]} | {sec:.3f} | {n:,} | {sec / n * 1e6:,.1f} |")
-    if timer.oop_patched:
-        lines += ["", f"The object-oriented path: {timer.oop_patched} references to pyrec's routines timed in "
-                      "pyrec_oop's modules and classes."]
     if skipped:
         lines += ["", "Not wrapped: " + "; ".join(skipped) + "."]
     data = {"total": total, "compile_events": timer.compile_seconds, "wrapper_cost": cost,
-            "oop_groups": [g for g in OOP_GROUPS if g in GROUPS], "oop_patched": timer.oop_patched,
             "groups": {g: {"seconds": groups[g], "entries": timer.entries.get(g, 0)} for g in order},
             "routines": {lab: {"group": timer.group_of[lab], "seconds": timer.seconds[lab],
                                "calls": timer.calls[lab]} for lab in timer.calls}}

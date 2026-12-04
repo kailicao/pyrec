@@ -10,9 +10,9 @@ from pyrec import constants_mod
 from pyrec import debhu_mod
 from pyrec import iounits_mod
 from pyrec import nmlpar_mod
-from pyrec.families import eqstat  # OOP eos: the installed EOS family's plain code
+from pyrec.eqstat import eqstat
+from pyrec.tpgrad import tpgrad
 from pyrec.getopac import getopac
-from pyrec import families  # OOP convection: the installed convection family (families.py)
 
 # Local kept between calls (SAVE): the ionization fractions from eqstat.
 fxion = np.zeros(4)
@@ -43,7 +43,7 @@ def _gradients(tl: float, pl: float, dl: float, rl: float, sl: float, b: float, 
         0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
         lderiv, latmo, ksaha)
     o, ol, qod, qot = getopac(dl, tl, x, z, 0.0, 0.0, 0.0, 0.0, fxion)
-    (dele, delr, qact, qacp, qacr, vel, lconv) = families.convection().plain(  # OOP convection
+    (dele, delr, qact, qacp, qacr, vel, lconv) = tpgrad(
         tl, t, pl, p, d, rl, sl, b, o, qdt, qdp, qot, qod, qcp, 0.0,
         0.0, dela, qdtt, qdtp, qat, qap, 0.0, 0.0, 0.0, qcpt, qcpp,
         0.0, lderiv, False, fpl, ftl, teffl, cmixl)

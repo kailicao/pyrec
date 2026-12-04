@@ -73,8 +73,7 @@ def check_eqstat_k():
         eqstat.eos_in(ist)
         r = np.zeros(32)
         f1 = np.zeros(4)
-        # OOP eos: the context, the data, the guess, the composition.
-        ea = (eqstat.eos_args(), eqstat.eos_args(), eqsaha.sv, np.zeros(16))
+        ea = eqstat.chain_args()                      # the chain's EOS arguments, as bsstep's context holds them
         stop = eqstat._eqstat_k(tl, pl, x, z, f1, True, False, ksaha, 0.0, 0.0, 0.0, 0.0, ea, ist, r)
         eqsaha.sv[...] = sv
         f2 = np.zeros(4)

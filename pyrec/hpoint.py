@@ -56,7 +56,7 @@ from pyrec.ovrot import ovrot
 from pyrec.splinc import _splinc_nb, splinc
 from pyrec.splintd2 import _splintd2_nb, splintd2
 from pyrec.surfopac import surfopac
-from pyrec import families  # OOP: profiles, physic's place
+from pyrec.physic import physic
 
 JSON = dimensions_mod.json
 
@@ -439,7 +439,7 @@ def hpoint(m: int, hstot: float, hs: np.ndarray, hs1: np.ndarray, hs2: np.ndarra
     # with envelope overshoot (to locate the base of the overshoot region)
     # (Fortran lines 828–834).
     if nmlpar_mod.lrot or (nmlpar_mod.lexcom and nmlpar_mod.lovste):
-        families.profiles(fp, ft, hcomp, hd, hg, hl, hp, hr, hs, ht, lc, m, teffl, cmixl)  # OOP (15)
+        physic(fp, ft, hcomp, hd, hg, hl, hp, hr, hs, ht, lc, m, teffl, cmixl)
 
         # Store what diffusion needs at the start of the step (Fortran lines
         # 839–856).

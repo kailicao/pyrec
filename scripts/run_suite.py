@@ -52,9 +52,8 @@ THREAD_VARS = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NU
 # busy machine): the order the files start in, longest first. A file not listed starts last.
 SECONDS = {
     "test_envelope": 1119, "test_eqstat": 721, "test_opacity": 355, "test_eos06": 178, "test_evolution": 113,
-    "test_structure": 112, "test_step": 93, "test_setup_io": 39, "test_atmconv": 19, "test_evolution_util": 13,
-    "test_eos_family": 13, "test_output_util": 11, "test_env_util": 11, "test_netcomp": 5, "test_structure_util": 4,
-    "test_npyio": 3, "test_eos_util": 2, "test_opacity_util": 2, "test_numerics": 1, "test_framework": 1,
+    "test_structure": 112, "test_step": 93, "test_setup_io": 39, "test_evolution_util": 13, "test_output_util": 11,
+    "test_env_util": 11, "test_structure_util": 4, "test_npyio": 3, "test_eos_util": 2, "test_opacity_util": 2,
 }
 
 # pytest's last line: "12 passed, 3 skipped in 4.56s (0:00:04)", with or without the "=" bars of a verbose run.

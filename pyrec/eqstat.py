@@ -37,8 +37,8 @@ from pyrec import iounits_mod
 from pyrec import nmlpar_mod
 from pyrec import scveos_mod
 from pyrec.eqscve import eqscve
-from pyrec.eqstat2 import eqstat2  # OOP eos: _eqstat2_k no longer called here
-from pyrec.eqstat2 import _eos_point as eos_point  # OOP eos: the chains' EOS (families.py)
+from pyrec.eqstat2 import eqstat2
+from pyrec.eqstat2 import _eos_point as eos_point  # the chain's EOS
 
 # SAVE: the counters of the derivative calls. ksahax is never set from
 # ksaha, because of the misspelled kssahax (see the page's suspected bug).
@@ -216,6 +216,13 @@ def eos_args() -> tuple:
             esac06_mod.eos_tuple(), eqstat2_mod.eq2_tuple())
 
 
+def chain_args() -> tuple:
+    """The envelope chain's EOS context (bsstep.Chain.open, _eqstat_k's `ea`): eos_args() twice (the chain's own
+    reads, and the data of `eos_point`, eqstat2's kernel), eqsaha's starting guess, carried from call to call, and the
+    work array for the point's composition (HCOMP's layout, shape (16,))."""
+    return (eos_args(), eos_args(), eqsaha_mod.sv, np.zeros(16))
+
+
 def eos_in(ist: np.ndarray) -> None:
     """The chain's integer state from the modules (EIST)."""
     m = eos06misc_mod
@@ -292,8 +299,8 @@ def _eqstat_k(tl: float, pl: float, x: float, z: float, fxion: np.ndarray, lderi
     fxion : np.ndarray, shape: `(4,)`, dtype: ``float``
         Set: the ionization fractions (index 0 unused).
     ea : tuple
-        OOP eos: (eos_args(), the EOS family's data, eqsaha's starting guess, a composition array of shape (16,))
-        (families.eos_chain_args()); the first is the chain's own (its Debye-Hueckel X, Y, Z and esac06's flags),
+        chain_args(): (eos_args(), the data of `eos_point`, eqsaha's starting guess, a composition array of shape
+        (16,)); the first is the chain's own (its Debye-Hueckel X, Y, Z and esac06's flags),
         the others go to `eos_point`. The envelope's composition is X and Z only (qenv's and qatm's arguments), so
         the composition array gets X, 1 - X - Z, Z in [1:4] and zeros after.
     ist : np.ndarray, shape: `(EIST,)`, dtype: ``int64``
@@ -309,15 +316,15 @@ def _eqstat_k(tl: float, pl: float, x: float, z: float, fxion: np.ndarray, lderi
         flags are then merged into st.
 
     """
-    ec, data, ssv, comp = ea                        # OOP eos: the chain's context, the family's data, the guess
-    comp[1] = x                                     # OOP eos: the envelope's composition, as far as it is known
+    ec, data, ssv, comp = ea                        # the chain's context, eos_point's data, the guess
+    comp[1] = x                                     # the envelope's composition, as far as it is known
     comp[2] = 1.0 - x - z
     comp[3] = z
     xxdh = ec[16]
     yydh = ec[17]
     zzdh = ec[18]
     ist[7] = ksaha                                  # KSSAHAX = KSAHA (eqstat's misspelling)
-    # OOP eos: through `eos_point` (_eos_point, eqstat2's kernel; or the installed family's, families.py).
+    # Through `eos_point` (_eos_point, eqstat2's kernel at one point).
     v = eos_point(tl, pl, 0.0, x, z, comp, fxion, qdt, qdp, qcp, dela, lderiv, latmo, ksaha, xxdh, yydh, zzdh, ist[0],
                   ist[1], ist[2], ist[3], ssv, data)
     r[0] = v[0]
@@ -382,7 +389,7 @@ def _eqstat_k(tl: float, pl: float, x: float, z: float, fxion: np.ndarray, lderi
 def _eqstat_forced(ea: tuple, ist: np.ndarray) -> None:
     """For the tests (qenv.test_stop): a call that succeeded made to stop the chain as a message would, its esac06
     flags merged into st (as _eqstat_k does before it returns true)."""
-    st = ea[0][19].sti                              # OOP eos: ea as _eqstat_k's
+    st = ea[0][19].sti                              # ea as _eqstat_k's
     st[13] = st[13] | ist[4]
     st[14] = st[14] | ist[5]
     st[15] = st[15] | ist[6]

@@ -22,7 +22,7 @@ Variables
 ---------
 eg, qed, qet : The Fortran's SAVE'd locals.
 hr1-hr13, hf1, hf2 : ENGEB's per-point rates (local arrays in the Fortran).
-_buf, _ist, _fst, _ga, _guess : The kernel's state and result buffers, reused at each call.
+_buf, _ist, _fst : The kernel's state and result buffers, reused at each call.
 test_stop : For the tests, (point, stage) where the kernel stops as if a callee had sent the point back.
 
 """
@@ -64,15 +64,20 @@ from pyrec import scrtch_mod
 from pyrec import scveos_mod
 from pyrec import sound_mod
 from pyrec.eqscve import eqscve
-from pyrec.families import eqstat  # OOP eos: the installed EOS family's plain code
-from pyrec.eqstat2 import _eos_point as eos_point  # OOP eos: the chains' EOS (families.py)
-from pyrec import families
+from pyrec.eqstat import eqstat
+from pyrec.tpgrad import tpgrad
+from pyrec.eqstat2 import _eos_point as eos_point  # the chain's EOS
+from pyrec import engeb as engeb_mod
+from pyrec import eqsaha as eqsaha_mod
+from pyrec import getopac as getopac_mod
+from pyrec import tpgrad as tpgrad_mod
+from pyrec.engeb import engeb
 from pyrec.getopac import getopac
-from pyrec.getopac import _getopac_point as opacity_point  # OOP pilot: the chains' opacity (families.py)
-from pyrec.engeb import _engeb_point as network_point  # OOP network: the chains' energy generation (families.py)
-from pyrec.engeb import _engeb_serves as network_serves  # OOP network: its fast-path test
+from pyrec.getopac import _getopac_point as opacity_point  # the chain's opacity
+from pyrec.engeb import _engeb_point as network_point  # the chain's energy generation
+from pyrec.engeb import _engeb_serves as network_serves  # its fast-path test
 from pyrec.reduce import _reduce_nb, reduce
-from pyrec.tpgrad import _tpgrad_point as convection_point  # OOP convection: the chains' gradient (families.py)
+from pyrec.tpgrad import _tpgrad_point as convection_point  # the chain's gradient
 
 JSON = dimensions_mod.json
 
@@ -274,7 +279,7 @@ def _point(im: int, ksaha: int, args: tuple, stage: int = 1) -> int:
     else:
         o, ol, qod, qot = _buf[28:32].tolist()
     dpmix_mod.iovim = im
-    (dele, delr, qact, qacp, qacr, vel, lconv) = families.convection().plain(  # OOP convection: the family's
+    (dele, delr, qact, qacp, qacr, vel, lconv) = tpgrad(
         tl, t, pl, p, d, rl, sl, b, o, qdt, qdp, qot, qod, qcp, 0.0,
         0.0, dela, qdtt, qdtp, qat, qap, 0.0, 0.0, 0.0, qcpt, qcpp,
         0.0, lderiv, False, fpl, ftl, teffl, cmixl)
@@ -321,8 +326,10 @@ def _point(im: int, ksaha: int, args: tuple, stage: int = 1) -> int:
     # Nuclear energy above TCUT(1) (Fortran lines 281–320).
     if tl > nml.tcut[1]:
         (egg11, egg22, egg33, egg44, egg55, qed, qet, sum1, be7mfloc,
-         ealpca, enu) = families.network().plain(    # OOP network: the installed family's plain code
-            dl, tl, hcomp, iu, (hr1, hr2, hr3, hr4, hr5, hr6, hr7, hr8, hr9, hr10, hr11, hr12, hr13, hf1, hf2))
+         ealpca, enu) = engeb(
+            0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, dl, tl, hcomp[1, iu], hcomp[2, iu], hcomp[4, iu], hcomp[5, iu],
+            hcomp[6, iu], hcomp[7, iu], hcomp[9, iu], hcomp[11, iu], hcomp[12, iu], iu, hr1, hr2, hr3, hr4, hr5, hr6,
+            hr7, hr8, hr9, hr10, hr11, hr12, hr13, hf1, hf2, 0.0, 0.0, 0.0)
         e = sum1
         eg[1] = egg11
         eg[2] = egg22
@@ -485,22 +492,19 @@ def _point(im: int, ksaha: int, args: tuple, stage: int = 1) -> int:
 # kept are written back (_kernel), so that the plain code sees them.
 
 _buf = np.zeros(32)                      # a stopped point's results so far (stages 2-4)
-_comp = np.zeros(16)                     # OOP eos: the point's composition (HCOMP's column), for eos_point
+_comp = np.zeros(16)                     # the point's composition (HCOMP's column), for eos_point
 _ist = np.zeros(8, dtype=np.int64)       # integer state: idtscv, idp, k3, l2, iovim, and st[13:16]'s flags
 _fst = np.zeros(8)                       # float state: xxdh, yydh, zzdh, qed, qet, pulse2's qp, qt, qtl
-_ga = np.zeros(2, dtype=np.int64)        # getopac: alot06_mod's IT and ID
-_guess = np.zeros(3, dtype=np.int64)     # getopac: condopacp's guesses
 # For the tests: (point, stage) where the kernel stops as if its callees had sent the point to the plain code, so
 # that the plain code's resumption is checked on the recorded calls; (-1, 0) otherwise.
 test_stop = (-1, 0)
 
 
 def kernel_ok() -> bool:
-    """Whether the kernel serves this call: the installed EOS's and convection's `serves` (families.chains_serve: no
-    numerical EOS derivatives for the defaults); the pulsation output's per-point values (LPULSE) and the rotation
+    """Whether the kernel serves this call: not with numerical EOS derivatives (LNUMDERIV); the pulsation output's per-point values (LPULSE) and the rotation
     terms (LROT: DEROT in the luminosity equation, and SQOT, FRACNUC, SQET) are the kernel's (Nov 20, 2026; before,
     a rotating case ran every point in the plain code)."""
-    return families.chains_serve()
+    return not nmlpar_mod.lnumderiv
 
 
 def _kernel(start: int, m: int, ksaha: int, args: tuple) -> tuple[int, int, int]:
@@ -518,19 +522,17 @@ def _kernel(start: int, m: int, ksaha: int, args: tuple) -> tuple[int, int, int]
     ist, fst = _ist, _fst
     ist[:] = (scv.idtscv, scv.idp, m6.k3, m6.l2, dpmix_mod.iovim, 0, 0, 0)
     fst[:] = (dh.xxdh, dh.yydh, dh.zzdh, qed, qet, pulse2_mod.qp, pulse2_mod.qt, pulse2_mod.qtl)
-    # getopac's state, as getopac.kernel passes it. OOP pilot: the installed opacity family's data (families.py).
+    # getopac's state, as getopac.kernel passes it.
     a = alot06_mod
     cm = condopacp_mod
-    fam = families.opacity()
-    gop = fam.kernel_args()
+    gop = getopac_mod.kernel_args()
     # getopac.fast_path's tests that do not depend on the point.
     tgr = llot95a_mod.tgr
     opac = (nml.tmolmin, nml.tmolmax, nml.lalex06, a.ze, a.xe, cmp.zenv, nml.optol, newopac_mod.l2z, nml.lopal95,
             tgr[1], tgr[getopal95_mod.NUMT], acdpth_mod.ladon and acdpth_mod.lacout, llot95_mod.ztab,
             nml.lcondopacp, nml.lcondopacp and cm.krun != 12345, nml.lpurez)
-    netf = families.network()                     # OOP network: the installed network family's data
-    eng = netf.kernel_args()
-    stage, im, ksaha, kssahax = families.chains()._coefft_nb(     # OOP pilot: the chain for the installed families
+    eng = engeb_mod.data_in()                     # engeb's settings and SAVE'd scalars
+    stage, im, ksaha, kssahax = _coefft_nb(
         start, m, ksaha, delts, hd, hha, hhb, hhc, hl, hmax, hp, hpp, hr, hs, hs1, hs2, ht, htt, hcomp, lc, tlumx,
         locond, fp, ft, jenv, teffl, cmixl, lntrpy, deltsi, time, timei, fxion, cs, eg,
         (hr1, hr2, hr3, hr4, hr5, hr6, hr7, hr8, hr9, hr10, hr11, hr12, hr13, hf1, hf2),
@@ -543,16 +545,15 @@ def _kernel(start: int, m: int, ksaha: int, args: tuple) -> tuple[int, int, int]
          c.clnsun, c.c4pi3l, c.cc23, c.cavog),
         (nml.tscut, nml.ldifz, nml.lscv, nml.lopale06, nml.ldh, nml.etadh0, nml.etadh1, cmp.xenv, cmp.zenv,
          cmp.amuenv, dh.cdh),
-        families.convection_args(teffl),          # OOP convection: the installed convection family's data
+        tpgrad_mod.data_in(teffl),                # tpgrad's settings
         (nml.tcut, nml.lsnu, nml.lmdot and nml.dmdt0 > 0.0, masschg2_mod.dlogt, masschg2_mod.dlogp),
         opac, gop, eng,
         reduce_mod.q, ist, fst, _buf, esac06_mod.eos_tuple(), eqstat2_mod.eq2_tuple(), test_stop[0], test_stop[1],
-        families.eos().kernel_args(), families.saha_guess(), _comp)   # OOP eos: the EOS family's data, the Saha
-                                                                      # guess, the composition's work array
+        eqstat_mod.eos_args(), eqsaha_mod.sv, _comp)  # eqstat2's data, eqsaha's guess, the composition's work array
 
     # Write back what the kernel kept: the module scalars of the points it did.
-    netf.kernel_args_out(eng)                     # OOP network: engeb's SAVE'd scalars, by the family
-    fam.kernel_args_out(gop)                      # OOP pilot: getopac's module scalars, by the family
+    engeb_mod.state_out(eng.ssv)                  # engeb's SAVE'd scalars
+    getopac_mod.data_out(gop)                     # getopac's module scalars
     idtscv, idp, k3, l2, iovim, f13, f14, f15 = ist.tolist()
     scv.idtscv, scv.idp = idtscv, idp
     dpmix_mod.iovim = iovim
@@ -655,15 +656,15 @@ def _coefft_nb(start: int, m: int, ksaha: int, delts: float, hd: np.ndarray, hha
     gop (getopac's tests and state), eng (engeb's kernel's arrays and settings), q (REDUCE's work matrix), ist, fst,
     buf (the state and result buffers), es and gs (esac06's and eqstat2's arrays, as the named tuples
     esac06.eos_tuple() and eqstat2.eq2_tuple(): read without reference counting, which the structures would need), and
-    stop_at, stop_stage (test_stop). OOP eos: eosd, the EOS family's data (eqstat.eos_args() for the default), and
-    saha_guess, eqsaha's starting guess (State's), which the EOS call (`eos_point`) takes, and comp, the point's
+    stop_at, stop_stage (test_stop). eosd, eqstat2's kernel's data (eqstat.eos_args()), and
+    saha_guess, eqsaha's starting guess (eqsaha.sv), which the EOS call (`eos_point`) takes, and comp, the point's
     composition (HCOMP's column) for it.
 
     """
     (cln, ca3, cgas, cmkh, clni, clsunl, cgl, cdelrl, cmixl2, cmixl3, cc13, c4pil, clsun, clnsun, c4pi3l, cc23,
      cavog) = cons
     tscut, ldifz, lscv, lopale06, ldh, etadh0, etadh1, xenv, zenv, amuenv, cdh = eos
-    # OOP convection: tpg is the convection family's data (families.py), read by convection_point.
+    # tpg is tpgrad's settings (tpgrad.data_in), read by convection_point.
     tcut, lsnu, lmdot, dlogt, dlogp = nuc
     (tmolmin, tmolmax, lalex06, ze, xe, zenvo, optol, l2z, lopal95, tgr1, tgrn, ladonacout, ztab, lcondopacp,
      nocond, lpurez) = opac
@@ -741,7 +742,7 @@ def _coefft_nb(start: int, m: int, ksaha: int, delts: float, hd: np.ndarray, hha
                 ok = False
         if nocond:
             ok = False
-        if tl > tcut[1] and not network_serves(tl, eng):     # OOP network: the family's fast-path test
+        if tl > tcut[1] and not network_serves(tl, eng):     # engeb's fast-path test
             ok = False
         if not ok or (im == stop_at and stop_stage == 1):
             stage = 1
@@ -759,7 +760,7 @@ def _coefft_nb(start: int, m: int, ksaha: int, delts: float, hd: np.ndarray, hha
         # The equation of state, the opacity, and the gradient (Fortran lines 215–224).
         # The equation of state: eqstat (no numerical derivatives) calls eqstat2 once, LDERIV true.
         kssahax = ksaha
-        # OOP eos: through `eos_point` (eqstat2._eos_point, or the installed family's kernel in the generated chain).
+        # Through `eos_point` (eqstat2._eos_point).
         for k in range(comp.shape[0]):
             comp[k] = hcomp[k, im]
         # QCP and DELA in as zero: with LATMO false EQSAHA sets them before anything reads them.
@@ -816,8 +817,8 @@ def _coefft_nb(start: int, m: int, ksaha: int, delts: float, hd: np.ndarray, hha
             f15 = 1
 
         # The opacity.
-        # OOP pilot: through `opacity_point` (pyrec's getopac._getopac_point, or the installed family's kernel in the
-        # generated chain, families.py), gop its data (it holds TMOLMIN, TMOLMAX, LCONDOPACP, and CLN).
+        # Through `opacity_point` (getopac._getopac_point), gop its data (it holds TMOLMIN, TMOLMAX, LCONDOPACP, and
+        # CLN).
         o, ol, qod, qot, gstat = opacity_point(dl, tl, x, z, fxion, gop)
         if gstat != 0 or (im == stop_at and stop_stage == 3):
             _eos_to_buf(buf, r)
@@ -826,8 +827,8 @@ def _coefft_nb(start: int, m: int, ksaha: int, delts: float, hd: np.ndarray, hha
 
         # The gradient.
         iovim = im
-        g = convection_point(tl, t, pl, p, d, rl, sl, b, o, qdt, qdp, qot, qod, qcp, dela, qdtt, qdtp, qat, qap,  # OOP
-                             0.0, 0.0, 0.0, qcpt, qcpp, True, fpl, ftl, cmixl, iovim, tpg)               # convection
+        g = convection_point(tl, t, pl, p, d, rl, sl, b, o, qdt, qdp, qot, qod, qcp, dela, qdtt, qdtp, qat, qap,
+                             0.0, 0.0, 0.0, qcpt, qcpp, True, fpl, ftl, cmixl, iovim, tpg)
         if g[7] != 0 or (im == stop_at and stop_stage == 4):
             _eos_to_buf(buf, r)
             buf[28] = o
@@ -879,7 +880,7 @@ def _coefft_nb(start: int, m: int, ksaha: int, delts: float, hd: np.ndarray, hha
 
         # Nuclear energy above TCUT(1) (Fortran lines 281–320).
         if tl > tcut[1]:
-            # OOP network: through `network_point` (pyrec's engeb._engeb_point, or the installed family's kernel).
+            # Through `network_point` (engeb._engeb_point).
             n = network_point(dl, tl, hcomp, iu, hrs, eng)
             qed = n[5]
             qet = n[6]

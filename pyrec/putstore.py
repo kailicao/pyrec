@@ -14,7 +14,7 @@ from pyrec import scrtch_mod
 from pyrec import sound_mod
 from pyrec import temp2_mod
 from pyrec.pindex import pindex
-from pyrec import families  # OOP atmosphere: stitch split (families.stitch)
+from pyrec.stitch import stitch
 from pyrec.wrtmil import wrtmil
 from pyrec.wrtmod import wrtmod
 
@@ -190,7 +190,7 @@ def putstore(hcomp: np.ndarray, hd: np.ndarray, hl: np.ndarray, hp: np.ndarray, 
                 jcore, jenv, cmixl, eos, alok, hik, compmix))
             iounits_mod.write(istor, _FMT1014)
             ccout_mod.lphhd = False   # the physics header only once
-        families.stitch()(hcomp, hr, hp, hd, hs, ht, hl, hs1, omega, eta2, hi, r0, hjm,  # OOP atmosphere
+        stitch(hcomp, hr, hp, hd, hs, ht, hl, hs1, omega, eta2, hi, r0, hjm,
                fp, ft, teffl, hstot, bl, m, lc, model, cmixl)
         return
 

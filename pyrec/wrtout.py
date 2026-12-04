@@ -31,7 +31,7 @@ from pyrec import npyio
 from pyrec import ovrtrn_mod
 from pyrec import scrtch_mod
 from pyrec.calcad import calcad
-from pyrec.families import eqstat  # OOP eos: the installed EOS family's plain code
+from pyrec.eqstat import eqstat
 from pyrec.gettau import gettau
 from pyrec.putstore import putstore
 from pyrec.wrtlst import wrtlst

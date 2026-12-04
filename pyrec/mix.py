@@ -29,7 +29,6 @@ from pyrec import eqburn as eqburn_m
 from pyrec import kemcom as kemcom_m
 from pyrec import rates as rates_m
 from pyrec import dimensions_mod
-from pyrec import families  # OOP netcomp: the stage families
 from pyrec import iounits_mod
 from pyrec import libmvec
 from pyrec import nmlpar_mod
@@ -217,10 +216,7 @@ def mix(delts: float, hcomp: np.ndarray, hd: np.ndarray, hl: np.ndarray, hp: np.
         jcore, jenv, 0, 0, 0)
 
     # Burning rates and burning (Fortran lines 173–351).
-    _net = families.stage("network")  # OOP netcomp: the network family's burn, on a State-like view
-    _net.burn(families.view(composition=hcomp, log_density=hd, log_temperature=ht, mass_between_centers=hs2,
-                            n_shells=m, n_radiative_zones=nrzone, radiative_zones=mrzone, n_mixed_zones=nzone,
-                            mixed_zones=mxzone), None, delts, level=itlvl)
+    mix_burn(hcomp, hd, ht, hs2, m, itlvl, ddage, nrzone, nzone, mxzone)
 
     # Semiconvection, if applicable (Fortran lines 353–359).
     if nml.lsemic:
@@ -239,10 +235,8 @@ def mix(delts: float, hcomp: np.ndarray, hd: np.ndarray, hl: np.ndarray, hp: np.
 
     # Microscopic diffusion (Bahcall and Loeb) (MHP 12/89) (Fortran lines
     # 405–465).
-    if nml.ldify:  # OOP netcomp: the diffusion family, on a State-like view
-        families.stage("diffusion")(families.view(
-            composition=hcomp, log_density=hd, log_pressure=hp, log_radius=hr, log_mass=hs, shell_mass=hs1,
-            log_total_mass=hstot, log_temperature=ht, convective=lc, n_shells=m, envelope_base_shell=jenv), None, delts)
+    if nml.ldify:
+        _settle(delts, hcomp, hd, hp, hr, hs, hs1, hstot, ht, lc, m, jenv)
 
     # Clean up small anomalies (negative abundances ...) (Fortran lines
     # 466–475).
@@ -257,9 +251,7 @@ def mix(delts: float, hcomp: np.ndarray, hd: np.ndarray, hl: np.ndarray, hp: np.
 
     # Deuterium burning (MHP 5/02) (Fortran lines 481–505).
     if nml.lexcom:
-        _net.burn_deuterium(families.view(  # OOP netcomp: the network family's deuterium burning
-            composition=hcomp, log_temperature=ht, mass_between_centers=hs2, n_shells=m, n_radiative_zones=nrzone,
-            radiative_zones=mrzone, n_mixed_zones=nzone, mixed_zones=mxzone), None, delts)
+        mix_dburn(hcomp, ht, hs2, m, ddage, nrzone, nzone, mxzone)
 
     return ddage, jcore, jenv
 

@@ -4,15 +4,7 @@ helium burning."""
 from pyrec import constants_mod
 import numpy as np
 from pyrec import nmlpar_mod
-from pyrec.engeb import engeb  # noqa: F401  (OOP network: called through the family)
-from pyrec import families  # OOP network
-
-
-def _with_h2(hcomp: np.ndarray, iu: int, xh2: float) -> np.ndarray:
-    """OOP network: the composition with XH2 at shell iu as ytime passes it (the module's XH2, or 0 without LEXCOM)."""
-    h = hcomp.copy()
-    h[12, iu] = xh2
-    return h
+from pyrec.engeb import engeb
 
 # SAVE: the extended-composition abundances keep their values between
 # calls, so that without LEXCOM ENGEB gets the last ones set (or 0)
@@ -60,10 +52,17 @@ def ytime(eg: np.ndarray, hcomp: np.ndarray, hd: np.ndarray, hl: np.ndarray, hs1
         # The composition there (Fortran lines 80–99).
         dl = hd[itmax]
         tl = ht[itmax]
+        x = hcomp[1, itmax]
         y = hcomp[2, itmax]
         z = hcomp[3, itmax]  # noqa: F841  (unused in the Fortran too)
+        xhe3 = hcomp[4, itmax]
+        xc12 = hcomp[5, itmax]
+        xc13 = hcomp[6, itmax]
+        xn14 = hcomp[7, itmax]
         xn15 = hcomp[8, itmax]  # noqa: F841  (unused in the Fortran too)
+        xo16 = hcomp[9, itmax]
         xo17 = hcomp[10, itmax]  # noqa: F841  (unused in the Fortran too)
+        xo18 = hcomp[11, itmax]
         if n.lexcom:
             xh2 = hcomp[12, itmax]
             xli6 = hcomp[13, itmax]
@@ -75,9 +74,11 @@ def ytime(eg: np.ndarray, hcomp: np.ndarray, hd: np.ndarray, hl: np.ndarray, hs1
         # are passed in with any value, and BE7MFLOC is not used here
         # (Fortran lines 104–117).
         (egg11, egg22, egg33, egg44, egg55, qed, qet, sum1, be7mfloc,
-         ealpca, enu) = families.network().plain(  # OOP network: the composition whole, with XH2 as above
-            dl, tl, _with_h2(hcomp, iu, xh2), iu,
-            (hr1, hr2, hr3, hr4, hr5, hr6, hr7, hr8, hr9, hr10, hr11, hr12, hr13, hf1, hf2))
+         ealpca, enu) = engeb(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, dl,
+                              tl, x, y, xhe3, xc12, xc13, xn14, xo16,
+                              xo18, xh2, iu, hr1, hr2, hr3, hr4, hr5, hr6,
+                              hr7, hr8, hr9, hr10, hr11, hr12, hr13, hf1,
+                              hf2, 0.0, 0.0, 0.0)
         e = sum1  # noqa: F841  (unused in the Fortran too)
         eg[1] = egg11
         eg[2] = egg22
@@ -121,15 +122,24 @@ def ytime(eg: np.ndarray, hcomp: np.ndarray, hd: np.ndarray, hl: np.ndarray, hs1
                     continue
                 dl = hd[j]
                 tl = ht[j]
+                x = hcomp[1, j]
                 y = hcomp[2, j]
+                xhe3 = hcomp[4, j]
+                xc12 = hcomp[5, j]
+                xc13 = hcomp[6, j]
+                xn14 = hcomp[7, j]
+                xo16 = hcomp[9, j]
+                xo18 = hcomp[11, j]
                 xh2 = 0.0
                 if n.lexcom:
                     xh2 = hcomp[12, j]
                 iu = j
                 (egg11, egg22, egg33, egg44, egg55, qed, qet, sum1,
-                 be7mfloc, ealpca, enu) = families.network().plain(  # OOP network
-                    dl, tl, _with_h2(hcomp, iu, xh2), iu,
-                    (hr1, hr2, hr3, hr4, hr5, hr6, hr7, hr8, hr9, hr10, hr11, hr12, hr13, hf1, hf2))
+                 be7mfloc, ealpca, enu) = engeb(
+                    0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, dl, tl, x, y,
+                    xhe3, xc12, xc13, xn14, xo16, xo18, xh2, iu, hr1, hr2,
+                    hr3, hr4, hr5, hr6, hr7, hr8, hr9, hr10, hr11, hr12,
+                    hr13, hf1, hf2, 0.0, 0.0, 0.0)
                 # Rate of Y consumption: 3-alpha and alpha captures.
                 dydt = max(egg55, 0.0) / 5.85e17 + max(ealpca, 0.0) / 1.7276e18
                 if dydt > 0.0:

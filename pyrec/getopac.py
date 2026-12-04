@@ -10,8 +10,8 @@ getopac : The routine (its Numba kernel when accel.USE_NUMBA and fast_path).
 fast_path : Whether the kernel's paths serve a call.
 kernel : The kernel's call, the module scalars written back.
 _getopac_nb : The kernel, for the chain the solar run takes.
-OpacityData, data_in, data_out, _getopac_point : OOP pilot (Nov 18, 2026): the kernel's arguments as one named tuple,
-    and pyrec's own binding of the chains' `opacity_point` (families.py).
+OpacityData, data_in, kernel_args, data_out, _getopac_point : The kernel's arguments as one named tuple (Nov 18,
+    2026), and the kernel on it, which the chains call as `opacity_point`.
 _stop : A message, then STOP.
 
 The utilities' kernels are `_<name>_nb`, compiled from the same source; the routine's plain body and its kernel call
@@ -456,11 +456,10 @@ def _getopac_nb(dl: float, tl: float, x: float, z: float, fxion: np.ndarray, tmo
     return o, ol, qod, qot, 0
 
 
-# --- OOP pilot (Nov 18, 2026): the kernel's arguments as one named tuple -------------------------------------------
+# --- The kernel's arguments as one named tuple (Nov 18, 2026) -------------------------------------------------------
 #
-# The compiled chains (coefft's loop, the envelope's) call the opacity as `opacity_point(dl, tl, x, z, fxion, data)`:
-# pyrec's own binding is _getopac_point below; pyrec_oop's opacity family binds its own static method instead
-# (families.py, the generated chains). `data` holds what _getopac_nb takes after (dl, tl, x, z, fxion), in its order:
+# The compiled chains (coefft's loop, physic's, the envelope's) call the opacity as
+# `opacity_point(dl, tl, x, z, fxion, data)`, bound to _getopac_point below. `data` holds what _getopac_nb takes after (dl, tl, x, z, fxion), in its order:
 # the settings (nmlpar_mod's TMOLMIN, TMOLMAX, LCONDOPACP; constants_mod's CLN), the tables, and the saved state in
 # small arrays (alot06_mod's IT, ID in ga; getopal95's ist, fst; condopacp's guesses IZ, IT, IR), which data_out()
 # writes back to the modules, as getopac.kernel does.
@@ -485,6 +484,17 @@ def data_in(ga: np.ndarray, guess: np.ndarray) -> OpacityData:
     return OpacityData(nml.tmolmin, nml.tmolmax, nml.lcondopacp, constants_mod.cln, a.capalex06, galot06_mod.tgr06,
                        galot06_mod.r0gr06, ga, *_g95.kernel_args(), ist, fst, _cm.at, _cm.ar, _cm.az, _cm.akap, guess,
                        _gtpurz_m.data_in())
+
+
+# The arrays data_in() fills for the chains (coefft, physic, the envelope's), shared as one set: the values they
+# carry live in the modules' scalars, which data_out() writes back.
+_ga = np.zeros(2, dtype=np.int64)        # alot06_mod's IT, ID
+_guess = np.zeros(3, dtype=np.int64)     # condopacp's IZ, IT, IR
+
+
+def kernel_args() -> OpacityData:
+    """data_in() on getopac's own arrays: the chains' opacity data."""
+    return data_in(_ga, _guess)
 
 
 def data_out(d: OpacityData) -> None:

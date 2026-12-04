@@ -36,8 +36,7 @@ def test_constant_negative_index():
     assert _last_plus_nb(a, 3) == _last_plus(a, 3) == 12.0
     # This test's module is not pyrec's, so its kernels keep Numba's test; the pattern for pyrec's own is checked.
     assert accel._OWN_KERNEL.match("_ZN5pyrec6esac0610_esac06_nbB2v1")
-    assert accel._OWN_KERNEL.match("_ZN9pyrec_oop5shear18_stability_loop_nbB2v1")
-    assert accel._OWN_KERNEL.match("_ZN22_gen_coefft__abcdef0123")
+    assert not accel._OWN_KERNEL.match("_ZN9pyrec_oop5shear18_stability_loop_nbB2v1")
     assert not accel._OWN_KERNEL.match("_ZN6pyrecx3foo1fB2v1")
     assert not accel._OWN_KERNEL.match("_ZN7cpython5pyrec6esac0610_esac06_nbB2v1")
     assert not accel._OWN_KERNEL.match("_ZN5numba2np8arrayobj11ol_np_zeros")

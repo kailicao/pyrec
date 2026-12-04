@@ -32,7 +32,8 @@ from pyrec import oldrot_mod
 from pyrec import ovrtrn_mod
 from pyrec import runloop_mod
 from pyrec.envint import envint
-from pyrec.families import eqstat  # OOP eos: the installed EOS family's plain code
+from pyrec.eqstat import eqstat
+from pyrec.tpgrad import tpgrad
 from pyrec.fpft import fpft
 from pyrec.getmodel2 import getmodel2
 from pyrec.getopac import getopac
@@ -43,7 +44,7 @@ from pyrec.ovrot import ovrot
 from pyrec.rscale import rscale
 from pyrec.setscv import setscv
 from pyrec.surfopac import surfopac
-from pyrec import families  # OOP convection: the installed convection family (families.py)
+from pyrec.physic import physic
 
 JSON = dimensions_mod.json
 
@@ -477,7 +478,7 @@ def starin(bl: float, cfenv: np.ndarray, dage: float, ddage: float, delts: float
             oldrot_mod.wold[i] = omega[i]
 
     # The first physics and convection zones (Fortran lines 976–1033).
-    families.profiles(fp, ft, hcomp, hd, hg, hl, hp, hr, hs, ht, lc, m, teffl, cmixl)  # OOP (15)
+    physic(fp, ft, hcomp, hd, hg, hl, hp, hr, hs, ht, lc, m, teffl, cmixl)
     nrzone, nzone = ovrot(hcomp, hd, hp, hr, hs, ht, lc, m, lcz, mrzone,
                           mxzone, 0, 0)
 
@@ -598,7 +599,7 @@ def _new_fitting_point(hcomp: np.ndarray, hd: np.ndarray, hjm: np.ndarray, hl: n
                 0.0, lderiv, latmo, ksaha)
             o, ol, qod, qot = getopac(dl, tl, x, z, 0.0, 0.0, 0.0, 0.0, fxion)
             dpmix_mod.iovim = -1
-            (dele, delr, qact, qacp, qacr, vel, lconv) = families.convection().plain(  # OOP convection
+            (dele, delr, qact, qacp, qacr, vel, lconv) = tpgrad(
                 tl, t, pl, p, d, rl, sl, b, o, qdt, qdp, qot, qod, qcp, 0.0,
                 0.0, dela, qdtt, qdtp, qat, qap, 0.0, 0.0, 0.0, qcpt, qcpp,
                 vel, lderiv, False, fpl, ftl, teffl, cmixl)

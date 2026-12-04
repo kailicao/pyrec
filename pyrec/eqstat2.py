@@ -8,8 +8,8 @@ eqstat2_step : The smooth step W(w) = w^3 (6w^2 - 15w + 10) of the blend across 
 eqstat2 : The equation of state at (log T, log P) (the routine; its Numba kernel when accel.USE_NUMBA, through
     `_eqstat2_fast`).
 eq2_tuple : The arrays of the structure Eq2State as a named tuple (Eq2Tuple), for a chain's context.
-_eqstat2_kv, _eos_point : OOP eos (Nov 18, 2026): the kernel with eqsaha's starting guess as an argument
-    (`_eqstat2_k` calls it with gs.ssv), and pyrec's own binding of the chains' `eos_point` (families.py).
+_eqstat2_kv, _eos_point : The kernel with eqsaha's starting guess as an argument (Nov 18, 2026; `_eqstat2_k` calls
+    it with gs.ssv), and the kernel at one point, which the chains call as `eos_point`.
 
 The utilities' kernels are `_<name>_nb`; the routine's kernel is `_eqstat2_k`, compiled end to end (eqsaha, eqscve,
 eqrelv, oeqos06, mu, eqbound06), which eqstat's kernel calls; `_eq2_checked` lists the module arrays its structure
@@ -550,8 +550,7 @@ def _eqstat2_k(tl: float, t: float, pl: float, p: float, dl: float, d: float, x:
                cmkh: float, clni: float, tscut: float, ldifz: bool, lscv: bool, lopale06: bool, ldh: bool,
                etadh0: float, etadh1: float, xenv: float, zenv: float, amuenv: float, cdh: float, xxdh: float,
                yydh: float, zzdh: float, idtscv: int, idp: int, k3: int, l2: int, es, gs) -> tuple:
-    """_eqstat2_kv with eqsaha's starting guess taken from gs (gs.ssv, eqsaha.sv). OOP eos: the guess is an
-    argument of _eqstat2_kv, so that the OOP version passes the State's (saha_guess)."""
+    """_eqstat2_kv with eqsaha's starting guess taken from gs (gs.ssv, eqsaha.sv)."""
     return _eqstat2_kv(tl, t, pl, p, dl, d, x, z, beta, betai, beta14, fxion, rmu, amu, emu, eta, qdt, qdp, qcp, dela,
                        qdtt, qdtp, qat, qap, qcpt, qcpp, lderiv, latmo, ksaha, cln, ca3, cgas, cmkh, clni, tscut,
                        ldifz, lscv, lopale06, ldh, etadh0, etadh1, xenv, zenv, amuenv, cdh, xxdh, yydh, zzdh, idtscv,
@@ -562,12 +561,10 @@ def _eqstat2_k(tl: float, t: float, pl: float, p: float, dl: float, d: float, x:
 def _eos_point(tl: float, pl: float, dl: float, x: float, z: float, comp: np.ndarray, fxion: np.ndarray, qdt: float,
                qdp: float, qcp: float, dela: float, lderiv: bool, latmo: bool, ksaha: int, xxdh: float, yydh: float,
                zzdh: float, idtscv: int, idp: int, k3: int, l2: int, ssv: np.ndarray, ea: tuple) -> tuple:
-    """OOP eos (Nov 18, 2026): pyrec's own binding of the chains' `eos_point` (families.py): eqstat2's
-    kernel at one point, with the inputs the chains pass (DL, QDT, QDP, QCP, DELA; T, P, the second derivatives,
+    """The chains' `eos_point` (Nov 18, 2026): eqstat2's kernel at one point, with the inputs the chains pass (DL, QDT, QDP, QCP, DELA; T, P, the second derivatives,
     BETA and the rest zero, as eqstat and coefft pass them), the point's composition comp (HCOMP's column, shape
-    (16,); not read by YREC's EOS, which takes X and Z and the envelope's metal mixture: there for other families),
-    eqsaha's starting guess ssv
-    (State.saha_guess in the OOP version), and ea = eqstat.eos_args() (its xxdh, yydh, zzdh replaced by the
+    (16,); not read by YREC's EOS, which takes X and Z and the envelope's metal mixture), eqsaha's starting guess ssv
+    (eqsaha.sv), and ea = eqstat.eos_args() (its xxdh, yydh, zzdh replaced by the
     arguments, which coefft sets point by point with LDH). Returns _eqstat2_kv's 28 values."""
     (cln, ca3, cgas, cmkh, clni, tscut, ldifz, lscv, lopale06, ldh, etadh0, etadh1, xenv, zenv, amuenv, cdh, _, _, _,
      es, gs) = ea
@@ -585,7 +582,7 @@ def _eqstat2_kv(tl: float, t: float, pl: float, p: float, dl: float, d: float, x
                 cmkh: float, clni: float, tscut: float, ldifz: bool, lscv: bool, lopale06: bool, ldh: bool,
                 etadh0: float, etadh1: float, xenv: float, zenv: float, amuenv: float, cdh: float, xxdh: float,
                 yydh: float, zzdh: float, idtscv: int, idp: int, k3: int, l2: int, es, gs, ssv) -> tuple:
-    """The Numba kernel of eqstat2 (OOP eos: eqsaha's starting guess ssv an argument; it was gs.ssv): the plain code's
+    """The Numba kernel of eqstat2 (eqsaha's starting guess ssv an argument): the plain code's
     operations, calling the kernels of eqsaha, eqscve (and eqscvg), eqrelv, oeqos06 (with rhoofp06 and esac06), mu,
     and eqbound06, with the module variables passed in (the scalars as arguments, the arrays in the named tuples es,
     esac06.eos_tuple(), and gs, eq2_tuple(): EQ2_CHECKED + EQ2_FIXED). The block that never runs (LSCVD) is left out.
@@ -674,7 +671,7 @@ def _eqstat2_kv(tl: float, t: float, pl: float, p: float, dl: float, d: float, x
         # Saha, and with LSCV the SCV equation of state in its place but for the derivatives (Fortran lines 181–187).
         (dl, d, rmu, emu, qdt, qdp, qcp, dela, qdtt, qdtp, qat, qap, qcpt, qcpp, ksaha) = _eqsaha_nb(
             fx, tl, t, pl, p, dl, d, beta, betai, beta14, fxion, rmu, amu, emu, lderiv, latmo, qdt, qdp, qcp, dela,
-            qdtt, qdtp, qat, qap, qcpt, qcpp, ksaha, ssv, cgas, cln, cmkh, gs.swk, gs.sfail)  # OOP eos
+            qdtt, qdtp, qat, qap, qcpt, qcpp, ksaha, ssv, cgas, cln, cmkh, gs.swk, gs.sfail)
         if gs.sfail[0] != 0.0:
             flags = flags | 2
         if lscv:

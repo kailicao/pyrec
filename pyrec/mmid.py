@@ -15,9 +15,9 @@ from collections.abc import Callable
 import numpy as np
 
 from pyrec import accel
-from pyrec.qatm import _qatm_k as atmosphere_point  # OOP atmosphere: the chain's integrands (families.py)
+from pyrec.qatm import _qatm_k as atmosphere_point  # the chain's integrands
 from pyrec.qenv import STAGE_DONE
-from pyrec.qenv import _qenv_k as envelope_point  # OOP atmosphere
+from pyrec.qenv import _qenv_k as envelope_point  # the chain's integrands
 
 # The Fortran's local arrays, kept by SAVE (Fortran line 19).
 ym = np.zeros(4)
@@ -100,8 +100,8 @@ def _deriv_k(which: int, x0: float, y: np.ndarray, dydx: np.ndarray, b: float, f
              ctx: tuple) -> int:
     """DERIV(X0, Y, DYDX, ...): qatm's kernel (which = 0) or qenv's (1); returns its stage (qenv.py)."""
     if which == 0:
-        return atmosphere_point(x0, y, dydx, fpl, gl, latmo, lderiv, lsave, teffl, x, z, cf, ci, ctx)  # OOP atmosphere
-    return envelope_point(x0, y, dydx, b, fpl, ftl, latmo, lderiv, lsave, teffl, x, z, cf, ci, ctx)  # OOP atmosphere
+        return atmosphere_point(x0, y, dydx, fpl, gl, latmo, lderiv, lsave, teffl, x, z, cf, ci, ctx)
+    return envelope_point(x0, y, dydx, b, fpl, ftl, latmo, lderiv, lsave, teffl, x, z, cf, ci, ctx)
 
 
 @accel.njit(_nrt=False)

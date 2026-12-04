@@ -56,7 +56,7 @@ fmilne = fmodpt = fopale06 = fscomp = ''
 fshort = fsnu = fstch = fstor = ftrack = fcondopacp = ''
 fcalcad = ''        # FCLCD
 yrec1 = yrec2 = ''
-# Not in the Fortran: a run's settings from a configuration (pyrec_oop's run, from YAML) in place of the two
+# Not in the Fortran: a run's settings from a configuration (set by a caller before main()) in place of the two
 # namelist files: (label, [(where, name, value), ...]), each value stored where its variable lives, as the namelist
 # reader stores it (`apply_settings`); the label is printed where the namelists' paths would be. None: the namelists
 # named on the command line, as in YREC.

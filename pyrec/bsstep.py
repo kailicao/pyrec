@@ -19,7 +19,6 @@ from collections.abc import Callable
 import numpy as np
 
 from pyrec import accel
-from pyrec import families
 from pyrec import eqstat as eqstat_mod
 from pyrec import intpar_mod
 from pyrec import iounits_mod
@@ -28,6 +27,7 @@ from pyrec import pulse1_mod
 from pyrec import qatm as qatm_mod
 from pyrec import qenv as qenv_mod
 from pyrec import ratext as ratext_mod
+from pyrec import tpgrad as tpgrad_mod
 from pyrec.mmid import _deriv_k, _mmid_k, mmid
 from pyrec.qenv import STAGE_DONE
 from pyrec.ratext import _ratext_nb, ratext
@@ -320,10 +320,9 @@ class Chain:
         slots)."""
         eqstat_mod.eos_in(self.eist)
         self.gop = qenv_mod.gop_in()
-        cons = families.atmosphere().kernel_args()    # OOP atmosphere: the integrands' settings (qatm.cons_in)
-        tpg = families.convection_args(0.0)           # OOP convection: the installed convection family's data
-        # OOP eos: the EOS context is (eqstat.eos_args(), the EOS family's data, eqsaha's guess) (families.py).
-        self.ctx = (families.eos_chain_args(), self.eist, qenv_mod.opac_args(), self.gop, tpg, cons, self.fxion,
+        cons = qatm_mod.cons_in()                     # the integrands' settings
+        tpg = tpgrad_mod.data_in(0.0)                 # tpgrad's settings
+        self.ctx = (eqstat_mod.chain_args(), self.eist, qenv_mod.opac_args(), self.gop, tpg, cons, self.fxion,
                     self.r, self.out, qenv_mod.test_stop)
         self._teffl = None                            # the convection data's TEFFL not yet set (ctx_for)
         self.cf[1] = qatm_mod.tl
@@ -332,12 +331,12 @@ class Chain:
         (qatm_mod if self.which == 0 else qenv_mod).get(self.out)
 
     def ctx_for(self, teffl: float) -> tuple:
-        """The context with the convection family's data for log Teff `teffl` (families.convection_args: the spots'
-        correction reads it, Nov 20, 2026), rebuilt only when teffl changes."""
+        """The context with tpgrad's settings for log Teff `teffl` (the spots' correction reads it, Nov 20, 2026),
+        rebuilt only when teffl changes."""
         if teffl != self._teffl:
             self._teffl = teffl
             c = self.ctx
-            self.ctx = c[:4] + (families.convection_args(teffl),) + c[5:]
+            self.ctx = c[:4] + (tpgrad_mod.data_in(teffl),) + c[5:]
         return self.ctx
 
     def close(self) -> None:
@@ -377,9 +376,8 @@ class Chain:
         cf[0] = rl
         ci[0] = kount
         ci[1] = ksaha
-        # OOP pilot: the chain for the installed families (families.py).
-        stage = families.chains()._deriv_k(self.which, x0, y, dydx, b, fpl, ftl, gl, latmo, lderiv, lsv, teffl, x, z,
-                                           cf, ci, self.ctx_for(teffl))
+        stage = _deriv_k(self.which, x0, y, dydx, b, fpl, ftl, gl, latmo, lderiv, lsv, teffl, x, z, cf, ci,
+                         self.ctx_for(teffl))
         if stage != STAGE_DONE:
             self._finish(stage, x0, y, dydx, b, fpl, ftl, gl, latmo, lderiv, lsave, teffl, x, z)
         self._put(lsv)
@@ -396,7 +394,7 @@ class Chain:
         ci[0] = kount
         ci[1] = ksaha
         resume = 0
-        step_k = families.chains()._step_k     # OOP pilot: the chain for the installed families (families.py)
+        step_k = _step_k
         while True:
             stage, where = step_k(resume, y, dydx, nv, x0, htry, eps, yscal, err, self.which, b, fpl, ftl, gl, latmo,
                                    lderiv, lsv, teffl, x, z, cf, ci, self.ctx_for(teffl), bf, self.bi, _ysav,
