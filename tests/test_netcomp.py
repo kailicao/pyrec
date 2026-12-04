@@ -18,16 +18,19 @@ import warnings
 import numpy as np
 import pytest
 
-from pyrec import accel, constants_mod, cross_mod, engeb, families, nmlpar_mod, ovrtrn_mod
-from pyrec import neutrino as neutrino_m
-from pyrec import mix as pmix
+from pyrec_oop import accel, families
+from pyrec_oop.io import constants_mod, nmlpar_mod
+from pyrec_oop.network import cross_mod, engeb
+from pyrec_oop.mass_loss import ovrtrn_mod
+from pyrec_oop.network import neutrino as neutrino_m
+from pyrec_oop.convection import mix as pmix
 from pyrec_oop import composition, physics, shear
-from pyrec_oop.diffusion import Diffusion
+from pyrec_oop.diffusion.default import Diffusion
 from pyrec_oop.family import PlainFamilyWarning
-from pyrec_oop.mass_loss import MassLoss
-from pyrec_oop.network import NAMES as NET_NAMES
-from pyrec_oop.network import Network
-from pyrec_oop.rotation import Rotation
+from pyrec_oop.mass_loss.default import MassLoss
+from pyrec_oop.network.default import NAMES as NET_NAMES
+from pyrec_oop.network.default import Network
+from pyrec_oop.rotation.default import Rotation
 from pyrec_oop.state import State
 
 JMAX = 40
@@ -164,16 +167,16 @@ def _recorder(log):
 
 
 def test_stage_methods_map_state_fields(monkeypatch):
-    import pyrec_oop.mass_loss as mlm
-    import pyrec_oop.network as netm
-    import pyrec_oop.rotation as rotm
-    from pyrec import nmlpar_mod
+    import pyrec_oop.mass_loss.default as mlm
+    import pyrec_oop.network.default as netm
+    import pyrec_oop.rotation.default as rotm
+    from pyrec_oop.io import nmlpar_mod
 
     log = []
     rec = _recorder(log)
     monkeypatch.setattr(pmix, "mix_burn", rec("mix_burn"))
     monkeypatch.setattr(pmix, "mix_dburn", rec("mix_dburn"))
-    monkeypatch.setattr(pmix, "_settle", rec("_settle"))
+    monkeypatch.setattr(pmix, "mix_settle", rec("mix_settle"))
     monkeypatch.setattr(netm._lirate88, "lirate88", rec("lirate88"))
     monkeypatch.setattr(netm._liburn, "liburn", rec("liburn"))
     monkeypatch.setattr(mlm, "massloss", rec("massloss", (1.5, 33.0, True, 1.1, -0.5, False)))
@@ -181,10 +184,13 @@ def test_stage_methods_map_state_fields(monkeypatch):
     monkeypatch.setattr(rotm, "fpft", rec("fpft"))
     monkeypatch.setattr(constants_mod, "csecyr", 3.15576e7)
     monkeypatch.setattr(nmlpar_mod, "ldify", True)
+    monkeypatch.setattr(nmlpar_mod, "lexcom", True)       # the light elements at the start: with LEXCOM
+    monkeypatch.setattr(nmlpar_mod, "lovste", False)
     s = State(jmax=JMAX)
     (s.n_shells, s.n_radiative_zones, s.n_mixed_zones, s.envelope_base_shell,
      s.envelope_base_shell_start) = 30, 2, 1, 25, 24
     s.radiative_zones[1] = (0, 1, 20)
+    s.settling_on = True
     net = Network()
     net.burn(s, None, 3.15576e13, level=3)
     net.burn_deuterium(s, None, 3.15576e13)
@@ -201,8 +207,10 @@ def test_stage_methods_map_state_fields(monkeypatch):
     assert pmix.mrzone[1].tolist() == [0, 1, 20]                     # the State's radiative zones copied in
     assert calls["mix_dburn"][4] == pytest.approx(1.0e6)
     assert [a[4] for k, a in log if k == "lirate88"] == [2, 1]
-    assert calls["liburn"][6:] == (25, 24, 30) and calls["liburn"][2] is s.log_radius
-    assert calls["_settle"][0] == 2.0 and calls["_settle"][9] is s.convective
+    assert s.overshoot_start == 0.0 and s.cz_base_radius_start == 0.0   # PSCAL0 (no LOVSTE), RBASE0
+    assert calls["liburn"][6:] == (25, 25, 30) and calls["liburn"][2] is s.log_radius   # JENV0 set at the start
+    assert calls["mix_settle"][0] == 2.0 and calls["mix_settle"][9] is s.convective
+    assert calls["mix_settle"][10] is pmix.lcc and calls["mix_settle"][12] == 25   # MIX's LCC; JENV from the State
     assert dt == 1.5 and (s.log_total_mass, s.new_envelope, s.mass, s.envelope_fit_mass_old) == (33.0, True, 1.1, -0.5)
     assert (s.log_luminosity, s.max_omega_change, s.envelope_base_shell_start) == (0.1, 0.2, 7)
     assert calls["fpft"][4] is s.omega

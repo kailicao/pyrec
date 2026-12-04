@@ -203,7 +203,7 @@ class EOSBase(Family):
     update_hints : Static (compiled with `point`): the guesses after one call, from its result.
     debye_composition : The Debye-Hueckel X, Y, Z used without a model.
     serves : Whether `point` serves the calls (any point); default True.
-    plain : The family's own code for one call, with pyrec.eqstat.eqstat's 29 arguments and 22 returns.
+    plain : The family's own code for one call, with pyrec_oop.eos.eqstat.eqstat's 29 arguments and 22 returns.
 
     """
 
@@ -374,7 +374,7 @@ class OpacityBase(Family):
     the mass fractions, ionization the ionization fractions (YREC's FXION, shape (4,)), and `data` = kernel_args(): the
     family's settings, tables, and saved state, as a named tuple of scalars and arrays (no globals, no structrefs).
     status is 0, or nonzero where the kernel does not serve the point (the caller then uses `plain`). pyrec's chains
-    call `point` through generated source (gen.make_chains; pyrec/families.py).
+    call `point` through generated source (gen.make_chains; pyrec_oop/families.py).
 
     Methods
     -------
@@ -481,7 +481,7 @@ class AtmosphereBase(Family):
     float and integer arrays (RL, qatm's saved TL; the counters), ctx the chain's context (bsstep.Chain: the EOS's, the
     opacity's, and the convection's data, `kernel_args()`'s settings, work arrays). stage is 0 when done, else where the
     kernel stopped for the plain code (qenv.STAGE_*). pyrec's integrator (mmid._deriv_k, in the envelope's chain) calls
-    them through generated source (gen.make_chains; pyrec/families.py).
+    them through generated source (gen.make_chains; pyrec_oop/families.py).
 
     Methods
     -------
@@ -655,7 +655,7 @@ class NetworkBase(Family):
     status is 0, or nonzero where the kernel does not serve the point (the caller then uses `plain`).
     `serves(log_temperature, data) -> bool`, a compiled static method too, tells beforehand (the chains' fast-path
     test). pyrec's chains (coefft's loop) call both through generated source (gen.make_chains;
-    pyrec/families.py: `network_point`, `network_serves`).
+    pyrec_oop/families.py: `network_point`, `network_serves`).
 
     Methods
     -------
@@ -663,7 +663,8 @@ class NetworkBase(Family):
         a warning for a plain family).
     kernel_args, kernel_args_out : The kernel's data, read in (and the saved state written back after the calls).
     plain : The family's own code for a point `point` does not serve.
-    burn, burn_deuterium : Stage 4: the composition burned over the step (with the convection's zones), in place.
+    burn, burn_deuterium, renormalize : The composition burned over the step (with the convection's zones), and its
+        abundances cleaned up, in place (MIX's blocks, through pyrec_oop.mixing.advance_composition).
     light_elements_start, light_elements : The light elements' rates at the start of the step, and their burning
         over the step (after rotation), in place.
 
@@ -773,33 +774,44 @@ class NetworkBase(Family):
         res = {k: out[j] for j, k in enumerate(_POINT_ORDER)}
         return NetworkResult(rates=np.stack([r[1:] for r in rates]), **res)
 
-    def burn(self, state: State, start: State | None, timestep: float, level: int = 1) -> None:
-        """Burn the composition over the step, in place (stage 4, between the convection's zones and its mixing, as
-        MIX does): the rates at every shell above TCUT(1), then the implicit burning (or the explicit one at
+    def burn(self, state: State, start: State | None, timestep: float, level: int = 1, zones=None) -> None:
+        """Burn the composition over the step, in place (MIX's burning, between the convection's zones and its
+        mixing): the rates at every shell above TCUT(1), then the implicit burning (or the explicit one at
         level 1) over the radiative shells and the mixed zones.
 
         Parameters
         ----------
         state : State
             composition changed in place; reads log_density, log_temperature, mass_between_centers, n_shells, and
-            the zones (n_radiative_zones, radiative_zones, n_mixed_zones, mixed_zones).
+            old_composition (YREC's HCOMPP: the start-of-step composition, saved after mass loss and rezoned with the
+            shells; not `start`'s, which is copied before mass loss on the old shells).
         start : State or None
-            The start of the step (YREC reads its composition from oldmod_mod.hcompp, not yet from here).
+            The start of the step (not read by YREC's default).
         timestep : float
             s.
         level : int
             CRRECT's iteration level (ITLVL): 1 burns explicitly too.
+        zones : pyrec_oop.mixing.Zones or None
+            The zones MIX found (the composition operator passes them); None: the State's zone fields
+            (n_radiative_zones, radiative_zones, n_mixed_zones, mixed_zones).
 
         """
-        raise NotImplementedError('NetworkBase.burn')
+        raise NotImplementedError('NetworkBase.burn: to wrap pyrec mix_burn (rates, kemcom, eqburn)')
 
-    def burn_deuterium(self, state: State, start: State | None, timestep: float) -> None:
-        """Burn deuterium over the step, in place (stage 4, after mixing and settling, as MIX does)."""
-        raise NotImplementedError('NetworkBase.burn_deuterium')
+    def burn_deuterium(self, state: State, start: State | None, timestep: float, zones=None) -> None:
+        """Burn deuterium over the step, in place (MIX's last block, after mixing and settling); zones as `burn`'s.
+        With zones (the composition operator's call), only when the network tracks deuterium."""
+        raise NotImplementedError('NetworkBase.burn_deuterium: to wrap pyrec mix_dburn (dburn)')
+
+    def renormalize(self, state: State) -> None:
+        """The abundances after mixing and settling, in place (MIX's clean-up): each clipped to [0, 1], the rest to
+        the dominant species (YREC: Z at most 1 - X - 3He, Y the rest)."""
+        raise NotImplementedError('NetworkBase.renormalize: to wrap pyrec mix_clean')
 
     def light_elements_start(self, state: State) -> None:
-        """The light elements' burning rates at the start of the step, from the saved model (before the solver)."""
-        raise NotImplementedError('NetworkBase.light_elements_start')
+        """The light elements at the start of the step, before the solver (YREC, with LEXCOM: the surface convection
+        zone's base and overshoot distance at the start, and the burning rates from the saved model). The structure
+        stage calls it on every step; default: nothing (a network without light elements)."""
 
     def light_elements(self, state: State, start: State | None, timestep: float) -> None:
         """Burn Li and Be over the step, in place (after rotation and the zones)."""
@@ -838,7 +850,7 @@ class ConvectionResult(NamedTuple):
     status: np.ndarray
 
 
-# The point's inputs of ConvectionBase.point, in order (YREC's names in pyrec_oop.convection.NAMES).
+# The point's inputs of ConvectionBase.point, in order (YREC's names in pyrec_oop.convection.default.NAMES).
 CONVECTION_INPUTS = ('log_temperature', 'temperature', 'log_pressure', 'pressure', 'density', 'log_radius',
                      'log_mass', 'luminosity', 'kappa', 'dlnrho_dlnt', 'dlnrho_dlnp', 'dlnkappa_dlnt',
                      'dlnkappa_dlnrho', 'cp', 'nabla_ad', 'd2lnrho_dlnt2', 'd2lnrho_dlnt_dlnp', 'dnabla_ad_dlnt',
@@ -881,7 +893,7 @@ class ConvectionBase(Family):
     shell index for the adiabatic-overshoot test (YREC's IOVIM, -1 for none); `data` = kernel_args(), the family's
     settings as one named tuple. status is 0, or 1 where the plain code must do the point (`plain`: a stop, the cubic's
     non-convergence). pyrec's chains (coefft's loop, qenv's kernel) call `point` through generated source
-    (gen.make_chains; pyrec/families.py).
+    (gen.make_chains; pyrec_oop/families.py).
 
     Methods
     -------
@@ -889,8 +901,9 @@ class ConvectionBase(Family):
     kernel_args : The kernel's settings.
     serves : Whether `point` serves the run's settings (else every call is `plain`).
     plain : The family's code for one point from Python (YREC's tpgrad arguments and results).
-    zones, mix, mix_zones : Stage methods, on State: the convective and mixed zones; the composition over the step;
-        the convection zones mixed fully.
+    mixing_flags, zones, semiconvection, mix_zones_mean, deep_mixing : Stage methods, on State: MIX's convection
+        part (pyrec_oop.mixing.advance_composition calls them in MIX's order); zones also serves the zones stage.
+    mix_zones : Stage method: the convection zones mixed fully (after the structure converged).
     mixing_coefficients : Stage method: the diffusion coefficient of each shell, which other mixing processes add to.
 
     Room for other convection and mixing (the design pages: the directions from MESA): the gradient's variant
@@ -1003,15 +1016,35 @@ class ConvectionBase(Family):
         res[6] = res[6] == 1.0
         return ConvectionResult(*res, status.reshape(shape))
 
-    def zones(self, state: State) -> None:
-        """Find the convective and mixed zones (with overshoot), in place: state.mixed_zones, radiative_zones, ..."""
+    def mixing_flags(self, state: State, level: int, out: np.ndarray | None = None) -> np.ndarray:
+        """The convection flags used for mixing over the step (MIX's LCC): the true flags, or with deep mixing
+        everything out to a mass fraction. out: the array (None: the family's own); returns it."""
+
+        raise NotImplementedError('ConvectionBase.mixing_flags: to wrap pyrec mix_flags')
+
+    def zones(self, state: State, flags: np.ndarray | None = None, out=None):
+        """Find the convective and mixed zones (with overshoot).
+
+        With flags and out None (the zones stage): in place on State (mixed_zones, radiative_zones, the counts,
+        core_shell, envelope_base_shell), returning None. Otherwise (the composition operator): from the flags
+        (None: state.convective) into out's arrays (pyrec_oop.mixing.Zones), returning the zones."""
 
         raise NotImplementedError('ConvectionBase.zones: to wrap pyrec convec, oversh')
 
-    def mix(self, state: State, timestep: float, level: int = 1) -> None:
-        """The composition over the step, in place (stage 4; YREC's MIX: zones, semiconvection, burning, mixing)."""
+    def semiconvection(self, state: State, zones, timestep: float, level: int):
+        """Semiconvection over the step (MIX's, after burning): returns the zones, merged where it mixes."""
 
-        raise NotImplementedError('ConvectionBase.mix: to wrap pyrec mix (sconvec)')
+        raise NotImplementedError('ConvectionBase.semiconvection: to wrap pyrec sconvec')
+
+    def mix_zones_mean(self, state: State, zones, level: int) -> None:
+        """Mix each mixed zone to its mass-weighted mean, in place (MIX's, after burning and semiconvection)."""
+
+        raise NotImplementedError('ConvectionBase.mix_zones_mean: to wrap pyrec mix_zones_mean')
+
+    def deep_mixing(self, level: int) -> bool:
+        """Whether the zones are found again with the true flags after mixing (MIX's deep mixing)."""
+
+        raise NotImplementedError('ConvectionBase.deep_mixing')
 
     def mix_zones(self, state: State) -> None:
         """Mix the convection zones fully, in place (after the structure converged; YREC's MIXCZ)."""
@@ -1038,8 +1071,10 @@ class DiffusionBase(Family):
     NAME = 'diffusion'
     ROUTINES = ('microdiff', 'grsett')
 
-    def __call__(self, state: State, start: State, timestep: float, mixing: np.ndarray | None = None) -> None:
-        """Settle (and diffuse) the composition over the step, in place (stage 4).
+    def __call__(self, state: State, start: State, timestep: float, mixing: np.ndarray | None = None,
+                 flags: np.ndarray | None = None, envelope_base_shell: int | None = None) -> None:
+        """Settle (and diffuse) the composition over the step, in place (MIX's settling, between mixing and the
+        clean-up), when state.settling_on (which the family may switch off).
 
         Parameters
         ----------
@@ -1051,6 +1086,10 @@ class DiffusionBase(Family):
             s.
         mixing : np.ndarray of float64, shape (JSON + 1,), optional
             Extra diffusion coefficients by interface, cm^2 s^-1, added to the family's own.
+        flags : np.ndarray of bool, shape (JSON + 1,), optional
+            The convection flags used for mixing over the step (the convection's mixing_flags; YREC's LCC).
+        envelope_base_shell : int, optional
+            The surface convection zone's base from the zones found before mixing (YREC: MIX's first CONVEC).
 
         """
         return super().__call__(state, start, timestep)
@@ -1163,14 +1202,14 @@ class Physics:
         """YREC's physics: the defaults EOS, Opacity, Atmosphere, Network, Convection, Diffusion, Rotation,
         MassLoss (they import pyrec)."""
 
-        from pyrec_oop.atmosphere import Atmosphere
-        from pyrec_oop.convection import Convection
-        from pyrec_oop.diffusion import Diffusion
-        from pyrec_oop.eos import EOS
-        from pyrec_oop.mass_loss import MassLoss
-        from pyrec_oop.network import Network
-        from pyrec_oop.opacity import Opacity
-        from pyrec_oop.rotation import Rotation
+        from pyrec_oop.atmosphere.default import Atmosphere
+        from pyrec_oop.convection.default import Convection
+        from pyrec_oop.diffusion.default import Diffusion
+        from pyrec_oop.eos.default import EOS
+        from pyrec_oop.mass_loss.default import MassLoss
+        from pyrec_oop.network.default import Network
+        from pyrec_oop.opacity.default import Opacity
+        from pyrec_oop.rotation.default import Rotation
         return cls(eos=EOS(), opacity=Opacity(), atmosphere=Atmosphere(), network=Network(), convection=Convection(),
                    diffusion=Diffusion(), rotation=Rotation(), mass_loss=MassLoss())
 

@@ -13,8 +13,8 @@ test_convection_plain_fallback : A point the kernel leaves (the cubic's stop) go
 test_generated_member_bindings : pyrec's chains generated for the default families: the integrands bound to their
     generated copies in mmid, the convection's and opacity's kernels bound in qenv and coefft (no compile).
 test_families_switch : PYREC_FAMILIES=0 gives pyrec's own bindings; otherwise pyrec_oop's defaults.
-test_output_interior_lines : pyrec_oop.output.stitch against pyrec.stitch.stitch, the interior lines' blocks, bit for
-    bit (no envelope, no atmosphere: no integration).
+test_output_interior_lines : pyrec_oop.output.stitch against pyrec_oop.io.stitch.stitch, the interior lines' blocks,
+    bit for bit (no envelope, no atmosphere: no integration).
 test_mix_zones_stage : Convection.mix_zones on a State against pyrec's mixcz on the same arrays.
 
 """
@@ -30,10 +30,12 @@ import pytest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))                  # the repository: pyrec and pyrec_oop
 
-from pyrec import constants_mod, dpmix_mod, families, nmlpar_mod  # noqa: E402
-from pyrec import tpgrad as tpgrad_m  # noqa: E402
-from pyrec_oop import atmosphere as atm_m  # noqa: E402
-from pyrec_oop import convection as conv_m  # noqa: E402
+from pyrec_oop.io import constants_mod, nmlpar_mod  # noqa: E402
+from pyrec_oop.convection import dpmix_mod  # noqa: E402
+from pyrec_oop import families  # noqa: E402
+from pyrec_oop.convection import tpgrad as tpgrad_m  # noqa: E402
+from pyrec_oop.atmosphere import default as atm_m  # noqa: E402
+from pyrec_oop.convection import default as conv_m  # noqa: E402
 from pyrec_oop import physics  # noqa: E402
 from pyrec_oop.family import PlainFamilyWarning  # noqa: E402
 
@@ -146,7 +148,7 @@ def test_convection_plain_fallback(constants):
 def test_generated_member_bindings(tmp_path, monkeypatch):
     monkeypatch.setenv("NUMBA_CACHE_DIR", str(tmp_path))
     from pyrec_oop.gen import make_chains
-    from pyrec_oop.opacity import Opacity
+    from pyrec_oop.opacity.default import Opacity
     a, cv = atm_m.Atmosphere(), conv_m.Convection()
     ns = make_chains(families.CHAINS, {"opacity_point": Opacity.point, "convection_point": cv.point,
                                        "atmosphere_point": a.atmosphere_point, "envelope_point": a.envelope_point})
@@ -167,7 +169,7 @@ def test_families_switch(monkeypatch):
         assert hasattr(pa, name), name                         # what bsstep, envint, and mmid use
     assert hasattr(families._default("convection"), "kernel_args") and hasattr(families._default("convection"),
                                                                                "plain")
-    from pyrec.stitch import stitch as pyrec_stitch
+    from pyrec_oop.io.stitch import stitch as pyrec_stitch
     assert families.stitch() is pyrec_stitch
     monkeypatch.setenv("PYREC_FAMILIES", "1")
     assert type(families._default("convection")) is conv_m.Convection
@@ -177,7 +179,7 @@ def test_families_switch(monkeypatch):
 
 
 def test_output_interior_lines(monkeypatch, constants):
-    from pyrec import stitch as stitch_m
+    from pyrec_oop.io import stitch as stitch_m
     from pyrec_oop import output
     m = 30
     n1 = m + 2
@@ -199,7 +201,7 @@ def test_output_interior_lines(monkeypatch, constants):
 
 
 def test_mix_zones_stage():
-    from pyrec import mixcz as mixcz_m
+    from pyrec_oop.convection import mixcz as mixcz_m
     from pyrec_oop.state import State
     m = 40
     s = State(jmax=60)

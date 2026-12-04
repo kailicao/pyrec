@@ -7,9 +7,9 @@ imports them, directly or through other pyrec modules, so that those kernels com
 import graph is read statically from the package's sources (nothing is imported).
 
 Numba names a cache entry after the module's file and the function: `<stem>.<qualname>-<line>.py313.nbi` (the
-index) and `<stem>.<qualname>-<line>.py313.<k>.nbc` (the compiled overloads), in a folder `pyrec_<hash>` of the
-cache directory (one per source folder). An entry belongs to the module whose file stem is the text before its
-first dot.
+index) and `<stem>.<qualname>-<line>.py313.<k>.nbc` (the compiled overloads), in a folder `<folder>_<hash>` of the
+cache directory (one per source folder: `eos_<hash>`, ...). An entry belongs to the module whose file stem is the text
+before its first dot.
 
   python scripts/clear_cache.py libmvec ratext --dry-run   # the edited modules, by name or path
   python scripts/clear_cache.py --changed --dry-run        # the modules whose entries are older than a source
@@ -24,13 +24,13 @@ Functions
 import_graph : Each pyrec module's pyrec imports, from the package's sources.
 importers : The modules that import any of the given ones, directly or transitively, with the given ones.
 dependencies : The modules each module imports, directly or transitively.
-cache_entries : The cache entry files of each module, under the pyrec_* folders of a cache directory.
+cache_entries : The cache entry files of each module, under its folder's folders of a cache directory.
 changed_modules : The modules whose entries are older than their own source or a dependency's (--changed).
 main : The command line.
 
 Constants
 ---------
-PACKAGE : The package's folder (pyrec/pyrec, beside this script's folder).
+PACKAGE : The modules of YREC's files, in pyrec_oop's folders (module_paths.ModuleDir).
 DEFAULT_CACHE : The cache directory when NUMBA_CACHE_DIR is not set (build/numba-cache in the project folder).
 
 """
@@ -42,9 +42,11 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
-PACKAGE = Path(__file__).resolve().parent.parent / "pyrec"  # pyrec/pyrec.
+from module_paths import ModuleDir
+
+PACKAGE = ModuleDir(Path(__file__).resolve().parent.parent)  # the modules of YREC's files, in pyrec_oop's folders
 DEFAULT_CACHE = Path(__file__).resolve().parents[2] / "build" / "numba-cache"  # The project's shared cache.
-PACKAGE_NAME = "pyrec"  # The package's import name.
+PACKAGE_NAME = "pyrec"  # The modules' package as the imports name it once translated (ModuleDir.old_from).
 ENTRY_SUFFIXES = (".nbi", ".nbc")  # Numba's index and compiled-overload files.
 
 
@@ -75,20 +77,18 @@ def import_graph(package: Path = PACKAGE) -> dict[str, set[str]]:
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 for alias in node.names:
-                    parts = alias.name.split(".")
+                    parts = package.old_module(alias.name).split(".")
                     if parts[0] == PACKAGE_NAME and len(parts) > 1:
                         deps.add(parts[1])
             elif isinstance(node, ast.ImportFrom):
-                mod = node.module or ""
-                parts = mod.split(".") if mod else []
-                if node.level == 0 and (not parts or parts[0] != PACKAGE_NAME):
-                    continue  # Outside pyrec.
-                if node.level == 0:
-                    parts = parts[1:]
-                if parts:  # from pyrec.x import y; from .x import y.
-                    deps.add(parts[0])
-                else:  # from pyrec import x; from . import x: each name may be a module.
-                    deps.update(alias.name for alias in node.names)
+                for alias in node.names:  # each name translated: from pyrec_oop.eos import eqstat_mod was from pyrec
+                    mod = package.old_from(node.module or "", alias.name)
+                    parts = mod.split(".") if mod else []
+                    if node.level == 0 and (not parts or parts[0] != PACKAGE_NAME):
+                        continue  # Outside pyrec.
+                    if node.level == 0:
+                        parts = parts[1:]
+                    deps.add(parts[0] if parts else alias.name)  # from pyrec.x import y; from pyrec import x
         graph[path.stem] = {d for d in deps if d in stems and d != path.stem}
     return graph
 
@@ -152,7 +152,7 @@ def dependencies(graph: dict[str, set[str]]) -> dict[str, set[str]]:
 
 
 def cache_entries(cache_dir: Path) -> dict[str, list[Path]]:
-    """The cache entry files of each module, under the pyrec_* folders of a cache directory.
+    """The cache entry files of each module, under the cache directory's folders of the modules' folders.
 
     Parameters
     ----------
@@ -167,7 +167,8 @@ def cache_entries(cache_dir: Path) -> dict[str, list[Path]]:
     """
 
     entries = defaultdict(list)
-    for folder in sorted(cache_dir.glob(PACKAGE_NAME + "_*")):
+    folders = sorted({p.parent.name for p in PACKAGE.glob("*.py")})  # Numba's folder per source folder: eos_<hash>
+    for folder in sorted(f for name in folders for f in cache_dir.glob(name + "_*")):
         for path in folder.iterdir():
             if path.suffix in ENTRY_SUFFIXES:
                 entries[path.name.split(".", 1)[0]].append(path)
@@ -224,7 +225,8 @@ def main(argv: list[str] | None = None) -> int:
     """
 
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("modules", nargs="*", help="edited modules, by name (libmvec) or path (pyrec/libmvec.py)")
+    ap.add_argument("modules", nargs="*",
+                    help="edited modules, by name (libmvec) or path (pyrec_oop/utilities/libmvec.py)")
     ap.add_argument("--changed", action="store_true",
                     help="select the modules whose entries are older than their own or a dependency's source")
     ap.add_argument("--cache-dir", type=Path,

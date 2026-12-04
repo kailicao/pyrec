@@ -3,7 +3,7 @@ reads a negative constant index as Python does, and a kernel called by another g
 import numpy as np
 import pytest
 
-from pyrec import accel
+from pyrec_oop import accel
 
 pytestmark = pytest.mark.skipif(not accel.HAVE_NUMBA, reason="Numba is not installed")
 

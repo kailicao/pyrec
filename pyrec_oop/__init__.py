@@ -22,6 +22,15 @@ run : The entry point: a Model, or a Grid when the configuration has axes.
 
 from __future__ import annotations
 
+import os
+
+# Numba's use of Intel's SVML is turned off here, before any module imports Numba (accel.py, Numba's options): Where
+# llvmlite's LLVM is patched for SVML (Numba from conda with icc_rt, as on OSC's Cardinal cluster), LLVM vectorizes a
+# kernel's loop of log or exp with SVML's functions, whose results differ from glibc's (the Fortran's) in the last
+# bit: microdiff_cod's hydrogen gradient did (Nov 20, 2026). An explicit NUMBA_DISABLE_INTEL_SVML in the environment
+# wins. Numba's disk cache does not key on this setting, so a cache filled with SVML on is cleared once.
+os.environ.setdefault("NUMBA_DISABLE_INTEL_SVML", "1")
+
 from pyrec_oop.config import Config
 from pyrec_oop.grid import Calibration, Grid
 from pyrec_oop.history import History

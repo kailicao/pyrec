@@ -3,8 +3,10 @@ for bit, on random profiles: each pair is the same source, compiled and not (acc
 import numpy as np
 import pytest
 
-from pyrec import accel
-from pyrec import checkj, eq2mod, getw, hpoint, mix, mixgrid, rotmix, seculr
+from pyrec_oop import accel
+from pyrec_oop.rotation import checkj, eq2mod, getw, mixgrid, rotmix, seculr
+from pyrec_oop.rezoner import hpoint
+from pyrec_oop.convection import mix
 from pyrec_oop import composition, shear
 
 pytestmark = pytest.mark.skipif(not accel.HAVE_NUMBA, reason="Numba is not installed")

@@ -119,9 +119,15 @@ def stand_in(log: Log, fail_times: int = 0) -> tuple[Physics, Numerics]:
             return timestep
 
     class Net(NetworkBase):
-        def burn(self, state, start, timestep):
+        def burn(self, state, start, timestep, level=1, zones=None):
             log.calls.append('burn')
             state.composition[1, 1] -= 1e-3
+
+        def burn_deuterium(self, state, start, timestep, zones=None):
+            log.calls.append('deuterium')
+
+        def renormalize(self, state):
+            log.calls.append('clean')
 
         def save_start(self, state):
             log.calls.append('save_start')
@@ -130,17 +136,26 @@ def stand_in(log: Log, fail_times: int = 0) -> tuple[Physics, Numerics]:
             log.calls.append('light')
 
     class Conv(ConvectionBase):
-        def mix(self, state, timestep, level=1):
-            # YREC's MIX burns and settles inside (the default calls the network and diffusion families).
-            log.calls.append('mix')
-            physics.network.burn(state, None, timestep)
-            physics.diffusion(state, None, timestep)
+        # YREC's MIX, block by block: the composition operator (pyrec_oop.mixing) calls these in its order.
+        def mixing_flags(self, state, level, out=None):
+            log.calls.append('flags')
+            return state.convective
 
-        def zones(self, state):
+        def zones(self, state, flags=None, out=None):
             log.calls.append('zones')
+            return out
+
+        def semiconvection(self, state, zones, timestep, level):
+            return zones
+
+        def mix_zones_mean(self, state, zones, level):
+            log.calls.append('mean')
+
+        def deep_mixing(self, level):
+            return False
 
     class Dif(DiffusionBase):
-        def __call__(self, state, start, timestep):
+        def __call__(self, state, start, timestep, mixing=None, flags=None, envelope_base_shell=None):
             log.calls.append('settle')
 
     class Rot(RotationBase):
@@ -196,7 +211,8 @@ def test_model_runs_stages_in_order_with_hooks():
     m.controls.append(lambda model: log.calls.append('control'))
     assert m.model() is Outcome.NEXT
     assert log.calls == ['control', 'hook controls', 'hook start', 'mass_loss', 'hook mass_loss',
-                         'save_start', 'mix', 'burn', 'settle', 'age', 'hook composition', 'rezone', 'hook rezone',
+                         'save_start', 'flags', 'zones', 'burn', 'mean', 'settle', 'clean', 'deuterium', 'age',
+                         'hook composition', 'rezone', 'hook rezone',
                          'solve 1', 'rotation', 'hook structure', 'edges', 'zones', 'light', 'fit', 'hook zones',
                          'timestep', 'hook timestep']
     assert [s for s, _ in STAGES] == [c[5:] for c in log.calls if c.startswith('hook ')]
@@ -318,7 +334,7 @@ def test_grid_builds_one_model_per_point():
 
 @pytest.mark.skipif(not (SAMPLE / f"{SAMPLE_STEM}.nml1").exists(), reason='YREC sample case not found')
 def test_converter_reads_the_solar_case():
-    pytest.importorskip('pyrec')
+    pytest.importorskip('pyrec_oop')
     out = from_namelists(SAMPLE / f"{SAMPLE_STEM}.nml1", SAMPLE / f"{SAMPLE_STEM}.nml2")
     assert out['run']['n_kind_cards'] >= 1
     assert len(out['run']['end_central_x']) == out['run']['n_kind_cards']

@@ -10,12 +10,12 @@ kernels are not seen: Their time stays with the routine that called the kernel (
 structure time).
 
 The object-oriented version (pyrec_oop, the default path) holds its own references to pyrec's routines (`from
-pyrec.crrect import crrect`, and class attributes such as `staticmethod(qatm)`): Unless `PYREC_FAMILIES=0`, its
-model, driver, and bridge are imported before the timers go in, and every loaded pyrec_oop module's namespace and
-classes are patched the same way (the family modules imported later take the timed functions from pyrec's modules,
-each timed routine's module being loaded first), so that the routines it calls are timed too; its own Python has
-two groups, `model (OOP)` (the Model's step, stages, and copy; the driver's kind-card loop and step) and `bridge
-(OOP)` (the State's load, store, bind, and rebind) (Nov 19, 2026; first used on Nov 18, from a wrapper).
+pyrec_oop.solver.crrect import crrect`, and class attributes such as `staticmethod(qatm)`): Unless `PYREC_FAMILIES=0`,
+its model, driver, and bridge are imported before the timers go in, and every loaded pyrec_oop module's namespace and
+classes are patched the same way (the family modules imported later take the timed functions from pyrec's modules, each
+timed routine's module being loaded first), so that the routines it calls are timed too; its own Python has two groups,
+`model (OOP)` (the Model's step, stages, and copy; the driver's kind-card loop and step) and `bridge (OOP)` (the State's
+load, store, bind, and rebind) (Nov 19, 2026; first used on Nov 18, from a wrapper).
 
 Times are exclusive: When a routine of one group calls a routine of another, the time of the call goes to the
 callee's group (crrect's call of surfbc is envelope time; wrtout's call of gettau too). Numba's compiling and cache
@@ -40,7 +40,7 @@ Functions
 install : Wrap the routines of GROUPS, and Numba's Dispatcher.compile, in a GroupTimer.
 wrapper_cost : The wrapper's cost a call, in seconds, measured on a no-op.
 report : The table, as Markdown text.
-main : The command line: install, run pyrec.main.main(), write the table.
+main : The command line: install, run pyrec_oop.control.main.main(), write the table.
 
 Constants
 ---------
@@ -104,7 +104,7 @@ OOP_GROUPS = {
 
 COMPILE = "numba compile/load"  # Dispatcher.compile: the disk cache's loading, or compiling.
 OTHER = "other"  # main's own lines, unwrapped helpers, and what no wrapper covers.
-IMPORT = "import"  # Importing pyrec.main (and with it Numba and every pyrec module).
+IMPORT = "import"  # Importing pyrec_oop.control.main (and with it Numba and every pyrec module).
 N_CALIBRATE = 200_000  # Calls of a no-op to measure the wrapper's cost.
 
 
@@ -214,6 +214,7 @@ def install(timer: GroupTimer) -> list[str]:
         The labels not wrapped, each with the reason.
 
     """
+    from pyrec_oop import layout  # where each YREC file's module is
 
     skipped = []
     oop = os.environ.get("PYREC_FAMILIES", "1") != "0"
@@ -227,15 +228,16 @@ def install(timer: GroupTimer) -> list[str]:
     for labels in GROUPS.values():  # a timed routine's module loaded now, so that a later import takes the wrapper
         for label in labels:
             try:
-                importlib.import_module("pyrec." + label.split(".")[0])
+                importlib.import_module(layout.full(label.split(".")[0]))
             except ImportError:
                 pass
-    pyrec_modules = [m for name, m in sys.modules.items() if name.startswith("pyrec.") and m is not None]
+    ours = set(layout.MODULES.values())  # the modules of YREC's files
+    pyrec_modules = [m for name, m in sys.modules.items() if name in ours and m is not None]
     wrapped = {}  # id(original) -> its timed wrapper
     for group, labels in GROUPS.items():
         for label in labels:
             mod_name, fn_name = label.split(".")
-            mod = sys.modules.get("pyrec." + mod_name)
+            mod = sys.modules.get(layout.MODULES.get(mod_name, ""))
             fn = getattr(mod, fn_name, None) if mod is not None else None
             if not isinstance(fn, types.FunctionType):
                 skipped.append(f"{label}: {'not found' if fn is None else type(fn).__name__}")
@@ -418,7 +420,7 @@ def report(timer: GroupTimer, total: float, import_s: float, cost: float, skippe
 
 
 def main(argv: list[str] | None = None) -> None:
-    """The command line: install the timers, run pyrec.main.main() on the namelists, write the table.
+    """The command line: install the timers, run pyrec_oop.control.main.main() on the namelists, write the table.
 
     Parameters
     ----------
@@ -430,23 +432,23 @@ def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--out", type=Path, required=True, help="the Markdown table's file")
     ap.add_argument("--json", type=Path, help="the numbers' file")
-    ap.add_argument("nml", nargs=2, help="the run's two namelists, as pyrec.main takes them")
+    ap.add_argument("nml", nargs=2, help="the run's two namelists, as pyrec_oop.control.main takes them")
     args = ap.parse_args(argv)
     cost = wrapper_cost()
     t_start = time.perf_counter()
 
     # Step 1: Import pyrec (Numba and every pyrec module), then install the timers.
     t0 = time.perf_counter()
-    import pyrec.main
+    import pyrec_oop.control.main
     import_s = time.perf_counter() - t0
     timer = GroupTimer()
     skipped = install(timer)
 
-    # Step 2: The run, as `python -m pyrec.main NML1 NML2` (parmin reads sys.argv); it ends with STOP.
-    sys.argv = ["pyrec.main"] + args.nml
+    # Step 2: The run, as `python -m pyrec_oop.control.main NML1 NML2` (parmin reads sys.argv); it ends with STOP.
+    sys.argv = ["pyrec_oop.control.main"] + args.nml
     status = 0
     try:
-        pyrec.main.main()
+        pyrec_oop.control.main.main()
     except SystemExit as stop:
         status = stop.code if isinstance(stop.code, int) else 0
     finally:

@@ -380,7 +380,7 @@ def defaults() -> dict:
     """
     global _DEFAULTS
     if _DEFAULTS is None:
-        from pyrec import parmin
+        from pyrec_oop.io import parmin
         owners = parmin._owners(SimpleNamespace())
         _DEFAULTS = {(where, name): '' if where == 'arg' else copy.deepcopy(getattr(owners[where], name))
                      for where, name in parmin._CONTROL + parmin._PHYSICS}
@@ -410,7 +410,7 @@ def _trimmed(value: Any, default: Any, kind_cards: int, per_kind_card: bool) -> 
 def from_namelists(control: str | Path, physics: str | Path, changed_only: bool = False) -> dict:
     """The converter: YREC's two namelist files to a settings dict grouped as SCHEMA.
 
-    Reads with pyrec's own reader (`pyrec.parmin._read_namelist`, read-only) into copies of
+    Reads with pyrec's own reader (`pyrec_oop.io.parmin._read_namelist`, read-only) into copies of
     the modules' defaults (`defaults`), so that pyrec's state is not changed. Only the reading
     and the grouping are done; PARMIN's derived values (DERIVED namelist) and its checks are
     left to the run, as with the namelists.
@@ -432,7 +432,7 @@ def from_namelists(control: str | Path, physics: str | Path, changed_only: bool 
         {yrec_name: value} for every other namelist member read.
 
     """
-    from pyrec import parmin
+    from pyrec_oop.io import parmin
 
     # Step 1: copies of the owners' defaults (pyrec's modules are not written).
     base = defaults()
@@ -503,7 +503,7 @@ def namelist_values(config: Config) -> list[tuple[str, str, Any]]:
         For a setting the schema does not know, or a YREC name that is not a namelist member.
 
     """
-    from pyrec import parmin
+    from pyrec_oop.io import parmin
     where_of = {name: where for where, name in parmin._CONTROL + parmin._PHYSICS}
     given: dict[str, Any] = {}
     for group, values in config.settings.items():
@@ -558,7 +558,7 @@ def checked_values(config: Config) -> list[tuple[str, str, Any]]:
         For a value of the wrong type or shape, naming the configuration's key and YREC's member.
 
     """
-    from pyrec import parmin
+    from pyrec_oop.io import parmin
     values = namelist_values(config)
     keys = setting_keys(config)
     snapshot: dict = {}

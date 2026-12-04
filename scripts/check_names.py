@@ -39,6 +39,8 @@ from pathlib import Path
 
 from export_names import MODULES, family_names
 
+from module_paths import OopDir  # a family's module, pyrec_oop/<family>/default.py
+
 # YREC's sources: its clone beside the repository, or the environment variable YREC (as record_calls.py).
 YREC_SRC = Path(os.environ.get("YREC", Path(__file__).resolve().parents[2] / "yrec")) / "src"
 ROUTINES = {p.stem.lower() for p in YREC_SRC.glob("*.f") if not p.stem.lower().endswith("_mod")}
@@ -91,7 +93,7 @@ def parts(value: str) -> list[str]:
 
 def raw(oop: Path) -> dict:
     """{module: {descriptive name: the table's YREC entry}}, State's included."""
-    out = {stem: family_names(oop / f"{stem}.py") for stem, _, _ in MODULES}
+    out = {stem: family_names(OopDir(oop) / f"{stem}.py") for stem, _, _ in MODULES}
     sys.path.insert(0, str(oop.parent))
     from pyrec_oop.state import State
     out["state"] = {name: meta["yrec"] for name, meta in State.fields()}
@@ -102,7 +104,7 @@ def tables(oop: Path) -> dict:
     """{module: {descriptive name: [(yrec, routine), ...]}}, the families' tables and State's ('state')."""
     out = {}
     for stem, _, _ in MODULES:
-        out[stem] = {k: entries(v) for k, v in family_names(oop / f"{stem}.py").items()}
+        out[stem] = {k: entries(v) for k, v in family_names(OopDir(oop) / f"{stem}.py").items()}
     sys.path.insert(0, str(oop.parent))
     from pyrec_oop.state import State
     out["state"] = {name: entries(meta["yrec"]) for name, meta in State.fields()}

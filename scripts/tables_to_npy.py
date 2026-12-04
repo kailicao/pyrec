@@ -1,5 +1,5 @@
 """Write the binary copies of the YREC text tables a case reads, or check them against the text (the NPY path's
-inputs; pyrec/npyio.py).
+inputs; pyrec_oop/io/npyio.py).
 
 A run reads each table from its binary copy (PYREC_TABLES_IO=npy, the default) in the tables folder (`PYREC_TABLES`,
 default ``~/.cache/pyrec/tables``), and writes the copy itself when it is missing, so this script is optional: It
@@ -57,12 +57,12 @@ def main(argv: list[str] | None = None) -> None:
 
         # Step 2: The setup, as main() runs it (Fortran lines 351–363), on the NPY path without recording; the
         # screen's text is dropped.
-        from pyrec import iounits_mod, npyio
-        from pyrec.parmin import parmin
-        from pyrec.setups import setups
-        from pyrec.version import setversion
+        from pyrec_oop.io import iounits_mod, npyio
+        from pyrec_oop.io.parmin import parmin
+        from pyrec_oop.io.setups import setups
+        from pyrec_oop.control.version import setversion
         npyio.start("check" if args.check else "npy", record=False)
-        sys.argv = ["pyrec.main"] + nml
+        sys.argv = ["pyrec_oop.control.main"] + nml
         with contextlib.redirect_stdout(io.StringIO()):
             yrecver, githash = setversion("", "")
             iounits_mod.iowr = 9

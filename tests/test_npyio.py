@@ -1,4 +1,4 @@
-"""Tests of the NPY path (pyrec/npyio.py): binary table copies and recorded output (Nov 18, 2026).
+"""Tests of the NPY path (pyrec_oop/io/npyio.py): binary table copies and recorded output (Nov 18, 2026).
 
     python -m pytest tests/test_npyio.py      # about 3 s; the table tests skip without the YREC clone's input
 
@@ -25,16 +25,16 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from pyrec import ccr_mod
-from pyrec import constants_mod
-from pyrec import eos06misc_mod
-from pyrec import iounits_mod
-from pyrec import npyio
-from pyrec import readcoeos06
-from pyrec import setups
-from pyrec import stitch
-from pyrec import wrtout
-from pyrec.putmodel2 import putmodel2
+from pyrec_oop.eos import ccr_mod
+from pyrec_oop.io import constants_mod
+from pyrec_oop.eos import eos06misc_mod
+from pyrec_oop.io import iounits_mod
+from pyrec_oop.io import npyio
+from pyrec_oop.eos import readcoeos06
+from pyrec_oop.io import setups
+from pyrec_oop.io import stitch
+from pyrec_oop.io import wrtout
+from pyrec_oop.io.putmodel2 import putmodel2
 
 # The YREC clone's tables (the project folder's layout: ../yrec beside the repository), or YREC_INPUT.
 YREC_INPUT = Path(os.environ.get("YREC_INPUT", Path(__file__).resolve().parents[2] / "yrec" / "input"))

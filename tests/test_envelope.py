@@ -66,7 +66,8 @@ sys.path.insert(0, os.path.join(PYREC, "scripts"))
 
 import record_calls as rc  # noqa: E402
 from conftest import PLAIN, quick_subset  # noqa: E402  (the quick tier: PYREC_QUICK=1)
-from pyrec import accel  # noqa: E402
+from pyrec_oop import accel  # noqa: E402
+from pyrec_oop import layout  # noqa: E402
 
 rc.REC = GROUP                                        # replay()'s sandbox: build/record/g2/replay
 
@@ -195,7 +196,7 @@ def replay_pyrec(name, d):
     sb = rc.Sandbox("pyrc", units) if io else None
     if sb: sb.__enter__()
     try:
-        r = getattr(importlib.import_module(f"pyrec.{name}"), name)(*pargs)
+        r = getattr(layout.module(name), name)(*pargs)
     finally:
         if sb: sb.__exit__(None, None, None)
     r = () if r is None else (r if isinstance(r, tuple) else (r,))
@@ -284,7 +285,7 @@ def reset_state():
     """pyrec's SAVE'd state a dump cannot hold, back to its values at import (the DATA values; the f2py extension
     starts from its own, zero for SAVE'd locals without DATA, as pyrec's are), before each side's sequence."""
     global _initial
-    mods = [importlib.import_module(f"pyrec.{m}") for m in SAVED]
+    mods = [layout.module(m) for m in SAVED]
     if _initial is None:
         _initial = [{k: (v.copy() if isinstance(v, np.ndarray) else v) for k, v in vars(m).items()
                      if not k.startswith("__") and isinstance(v, (int, float, bool, np.ndarray))} for m in mods]
@@ -305,7 +306,8 @@ PRIME = True
 def prime_condopacp():
     """Read condopacp's table as its first call does, leaving HUNT's guesses where that call leaves them before its
     search (the table's middle), so that the state is the one the plain code would have after reading it."""
-    from pyrec import condopacp, iounits_mod
+    from pyrec_oop.opacity import condopacp
+    from pyrec_oop.io import iounits_mod
     if condopacp.krun == 12345: return
     workdir()
     unit = iounits_mod.icondopacp
@@ -410,7 +412,8 @@ def chain_outputs(ncalls=2, stop=(-1, 0), prime=True, loops=True):
     """pyrec's outputs (Numba) for envint's first ncalls recorded calls, in order, with qenv.test_stop = stop, the
     loops as kernels or step by step (envint.LOOP_KERNELS = loops)."""
     global PRIME
-    from pyrec import condopacp, envint, qenv
+    from pyrec_oop.opacity import condopacp
+    from pyrec_oop.atmosphere import envint, qenv
     ext_of("envint")
     PRIME = prime
     envint.LOOP_KERNELS = loops
@@ -545,7 +548,7 @@ def bench_one(name, folder, nrep=3):
     ext = ext_of(name)
     d0 = fill(load(files[0]), name)
     args, _ = rc.args_of(d0, _routines[name], name)
-    fun = getattr(importlib.import_module(f"pyrec.{name}"), name)
+    fun = getattr(layout.module(name), name)
     f = getattr(ext, name)
     out = {}
     if name in STATEFUL:

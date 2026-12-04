@@ -1,7 +1,8 @@
 """YREC's run on the object-oriented version: pyrec's main() hands each kind card's model loop to a Model.
 
-pyrec's main() keeps YREC's setup, kind cards, starting models, and calibrations (main.f outside DO 100); for each
-kind card, `YRECDriver.run_kind` runs the model loop (DO 100) with one Model, whose step (model.STAGES) calls the
+`YRECDriver.run_job` runs YREC's job (main.f outside DO 100) from pyrec's blocks of main.f (main_setup,
+main_start_kind, main_end_kind) with the calibrations (pyrec_oop.calibration.Calibration); for each kind card,
+`YRECDriver.run_kind` runs the model loop (DO 100) with one Model, whose step (model.STAGES) calls the
 installed families on a State. The State lives in pyrec's own arrays (bridge.PyrecStorage), since YREC's default
 families wrap pyrec's routines; the Model installs its families into pyrec's hook at its creation.
 
@@ -33,9 +34,9 @@ from __future__ import annotations
 import os
 import sys
 
-from pyrec import iounits_mod as io
-from pyrec import nmlpar_mod as nml
-from pyrec import runloop_mod as rl_
+from pyrec_oop.io import iounits_mod as io
+from pyrec_oop.io import nmlpar_mod as nml
+from pyrec_oop.control import runloop_mod as rl_
 from pyrec_oop import bridge
 from pyrec_oop.config import Config
 from pyrec_oop.model import Model, Outcome, StepFailed, yrec_stops
@@ -60,7 +61,8 @@ def _s(st, yrec: str, value) -> None:
 
 
 # The pyrec routines the default controls and output wrap, for the generated tree (Nov 18, 2026).
-WRAPS = {"YRECControl": (), "yrec_output": ("wrtout.f:wrtout",)}
+WRAPS = {"YRECControl": (), "yrec_output": ("wrtout.f:wrtout",),
+         "run_job": ("main.f:main", "starin.f:starin", "wrthead.f:wrthead", "putstore.f:putstore")}
 
 
 class YRECControl:
@@ -72,8 +74,8 @@ class YRECControl:
         self.driver = driver
 
     def __call__(self, model: Model) -> None:
-        from pyrec import acdpth_mod, sound_mod
-        from pyrec.pdist import pdist
+        from pyrec_oop.io import acdpth_mod, sound_mod
+        from pyrec_oop.io.pdist import pdist
         st = model.state
         nk, modeln = st.kind_card, st.pass_number
         # Fortran lines 609-612.
@@ -124,7 +126,7 @@ class YRECControl:
 
 def yrec_output(model: Model) -> None:
     """WRTOUT (main.f 1078-1082): the step's lines in the output files; sets gl and LPUNCH."""
-    from pyrec.wrtout import wrtout
+    from pyrec_oop.io.wrtout import wrtout
     st = model.state
     g = lambda y: _g(st, y)   # noqa: E731
     gl, lpunch = wrtout(
@@ -163,6 +165,26 @@ class YRECDriver:
         self.copy_at = {int(x) for x in os.environ.get("PYREC_COPY_AT", "").split(",") if x.strip()}
         self._pending = None
 
+    def run_job(self, ps) -> None:
+        """YREC's run (main.f outside the model loop, lines 349-1235) on main.State ps: the setup, then for each kind
+        card its start (pyrec's main_start_kind), its model loop (run_kind), its end (main_end_kind) and the
+        calibrations' check; the calibrations' summary and STOP (SystemExit) last."""
+        from pyrec_oop.control import main as m
+        from pyrec_oop.calibration import Calibration
+        m.main_setup(ps)
+        calibration = Calibration()
+        calibration.start(ps)
+        for nk in range(1, nml.numrun + 1):
+            m.main_start_kind(ps, nk)
+            if self.run_kind(ps, nk) == 'rescale':
+                continue                                  # main.f: go to 200
+            m.main_end_kind(ps)
+            if calibration.check(ps, nk):
+                break                                     # main.f: go to 250
+        else:
+            nk = max(1, nml.numrun + 1)                   # as main.f leaves NK after DO 200 (control.main.main)
+        calibration.summary(ps, nk)
+
     def run_kind(self, ps, nk: int) -> str:
         """The model loop of kind card nk on main.State ps: 'next' (the loop ran out), 'end_kind', or 'rescale'."""
         self.storage.ps = ps
@@ -199,7 +221,7 @@ class YRECDriver:
 
     def _failed(self, model: Model) -> None:
         """YREC on a failed structure (main.f GOTO 15 with LARGE): STARIN, which prints RUN STOPPED and stops."""
-        from pyrec.starin import starin
+        from pyrec_oop.io.starin import starin
         st = model.state
         g = lambda y: _g(st, y)   # noqa: E731
         starin(g('bl'), g('cfenv'), g('dage'), g('ddage'), g('delts'), g('deltsh'), g('eta2'), g('fp'), g('ft'),

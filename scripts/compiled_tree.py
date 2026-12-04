@@ -16,7 +16,7 @@ Output: Markdown (`tree.md`, or `plain-<families>.md`) and JSON with the same co
 
   python scripts/compiled_tree.py --oop pyrec_oop --out OUT                   # from the repository
   python scripts/compiled_tree.py --oop pyrec_oop --out OUT --plain opacity
-  python scripts/compiled_tree.py --out OUT                                  # the Fortran-tracking pyrec alone
+  python scripts/compiled_tree.py --out OUT                                  # the routines with no family (legacy's)
 
 The inputs outside the repository (the call graph, the run's path) are looked for in the folder that holds the
 repository: the map site's, with YREC's clone and the runs' files (PROJECT below), unless given.
@@ -24,7 +24,7 @@ repository: the map site's, with YREC's clone and the runs' files (PROJECT below
 Kernels are found by their decorator (`@accel.njit`, with or without options) or an assignment
 (`_x_nb = accel.njit(x, ...)`, `_x_nb = accel.njit(inline='always')(x)`); a kernel's calls are the names in its
 body (or its compiled function's body) that resolve, through the module's imports, to other kernels. A call through
-`pyrec/families.py`'s accessors (`families.eqstat(...)`, which calls `eos().plain`;
+`pyrec_oop/families.py`'s accessors (`families.eqstat(...)`, which calls `eos().plain`;
 `families.atmosphere().atmosphere_plain`) resolves to what that attribute of the family's default class reaches,
 read from the class's code (pyrec_oop's defaults with `--oop`, pyrec's own bindings without). Each kernel belongs
 to a Fortran routine (its name, or the routine whose Python function calls it) and so to a family, by the
@@ -74,7 +74,10 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from module_paths import ModuleDir, OopDir  # the files of the modules in pyrec_oop's folders
+
 REPO = Path(__file__).resolve().parents[1]
+LAYOUT = ModuleDir(REPO)  # the files of the modules (module_paths.py), set again from --pyrec
 PROJECT = REPO.parent
 
 DESIGN_FAMILIES = ("eos", "opacity", "atmosphere", "network", "convection", "diffusion", "rotation", "mass_loss",
@@ -232,7 +235,7 @@ def _yrec_defaults(oop_dir: Path) -> dict:
         tree = ast.parse((oop_dir / f"{stem}.py").read_text())
         cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == cls_name)
         fn = next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == "yrec")
-        where = {a.asname or a.name: n.module.split(".")[-1] for n in ast.walk(fn)
+        where = {a.asname or a.name: LAYOUT.old_module(n.module).split(".")[-1] for n in ast.walk(fn)
                  if isinstance(n, ast.ImportFrom) and n.module for a in n.names}
         for n in ast.walk(fn):
             if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "cls":
@@ -240,6 +243,13 @@ def _yrec_defaults(oop_dir: Path) -> dict:
                     if isinstance(kw.value, ast.Call) and isinstance(kw.value.func, ast.Name):
                         out[kw.arg] = (where[kw.value.func.id], kw.value.func.id)
     return out
+
+
+def _mixing_sequence(oop_dir: Path) -> tuple:
+    """pyrec_oop.mixing's SEQUENCE (MIX's blocks: lines, what, the family method), read with ast."""
+    tree = ast.parse((oop_dir / "mixing.py").read_text())
+    return next(ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign)
+                and any(isinstance(t, ast.Name) and t.id == "SEQUENCE" for t in n.targets))
 
 
 def stages_from_oop(oop_dir: Path) -> list:
@@ -297,6 +307,17 @@ def stages_from_oop(oop_dir: Path) -> list:
                 entries.append((node.lineno, list(driver_wraps.get(key, ()))))
             if not isinstance(node, ast.Call):
                 continue
+            if ast.unparse(node.func) == "advance_composition":
+                # The composition operator (pyrec_oop.mixing): MIX's blocks, each a family method (its SEQUENCE).
+                seq = [e[2] for e in _mixing_sequence(oop_dir) if e[2].partition(".")[0] in tables]
+                calls.append((node.lineno, "`advance_composition` (which calls " + ", ".join(
+                    f"`{c}`" for c in dict.fromkeys(seq)) + ")"))
+                got = []
+                for c in seq:
+                    f2, _, m2 = c.partition(".")
+                    got += expand(f2, m2 or "__call__", set())
+                entries.append((node.lineno, got))
+                continue
             text = ast.unparse(node.func)
             parts = text.split(".")
             if parts[0] != "self" or len(parts) < 3 or parts[1] not in ("physics", "numerics"):
@@ -311,7 +332,7 @@ def stages_from_oop(oop_dir: Path) -> list:
         calls.sort()
         flat = []
         for _, got in sorted(entries, key=lambda e: e[0]):
-            flat += [e for e in got if e not in flat]
+            flat += [e for e in dict.fromkeys(got) if e not in flat]
         routines = [e for e in flat if ".f:" in e]
         kernels = [e for e in flat if ".f:" not in e]
         title = ", ".join(c for _, c in calls) or "no family"
@@ -492,10 +513,11 @@ def scan_module(path: Path, mod: str | None = None) -> tuple[dict, dict, dict]:
     # Imports anywhere in the module (some are inside functions).
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom):
-            base = (node.module or "")
+            base0 = (node.module or "")
             if node.level:  # from . import x, from .x import y
-                base = "pyrec" + ("." + base if base else "")
+                base0 = "pyrec" + ("." + base0 if base0 else "")
             for alias in node.names:
+                base = LAYOUT.old_from(base0, alias.name)  # the names before the move into pyrec_oop's folders
                 local = alias.asname or alias.name
                 if base == "pyrec":
                     namespace[local] = ("mod", alias.name)
@@ -507,8 +529,9 @@ def scan_module(path: Path, mod: str | None = None) -> tuple[dict, dict, dict]:
                     namespace[local] = ("obj", "pyrec_oop/" + base.split(".", 1)[1], alias.name)
         elif isinstance(node, ast.Import):
             for alias in node.names:
-                if alias.name.startswith("pyrec.") and alias.asname:
-                    namespace[alias.asname] = ("mod", alias.name.split(".", 1)[1])
+                name = LAYOUT.old_module(alias.name)
+                if name.startswith("pyrec.") and alias.asname:
+                    namespace[alias.asname] = ("mod", name.split(".", 1)[1])
 
     def collect(fn_node: ast.AST) -> tuple[list, list, set]:
         """The expressions a function's body calls, those it names without calling, and the ids of the nodes
@@ -604,17 +627,17 @@ def read_families(pyrec_dir: Path) -> dict:
                                   if isinstance(k, ast.Constant) and isinstance(v, ast.Name)}
         if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
             if node.targets[0].id == "CHAINS":
-                out["chains"] = [(m, tuple(k)) for m, k in ast.literal_eval(node.value)]
+                out["chains"] = [(LAYOUT.old_module(m), tuple(k)) for m, k in ast.literal_eval(node.value)]
             elif node.targets[0].id == "KERNELS":
                 out["kernels"] = ast.literal_eval(node.value)
         elif isinstance(node, ast.FunctionDef) and node.name == "_default":
-            for sub in ast.walk(node):  # `if name == "opacity": from pyrec_oop.opacity import Opacity`
+            for sub in ast.walk(node):  # `if name == "opacity": from pyrec_oop.opacity.default import Opacity`
                 if isinstance(sub, ast.If) and isinstance(sub.test, ast.Compare) \
                         and isinstance(sub.test.comparators[0], ast.Constant):
                     fam = sub.test.comparators[0].value
                     for imp in (x for stmt in sub.body for x in ast.walk(stmt)):
                         if isinstance(imp, ast.ImportFrom) and (imp.module or "").startswith("pyrec_oop."):
-                            out["defaults"][fam] = (imp.module.split(".", 1)[1], imp.names[0].name)
+                            out["defaults"][fam] = (LAYOUT.old_module(imp.module).split(".", 1)[1], imp.names[0].name)
                             break
     return out
 
@@ -664,7 +687,7 @@ class Code:
         # Step 1: Parse every module (and the OOP package's, keyed pyrec_oop/<stem>).
         sources = [(path, path.stem) for path in sorted(pyrec_dir.glob("*.py"))]
         if oop_dir is not None:
-            sources += [(path, f"pyrec_oop/{path.stem}") for path in sorted(oop_dir.glob("*.py"))]
+            sources += [(path, f"pyrec_oop/{name}") for path, name in LAYOUT.oop_sources()]
         for path, key in sources:
             funcs, namespace, raw = scan_module(path, key)
             self.namespaces[key] = namespace
@@ -1182,7 +1205,7 @@ def high_level(code: Code, profile: dict, fallback: set = frozenset(), stage_lis
         One per stage: `{"id", "title", "entries", "families": [{"family", "status", "plain_routines",
         "top_kernels": [{"kernel", "from", "chain_size", "status", "families", "chain_in_python"}],
         "pyrec_profile_s"}], "note", "description"}` (the description: what the stage does, `model.STAGES`' entry
-        in the OOP version; empty for the Fortran-tracking pyrec's).
+        in the OOP version; empty for the routines with no family).
 
     """
     stages = []
@@ -1399,7 +1422,7 @@ def render_high_level(code: Code, stages: list[dict], summary: list[dict], profi
                      f"({100 * row['share']:.0f}%) | {row['seconds_compiled']:.2f} s | {prof} |")
     lines += ["", "## The high-level tree: a step's stages, the families, the top kernels", "",
               "Under each stage, what pyrec's plain Python reaches from the stage's routines: those the stage's "
-              "families wrap, or in the Fortran-tracking pyrec `main.step`'s. The walk follows the calls and skips "
+              "families wrap, or with no family, `main.step`'s. The walk follows the calls and skips "
               "the routines the run never reaches. Per family it lists the routines that run as plain Python, and "
               "the kernels called from Python (top kernels), each heading a chain of kernels. [C] compiled (Numba), "
               "[P] plain Python, [C/P] both. In the OOP version, each stage's line ends with what the stage does "
@@ -1503,7 +1526,7 @@ def render_what_if(code: Code, w: dict) -> list[str]:
 
 def render_plain_summary(code: Code, rows: list[dict]) -> list[str]:
     lines = ["## Each family in plain Python", "",
-             "For each family alone: the static methods a plain family replaces (for the Fortran-tracking pyrec, all "
+             "For each family alone: the static methods a plain family replaces (with no family, all "
              "the family's kernels), how many kernels would then run as "
              "Python (those and every kernel that reaches them), the chains entered from plain Python that fall "
              "back, the kernels still compiled but then entered from Python, and the Fortran run's time in routines "
@@ -1577,7 +1600,7 @@ def _jsonable(obj):
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("--pyrec", type=Path, default=REPO / "pyrec", help="pyrec's package")
+    parser.add_argument("--pyrec", type=Path, default=REPO, help="the repository, whose pyrec_oop holds the modules")
     parser.add_argument("--callgraph", type=Path, default=PROJECT / "yrec-map" / "callgraph.json",
                         help="YREC's call graph (the map site's)")
     parser.add_argument("--path-csv", type=Path, default=PROJECT / "build" / "solar" / "path.csv",
@@ -1597,7 +1620,11 @@ def main() -> None:
             parser.error(f"--plain: {fam} is not a family ({', '.join(FAMILIES)})")
 
     # Step 1: Read the inputs.
-    code = Code(args.pyrec, json.loads(args.callgraph.read_text()), read_path(args.path_csv), args.oop)
+    global LAYOUT
+    LAYOUT = ModuleDir(args.pyrec)
+    if args.oop is not None:
+        args.oop = OopDir(args.oop)
+    code = Code(LAYOUT, json.loads(args.callgraph.read_text()), read_path(args.path_csv), args.oop)
     profile = read_profile(args.profile, args.profile_match or None)
 
     # Step 2: The trees (with the what-if's fallback marked, if any).

@@ -33,9 +33,10 @@ sys.path.insert(0, os.path.join(PYREC, "scripts"))
 import record_calls as rc  # noqa: E402
 import test_envelope as te  # noqa: E402
 
-from pyrec import eos06misc_mod, eqsaha, eqstat, eqstat2, esac06, families, scveos_mod  # noqa: E402
+from pyrec_oop.eos import eos06misc_mod, eqsaha, eqstat, eqstat2, esac06, scveos_mod  # noqa: E402
+from pyrec_oop import families  # noqa: E402
 from pyrec_oop import physics  # noqa: E402
-from pyrec_oop.eos import EOS, NAMES  # noqa: E402
+from pyrec_oop.eos.default import EOS, NAMES  # noqa: E402
 from pyrec_oop.family import PlainFamilyWarning  # noqa: E402
 from pyrec_oop.state import State, name_table  # noqa: E402
 
@@ -48,7 +49,7 @@ def _pyrec_modules_restored():
     put every pyrec module's variables back after this file, so that later test files see pyrec's defaults."""
     saved = {}
     for name, mod in list(sys.modules.items()):
-        if name.startswith("pyrec.") and mod is not None:
+        if name.startswith("pyrec_oop.") and mod is not None:
             saved[name] = {k: (v.copy() if isinstance(v, np.ndarray) else v) for k, v in vars(mod).items()
                            if not k.startswith("__")}
     yield
@@ -147,7 +148,8 @@ def test_hook():
                 return super().plain(*args)
 
         families.install(eos=Counting())
-        from pyrec import physic, sconvec                     # their eqstat is families.eqstat now
+        from pyrec_oop.solver import physic                     # their eqstat is families.eqstat now
+        from pyrec_oop.convection import sconvec                     # their eqstat is families.eqstat now
         assert physic.eqstat is families.eqstat and sconvec.eqstat is families.eqstat
         _set_from(0)
         f = np.zeros(4)

@@ -1,0 +1,237 @@
+"""The network family's default: YREC's nuclear energy generation (engeb.f), burning (mix.f's rates, kemcom, eqburn,
+deutrate, dburn), and light-element burning (lirate88, liburn), wrapping pyrec's kernels and routines unchanged (the
+bit-for-bit rule: README, The object-oriented version).
+
+Names: the family's arguments and results map to YREC's (engeb.f, mix.f) one to one (NAMES below).
+
+What lives where (the design pages): engeb's SAVE'd scalars (F1-F4, RHO, T9 and its powers, TM1, XXL8, Z58, Z28, the Be7
+rates, CONVERT; pyrec's engeb.SSV_NAMES) are carried from call to call, and read on the path below TCUT(1), where
+they feed the rates' branchings HF1, HF2 and the solar-neutrino flux of 3He + p: a carried value that can change
+results (main.f's neutrino-flux output when TCUT(1) > 6), so State's `network_saved`. Above TCUT(1), the only path
+the solar run takes, each is set before it is read. kernel_args(saved=...) takes it from a State; by default, from
+pyrec's engeb module (where pyrec's runs keep it, for now). engeb's SAVE'd arrays (XFRAC, RATE, DRATRO, DRATT, UTOT,
+DSCR, DSCT, DG, EG) and fluxes_mod.flux are set before they are read on every path: work arrays.
+
+Classes
+-------
+Network : The default: pyrec's engeb (point), mix's burning chains (burn, burn_deuterium) and clean-up
+    (renormalize), lirate88 and liburn.
+
+"""
+
+from __future__ import annotations
+
+from typing import ClassVar
+
+import math
+
+import numpy as np
+
+from pyrec_oop import accel
+from pyrec_oop.io import constants_mod
+from pyrec_oop.network import engeb as _engeb
+from pyrec_oop.network import lirate88 as _lirate88
+from pyrec_oop.network import liburn as _liburn
+from pyrec_oop.convection import liov_mod
+from pyrec_oop.convection import mix as _mix
+from pyrec_oop.io import nmlpar_mod
+from pyrec_oop.mass_loss import ovrtrn_mod
+from pyrec_oop.network.engeb import EngebData, _engeb_nb
+from pyrec_oop.physics import NetworkBase
+
+# The family's names -> YREC's (engeb.f; mix.f, lirate88.f, liburn.f for the stage methods), for the glossary.
+NAMES = {"log_density": "DL", "log_temperature": "TL",
+         "composition": "HCOMP (rows read: X 1, Y 2, XHE3 4, XC12 5, XC13 6, XN14 7, XO16 9, XO18 11, XH2 12)",
+         "shell": "IU",
+         "rates": "HR1-HR13, HF1, HF2", "epsilon_pp1": "EPP1", "epsilon_pp2": "EPP2", "epsilon_pp3": "EPP3",
+         "epsilon_cno": "ECN", "epsilon_triple_alpha": "E3AL", "depsilon_dlnrho": "PEP", "depsilon_dlnt": "PET",
+         "epsilon": "SUM1", "be7_mass_fraction": "BE7MASSFRACTION", "epsilon_alpha_capture": "EALPCA",
+         "epsilon_neutrino": "ENU", "timestep": "DELTS", "level": "ITLVL", "step_years": "DDAGE",
+         "saved": "engeb's SAVE (SSV_NAMES)"}
+
+
+class Network(NetworkBase):
+    """YREC's default network (engeb.f): pp chains and CNO with S-factor scaling and screening, the Be7 and N15
+    branchings, alpha captures, deuterium burning, the derivatives, the per-point rates, the solar neutrino fluxes
+    (with LSNU), and the neutrino losses (above TCUT(5), the plain code's); the composition burned implicitly (KEMCOM)
+    or explicitly (EQBURN), deuterium (DBURN), and Li and Be (LIRATE88, LIBURN).
+
+    Its settings and tables live in pyrec's modules (nmlpar_mod, cross_mod, constants_mod), which pyrec's setup
+    fills; kernel_args() reads them into engeb.EngebData with the saved scalars (see the module's docstring).
+    `point` is engeb's kernel, `serves` its path test (always True since Nov 20, 2026); `plain` is pyrec's engeb.
+
+    """
+
+    # The pyrec routines (file.f:routine) and stage kernels (module.kernel) each stage method wraps, for the
+    # generated tree (Nov 18, 2026).
+    WRAPS: ClassVar[dict[str, tuple[str, ...]]] = {"save_start": ("main._step_save_comp_nb",),
+             "burn": ("mix.f:mix",), "burn_deuterium": ("mix.f:mix",), "renormalize": ("mix.f:mix",),
+             "light_elements_start": ("lirate88.f:lirate88",), "light_elements_due": (),
+             "light_elements": ("lirate88.f:lirate88", "liburn.f:liburn")}
+
+    @staticmethod
+    @accel.njit(inline="always", _nrt=False)
+    def point(log_density, log_temperature, composition, shell, rates, data):
+        """engeb's kernel (pyrec_oop.network.engeb._engeb_nb, unchanged) on the family's data, the mass fractions read
+        from composition[:, shell] (`species`), SUM1 and BE7MASSFRACTION passed in as 0 (as every caller of engeb does):
+        the 11 results and status (always 0: the neutrino losses above TCUT(5) are in the kernel, Nov 20, 2026)."""
+        d = data
+        c = composition
+        j = shell
+        return _engeb_nb(0.0, log_density, log_temperature, c[1, j], c[2, j], c[4, j], c[5, j], c[6, j], c[7, j],
+                         c[9, j], c[11, j], c[12, j], shell, rates[0],
+                         rates[1], rates[2], rates[3], rates[4], rates[5], rates[6], rates[7], rates[8], rates[9],
+                         rates[10], rates[11], rates[12], rates[13], rates[14], 0.0, d.xfrac, d.rate, d.dratro,
+                         d.dratt, d.utot, d.dscr, d.dsct, d.dg, d.eg, d.ssv, d.flux, d.tcut, d.weakscreening,
+                         d.sstandard, d.lsnu, d.qs0e, d.qqs0ee, d.fo16, d.fc12, d.jcz, d.taucz, d.cln, d.cc13, d.cc23,
+                         d.cavog, d.lnulos1)
+
+    @staticmethod
+    @accel.njit(inline="always", _nrt=False)
+    def serves(log_temperature, data):
+        """Whether `point` serves a point at log T: always (engeb's kernel computes the neutrino losses above TCUT(5)
+        since Nov 20, 2026)."""
+        return True
+
+    def kernel_args(self, saved: np.ndarray | None = None) -> EngebData:
+        """engeb's kernel arguments as EngebData. saved: State.network_saved (shape (18,)), the saved scalars'
+        home; default: pyrec's engeb module (its own array, written back by kernel_args_out)."""
+        if saved is None:
+            return _engeb.data_in()
+        d = _engeb.data_in()
+        return d._replace(ssv=saved)
+
+    def kernel_args_out(self, data: EngebData) -> None:
+        """The saved scalars written back to pyrec's engeb module (a no-op for the module's own array's values)."""
+        _engeb.state_out(data.ssv)
+
+    def _grid_data(self) -> EngebData:
+        # Without a model: no surface convection zone limits deuterium burning (TAUCZ = 0, so the IU >= JCZ test
+        # never applies); the saved scalars are engeb's, carried point to point as in a run.
+        return self.kernel_args()._replace(taucz=0.0)
+
+    def __call__(self, log_density, log_temperature, composition):
+        """NetworkBase.__call__, with pyrec's engeb module's saved scalars and TAUCZ restored afterwards, so that an
+        evaluation leaves a run's state as it found it."""
+        keep = _engeb.state_in().copy()
+        taucz = ovrtrn_mod.taucz
+        try:
+            ovrtrn_mod.taucz = 0.0         # plain points read the module's TAUCZ
+            return super().__call__(log_density, log_temperature, composition)
+        finally:
+            ovrtrn_mod.taucz = taucz
+            _engeb.state_out(keep)
+
+    def plain(self, log_density, log_temperature, composition, shell, rates):
+        """pyrec's engeb (its kernel, or the plain code above TCUT(5)) for one point: the 11 results."""
+        c = composition
+        j = int(shell)
+        return _engeb.engeb(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, log_density, log_temperature, c[1, j], c[2, j],
+                            c[4, j], c[5, j], c[6, j], c[7, j], c[9, j], c[11, j], c[12, j], j, *rates, 0.0, 0.0, 0.0)
+
+    # --- Stage methods (State in, changed in place) ---------------------------------------------------------------
+
+    @staticmethod
+    def _zones_in(state) -> None:
+        # mix's chains read the radiative zones from mix's module array (MRZONE): the State's copied in, unless the
+        # State holds that very array (pyrec's call sites pass a view of it).
+        if state.radiative_zones is not _mix.mrzone:
+            _mix.mrzone[...] = state.radiative_zones
+
+    def burn(self, state, start, timestep, level=1, zones=None):
+        """mix.f's burning (Fortran lines 173–351): pyrec's mix.mix_burn, unchanged. DDAGE = timestep / CSECYR, as
+        MIX computes it. zones: the zones MIX found (pyrec_oop.mixing.Zones), as the composition operator passes
+        them, with the start-of-step composition read from state.old_composition (YREC's HCOMPP) by name; None:
+        the State's zone fields (n_radiative_zones, radiative_zones, n_mixed_zones, mixed_zones)."""
+        ddage = timestep / constants_mod.csecyr
+        if zones is not None:
+            _mix.mix_burn(state.composition, state.log_density, state.log_temperature, state.mass_between_centers,
+                          state.n_shells, level, ddage, zones.n_radiative, zones.n_mixed, zones.mixed,
+                          zones.radiative, state.old_composition)
+            return
+        self._zones_in(state)
+        _mix.mix_burn(state.composition, state.log_density, state.log_temperature, state.mass_between_centers,
+                      state.n_shells, level, ddage, state.n_radiative_zones, state.n_mixed_zones, state.mixed_zones)
+
+    def burn_deuterium(self, state, start, timestep, zones=None):
+        """mix.f's deuterium burning (Fortran lines 481–505): pyrec's mix.mix_dburn, unchanged. zones as `burn`'s;
+        with zones (the composition operator's call), only with LEXCOM (deuterium tracked), as MIX does."""
+        ddage = timestep / constants_mod.csecyr
+        if zones is not None:
+            if not nmlpar_mod.lexcom:
+                return
+            _mix.mix_dburn(state.composition, state.log_temperature, state.mass_between_centers, state.n_shells,
+                           ddage, zones.n_radiative, zones.n_mixed, zones.mixed, zones.radiative,
+                           state.old_composition)
+            return
+        self._zones_in(state)
+        _mix.mix_dburn(state.composition, state.log_temperature, state.mass_between_centers, state.n_shells, ddage,
+                       state.n_radiative_zones, state.n_mixed_zones, state.mixed_zones)
+
+    @property
+    def n_species(self) -> int:
+        """The species MIX treats (NSPEC, mix.f lines 115-120): 15 with LEXCOM (D, Li, Be), else 11."""
+        return 15 if nmlpar_mod.lexcom else 11
+
+    def renormalize(self, state):
+        """mix.f's clean-up (DO 180, Fortran lines 466–475): each abundance clipped to [0, 1], Z at most
+        1 - X - 3He, Y the rest (pyrec's mix.mix_clean, its kernel when compiled)."""
+        (_mix._mix_clean_nb if accel.USE_NUMBA else _mix.mix_clean)(state.composition, state.n_shells,
+                                                                    self.n_species)
+
+    def light_elements_start(self, state):
+        """main.f's light elements at the start of the step (Fortran lines 799–816), with LEXCOM, before the
+        solver: the surface convection zone's base at the start (envelope_base_shell_start, YREC's JENV0), the
+        zone's base radius at the start reset (cz_base_radius_start, RBASE0), the overshoot distance there
+        (overshoot_start, PSCAL0; with LOVSTE), each in the State and in pyrec's module, and the start-of-step
+        rates (pyrec's lirate88, J = 2)."""
+        nml = nmlpar_mod
+        if not nml.lexcom:
+            return
+        from pyrec_oop.network import prevcz_mod
+        state.cz_base_radius_start = prevcz_mod.rbase0 = 0.0
+        jenv = state.envelope_base_shell
+        state.envelope_base_shell_start = jenv
+        if nml.lovste:
+            c = constants_mod
+            hp, hr, hd, hs = state.log_pressure, state.log_radius, state.log_density, state.log_mass
+            state.overshoot_start = liov_mod.pscal0 = nml.alphae * math.exp(
+                c.clndp * (hp[jenv] + 2.0 * hr[jenv] - hd[jenv] - c.cgl - hs[jenv]))
+        else:
+            state.overshoot_start = liov_mod.pscal0 = 0.0
+        _lirate88.lirate88(state.composition, state.log_density, state.log_temperature, state.n_shells, 2)
+
+    def light_elements_due(self, state, timestep):
+        """main.f's guard of the light-element burning (Fortran lines 1016-1017): LEXCOM, a model number >= 0, an
+        aging step (timestep > 0), and not both LROT and LINSTB (then GETW burns them)."""
+        nml = nmlpar_mod
+        return bool(nml.lexcom and state.model_number >= 0 and timestep > 0.0 and (not nml.lrot or not nml.linstb))
+
+    def save_start(self, state):
+        """The start-of-step composition, HCOMPP (main.f 726-733): NSPEC rows, or NSPEC_EXCOM with LEXCOM (pyrec's
+        main.step_save_comp, its kernel when compiled)."""
+        from pyrec_oop import accel
+        from pyrec_oop.control import main as _main
+        from pyrec_oop.solver import oldmod_mod
+        nspec = _main.NSPEC_EXCOM if nmlpar_mod.lexcom else _main.NSPEC
+        f = _main._step_save_comp_nb if accel.USE_NUMBA else _main.step_save_comp
+        f(state.n_shells, nspec, state.composition, oldmod_mod.hcompp)
+
+    def light_elements(self, state, start, timestep):
+        """main.f's light-element burning (Fortran lines 1016–1036, after CONVEC): pyrec's lirate88 (J = 1) and
+        liburn, with the surface convection zone's base now (envelope_base_shell) and at the start of the step
+        (envelope_base_shell_start). First the overshoot distance at the step's end for the light elements
+        (PSCAL1, Fortran lines 1023-1029), at the convection zone's base that convec just set."""
+        nml = nmlpar_mod
+        jenv = state.envelope_base_shell
+        if nml.lovste:
+            c = constants_mod
+            hp, hr, hd, hs = state.log_pressure, state.log_radius, state.log_density, state.log_mass
+            state.overshoot_end = liov_mod.pscal1 = nml.alphae * math.exp(
+                c.clndp * (hp[jenv] + 2.0 * hr[jenv] - hd[jenv] - c.cgl - hs[jenv]))
+        else:
+            state.overshoot_end = liov_mod.pscal1 = 0.0
+        _lirate88.lirate88(state.composition, state.log_density, state.log_temperature, state.n_shells, 1)
+        _liburn.liburn(timestep, state.composition, state.log_radius, state.shell_mass, state.mass_between_centers,
+                       state.log_temperature, state.envelope_base_shell, state.envelope_base_shell_start,
+                       state.n_shells)

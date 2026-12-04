@@ -1,7 +1,7 @@
 """Write YREC's text files from a run whose output was recorded (PYREC_OUTPUT_IO=npy,
 or PYREC_IO=npy), after the run and untimed.
 
-The run recorded its output in one NPZ file (`pyrec_output.npz` in its folder, or `PYREC_NPZ`; pyrec/npyio.py):
+The run recorded its output in one NPZ file (`pyrec_output.npz` in its folder, or `PYREC_NPZ`; pyrec_oop/io/npyio.py):
 each OPEN, CLOSE, REWIND, and WRITE of a file unit, the screen's text, and the arguments of the routines whose
 formatting costs most (putmodel2, stitch's profile lines). This script replays them in order through pyrec's own
 iounits_mod and the same routines, so that the files are those the text path writes (.track, .full, .last, .store,
@@ -28,7 +28,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from pyrec import npyio  # noqa: E402
+from pyrec_oop.io import npyio  # noqa: E402
 
 
 def main(argv: list[str] | None = None) -> None:

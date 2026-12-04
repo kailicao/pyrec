@@ -57,7 +57,8 @@ sys.path.insert(0, HERE)
 import record_calls as rc  # noqa: E402
 from conftest import PLAIN, QUICK, quick_subset  # noqa: E402  (the quick tier: PYREC_QUICK=1)
 import test_eos06 as T  # noqa: E402
-from pyrec import accel  # noqa: E402
+from pyrec_oop import accel  # noqa: E402
+from pyrec_oop import layout  # noqa: E402
 
 LEAN = {"xz", "t6list", "esk", "esk2", "epl", "tablex", "tabley", "smix", "tablez", "tablenv", "dtable"}
 _EQ = ["t", "p", "dl", "d", "beta", "betai", "beta14", "rmu", "amu", "emu", "eta", "qdt", "qdp", "qcp", "dela",
@@ -107,7 +108,7 @@ def run_pyrec(name, d, use_numba):
     """Call pyrec's routine on dump d (its module variables set beforehand); {name: value} of what it gave."""
     file, returns = ROUTINES[name]
     args, kind = arg_names(name)
-    fun = getattr(importlib.import_module(f"pyrec.{file}"), name)
+    fun = getattr(layout.module(file), name)
     accel.USE_NUMBA = use_numba
     vals = [d[f"in__{a}"] for a in args]
     pargs = [rc.pad(v.copy()) if np.ndim(v) else v.item() for v in vals]
@@ -181,7 +182,7 @@ def replay(name, use_numba, f2py=False, limit=None, folder=None, before=None):
     if folder is None and name in STATEFUL:
         folder = SEQ_EQSTAT if name == "eqstat" else SEQ
     if not f2py:
-        from pyrec import eqsaha
+        from pyrec_oop.eos import eqsaha
         eqsaha.sv[:] = (0.1, 0.0, 0.0)
     files = dumps_of(name, folder)
     files = files[:limit] if limit else quick_subset(files, prefix=folder in (SEQ, SEQ_EQSTAT))
@@ -294,7 +295,7 @@ try:
         (its DATA values, set before each call), compared with each other (the Fortran's guess is not recorded)."""
         if not accel.HAVE_NUMBA:
             pytest.skip("Numba is not installed")
-        from pyrec import eqsaha
+        from pyrec_oop.eos import eqsaha
 
         def reset(d):
             eqsaha.sv[:] = (0.1, 0.0, 0.0)
@@ -326,7 +327,7 @@ def coverage(names):
 
     def tracer(frame, event, arg):
         f = frame.f_code.co_filename
-        if "/pyrec/pyrec/" in f:
+        if "/pyrec_oop/" in f:  # the routines' modules, in pyrec_oop's folders
             hit.setdefault(f, set()).add(frame.f_lineno)
             return tracer
         return None
@@ -337,7 +338,7 @@ def coverage(names):
     finally:
         sys.settrace(None)
     for n in names:
-        mod = importlib.import_module(f"pyrec.{ROUTINES[n][0]}")
+        mod = layout.module(ROUTINES[n][0])
         path = inspect.getsourcefile(mod)
         src = open(path).read().split("\n")
         fun = getattr(mod, n)
@@ -354,8 +355,8 @@ def bench(folder=None):
     """Per-call times of eqstat2 (and eqstat) on the recorded inputs: plain Python and Numba (the Fortran is timed
     by tests/bench_eqstat.f, below)."""
     import time
-    from pyrec.eqstat2 import eqstat2
-    from pyrec import eqsaha
+    from pyrec_oop.eos.eqstat2 import eqstat2
+    from pyrec_oop.eos import eqsaha
     files = dumps_of("eqstat2", folder or SEQ)
     rows, model = [], None
     for f in files:

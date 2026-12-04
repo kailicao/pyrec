@@ -67,7 +67,7 @@ sys.path.insert(0, os.path.join(PYREC, "tests"))
 
 import record_calls as rc  # noqa: E402
 from conftest import PLAIN, quick_subset  # noqa: E402
-from pyrec import accel  # noqa: E402
+from pyrec_oop import accel  # noqa: E402
 
 rc.REC = GROUP                                        # replay()'s sandbox: build/record/ts-nolstch/replay
 

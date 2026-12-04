@@ -1,0 +1,94 @@
+# PyREC's tutorial notebooks
+
+Each notebook runs one case of YREC's test suite from its YAML configuration, checks every output file against a run of YREC's Fortran, and draws the plots that the case teaches with. The notebooks are stored unexecuted.
+
+## What is here
+
+- `CASE.ipynb`: the 52 notebooks, one for each case of the suite that has a YAML file, in the order of their numbers below.
+- `yaml/`: the cases' configurations, converted from YREC's namelists by `pyrec_oop.config.namelists_to_yaml`, keeping only what each case changes from the defaults, so that a notebook shows what its case chooses.
+- `tutorial_utils.py`: the common parts:
+  - running a case (`run_case`, the only place that knows how a run starts);
+  - the run's tracks for the plots (`history_track`: each column from `pyrec_oop.run`'s history where it has it, from the `.track` file otherwise);
+  - reading the `.track` file (`read_track`) and the `.store` profiles (`read_store_profiles`);
+  - comparing two run folders (`compare_outputs`);
+  - the plots (`plot_hr`, `plot_vs_age`, `plot_xy`, `plot_central_abundances`, `plot_convection`, `plot_timestep`, `plot_profile`, `last_values`).
+- `check_notebook.py NOTEBOOK`: whether an executed notebook is a working one, meaning that no cell ended in an error and every output file compared the same.
+
+## The notebooks in order
+
+Numbered by topic. The two marked \* are cases where YREC itself stops before the case's end (below).
+
+| | Notebook | File |
+|---|---|---|
+| 1.1 | A Sun-like star from its birthline to the ZAMS | `SamplelowerMS_m1p0feh+0p0GS98_base_ZAMS.ipynb` |
+| 1.2 | The standard solar model to the Sun's age | `Test_solarGS98_base.ipynb` |
+| 2.1 | Nuclear cross sections from Solar Fusion III | `Test_solarGS98_SF3.ipynb` |
+| 2.2 | The Yale equation of state | `Test_solarGS98_yaleeos.ipynb` |
+| 2.3 | A Kurucz model atmosphere | `Test_solarGS98_kurucz.ipynb` |
+| 2.4 | An Allard (NextGen) model atmosphere | `Test_solarGS98_allard.ipynb` |
+| 3.1 | A 1 M☉ star to core hydrogen exhaustion | `Test_m1p0feh+0p0GS98_base_TAMS.ipynb` |
+| 3.2 | A fully convective 0.3 M☉ star to the ZAMS | `Test_m0p3feh+0p0GS98_base_ZAMS.ipynb` |
+| 3.3 | The 0.3 M☉ star to the TAMS | `Test_m0p3feh+0p0GS98_base_TAMS.ipynb` |
+| 3.4 | 0.1 M☉, a hard domain | `Test_m0p1feh+0p0GS98_base_ZAMS.ipynb` |
+| 3.5 | A 3 M☉ star with a convective core | `Test_m3p0feh+0p0GS98_std25_TAMS.ipynb` |
+| 3.6 | A 9 M☉ star to the TAMS | `Test_m9p0feh+0p0GS98_base_TAMS.ipynb` |
+| 3.7 | The 9 M☉ star with the Yale EOS | `Test_m9p0feh+0p0GS98_yaleeos_TAMS.ipynb` |
+| 4.1 | The SCV equation of state alone | `Test_m0p3feh+0p0GS98_scv_ZAMS.ipynb` |
+| 4.2 | The Yale equation of state | `Test_m0p3feh+0p0GS98_yaleeos_ZAMS.ipynb` |
+| 4.3 | An Allard atmosphere at 0.3 M☉ | `Test_m0p3feh+0p0GS98_allard_ZAMS.ipynb` |
+| 4.4 | An Allard atmosphere at 0.1 M☉ | `Test_m0p1feh+0p0GS98_allard_ZAMS.ipynb` |
+| 5.1 | Spots on a 1 M☉ star | `Test_m1p0feh+0p0GS98_spot25_ZAMS.ipynb` |
+| 5.2 | Spots on a fully convective star | `Test_m0p3feh+0p0GS98_spot25_ZAMS.ipynb` |
+| 5.3 | Spots at 0.1 M☉ | `Test_m0p1feh+0p0GS98_spot25_ZAMS.ipynb` |
+| 6.1 | A 50 Jupiter-mass brown dwarf | `Test_m0p05feh+0p0GS98_allard_15Gyr.ipynb` |
+| 6.2 | 30 Jupiter masses, and where a model ends | `Test_m0p03feh+0p0GS98_allard_15Gyr.ipynb` \* |
+| 6.3 | Building a star at the hydrogen-burning limit | `Test_m0p08feh+0p0GS98_allardscv_15Gyr.ipynb` |
+| 7.1 | The solar model with settling | `Test_solarGS98_dif.ipynb` |
+| 7.2 | The AAG21 mixture | `Test_solarAAG21_dif.ipynb` |
+| 7.3 | The Magg et al. 2022 mixture | `Test_solarM22M_dif.ipynb` |
+| 7.4 | Magg22, settling, and a Kurucz atmosphere | `Test_solarM22M_difkur.ipynb` |
+| 7.5 | Settling to the end of the main sequence | `Test_m1p0feh+0p0GS98_dif_TAMS.ipynb` |
+| 7.6 | Settling scaled down | `Test_m1p0feh+0p0GS98_dif0p75_TAMS.ipynb` |
+| 7.7 | Settling with a convective core | `Test_m1p4feh+0p0GS98_dif_TAMS.ipynb` |
+| 8.1 | A 2 M☉ star rotating as a solid body | `Test_m2p0_feh+0p0_vzams150_IES1_TAMS.ipynb` |
+| 8.2 | The original YREC mixing | `Test_m2p0_feh+0p0_vzams150_IES2_TAMS.ipynb` |
+| 8.3 | Differential rotation | `Test_m2p0_feh+0p0_vzams150_DRIES2_TAMS.ipynb` |
+| 8.4 | Mixing without angular-momentum transport | `Test_m2p0_feh+0p0_vzams150_NoJMixIES2_TAMS.ipynb` |
+| 8.5 | No mixing, local conservation | `Test_m2p0_feh+0p0_vzams150_NoJNoMix_TAMS.ipynb` |
+| 8.6 | A young Sun-like star, its disk, and its wind | `Test_m0p8feh+0p0GS98_rotp8p0d0p1mag1e4std_TAMS.ipynb` |
+| 8.7 | A custom wind law | `Test_m0p8feh+0p0GS98_rotp8p0d0p1mag1e4cus_TAMS.ipynb` |
+| 8.8 | No Rossby scaling | `Test_m0p8feh+0p0GS98_rotp8p0d0p1mag1e4norossby_TAMS.ipynb` |
+| 8.9 | No wind | `Test_m0p8feh+0p0GS98_rotp8p0d0p1mag1e4nowind_TAMS.ipynb` |
+| 8.10 | A rotating solar model | `Test_solarGS98_difrotmixper18p4d1p0.ipynb` |
+| 8.11 | A short-lived disk | `Test_solarGS98_difrotmixper18p4d0p1.ipynb` |
+| 8.12 | A solar model rotating as a solid body | `Test_solarGS98_difrotmixsolidper18p4d1p0.ipynb` |
+| 9.1 | Up the red giant branch | `Test_m1p0feh+0p0GS98_base_HeIgnite.ipynb` \* |
+| 9.2 | 3 M☉ through core helium burning | `Test_m3p0feh+0p0GS98_std25_ZAHB.ipynb` |
+| 9.3 | 9 M☉ through core helium burning | `Test_m9p0feh+0p0GS98_base_TAHB.ipynb` |
+| 9.4 | The same with the Yale EOS | `Test_m9p0feh+0p0GS98_yaleeos_TAHB.ipynb` |
+| 9.5 | A horizontal-branch star | `Test_m1p0feh+0p0_GN93_TAHB.ipynb` |
+| 9.6 | Rescaling the envelope mass | `Test_m0p95feh+0p0_GN93_TAHB.ipynb` |
+| 9.7 | A metal-poor horizontal-branch star | `Test_m0p7feh-0p75_GN93_TAHB.ipynb` |
+| 10.1 | Differentially rotating radiative regions | `Test_3Msolar_GS_rot_gray_OPALSCV_SF2_GS98_OP_CF10_RGp2diffrotI0.ipynb` |
+| 10.2 | Solid-body rotation throughout | `Test_3Msolar_GS_rot_gray_OPALSCV_SF2_GS98_OP_CF10_RGp2diffrotI1.ipynb` |
+| 10.3 | A solid core locked to the convection zone's base | `Test_3Msolar_GS_rot_gray_OPALSCV_SF2_GS98_OP_CF10_RGp2diffrotI3cz2.ipynb` |
+
+## Running a notebook
+
+The notebooks need Jupyter and Matplotlib beside pyrec: `pip install -e ".[tutorials]"` from the repository's folder. From this folder:
+
+```bash
+jupyter nbconvert --to notebook --execute --output-dir executed Test_solarGS98_base.ipynb
+```
+
+The first cell puts the pyrec to run on the path: `$TUTORIAL_PYREC`, or else this repository. `run_case` runs it through `pyrec_oop.run(config)` and returns the run's `Model` with its files. The run goes into `runs/CASE/pyrec/`, or into `$TUTORIAL_RUNS/CASE/pyrec/`.
+
+The comparison reads the Fortran's run from `runs/CASE/fortran/`. With `TUTORIAL_RUN_FORTRAN=1`, it makes that run first, using the executable `$YREC_EXE` (or else `$BUILD/release/yrec`) and pyrec-map's `scripts/bugcheck_run.sh` (`$BUGCHECK_RUN`). Without a Fortran run, the comparison cell says "No Fortran run in runs/CASE/fortran" and compares nothing; pyrec's run and the plots are unaffected.
+
+With `TUTORIAL_DRY=1`, the notebook skips the run and plots a stored run of the case instead (`find_output`, which searches `$TUTORIAL_OUTPUTS` first).
+
+The comparison lists every output file, as identical byte for byte or as equal except for the run folder's path. It also compares the two screens (the Fortran's `stdout.txt` against pyrec's `screen.txt`) on a line of their own that is not counted, since their namelist lines always differ: a run from YAML prints the YAML file's path there.
+
+A run reads YREC's tables and starting models from a clone of YREC: `$YREC`, or else `../../yrec` from this folder (where pyrec-map's layout puts it, beside this repository). Nothing else of pyrec-map is needed, unless the Fortran is run too.
+
+Two cases stop before their end in YREC itself, and pyrec stops with it, at the same model: `Test_m0p03feh+0p0GS98_allard_15Gyr` (6.2), as the center turns degenerate, and `Test_m1p0feh+0p0GS98_base_HeIgnite` (9.1), at model 9399 (both in YREC's `KNOWN_ISSUES.md`, issue 33). Both runs end with exit code 1, YREC's own stop, not a fault of pyrec.

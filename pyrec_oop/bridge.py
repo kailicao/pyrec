@@ -23,11 +23,11 @@ store : pyrec's modules into a State's module fields.
 
 from __future__ import annotations
 
-import importlib
 
 import numpy as np
 
 from pyrec_oop.state import State
+from pyrec_oop import layout
 
 # (State field, YREC name) of main.f's locals, and (State field, module, YREC name) of the module values.
 MAIN_FIELDS = tuple((name, meta['yrec']) for name, meta in State.fields() if meta['module'] == 'main')
@@ -40,8 +40,19 @@ _modules: dict[str, object] = {}
 def _module(name: str):
     mod = _modules.get(name)
     if mod is None:
-        mod = _modules[name] = importlib.import_module(f"pyrec.{name}")
+        mod = _modules[name] = layout.module(name)
     return mod
+
+
+_resolved: list[tuple[str, object, str, bool]] = []
+
+
+def _fields() -> list[tuple[str, object, str, bool]]:
+    """(State field, module object, attribute, is an array) of MODULE_FIELDS, the modules resolved once a process, so
+    that load and store, called around every stage, look up no module by name."""
+    if not _resolved:
+        _resolved.extend((name, _module(mod), yrec, name in _ARRAY) for name, mod, yrec in MODULE_FIELDS)
+    return _resolved
 
 
 def _put(owner, attr: str, value, is_array: bool) -> None:
@@ -59,7 +70,7 @@ def view(ps, copy: bool = False) -> State:
 
     Parameters
     ----------
-    ps : pyrec.main.State
+    ps : pyrec_oop.control.main.State
         main.f's locals.
     copy : bool, optional
         False: the State's arrays are pyrec's own objects (main.State's and the modules'); True: copies.
@@ -89,8 +100,14 @@ def back(st: State, ps) -> None:
 
 def load(st: State) -> None:
     """The State's module fields into pyrec's modules (arrays copied in place, unless already the same object)."""
-    for name, mod, yrec in MODULE_FIELDS:
-        _put(_module(mod), yrec, getattr(st, name), name in _ARRAY)
+    for name, mod, yrec, is_array in _fields():
+        value = getattr(st, name)
+        if is_array:
+            cur = getattr(mod, yrec)
+            if cur is not value:
+                np.copyto(cur, value)
+        else:
+            setattr(mod, yrec, value)
     # engeb's SAVE'd scalars live in its array `_ssv` (State.network_saved); the module-level names the
     # plain code reads mirror it (engeb.state_out).
     _module('engeb').state_out(_module('engeb')._ssv)
@@ -98,8 +115,14 @@ def load(st: State) -> None:
 
 def store(st: State) -> None:
     """pyrec's modules into the State's module fields (arrays copied in place, unless already the same object)."""
-    for name, mod, yrec in MODULE_FIELDS:
-        _put(st, name, getattr(_module(mod), yrec), name in _ARRAY)
+    for name, mod, yrec, is_array in _fields():
+        value = getattr(mod, yrec)
+        if is_array:
+            cur = getattr(st, name)
+            if cur is not value:
+                np.copyto(cur, value)
+        else:
+            setattr(st, name, value)
 
 
 class PyrecStorage:
@@ -115,7 +138,7 @@ class PyrecStorage:
 
     Methods
     -------
-    install : The Model's families into pyrec's hook (pyrec.families.install).
+    install : The Model's families into pyrec's hook (pyrec_oop.families.install).
     bind : Bind a Model's State to pyrec's storage.
     rebind : A new main.State (a kind card's start): the bound Model's State is a new view of it.
     load, store : The module scalars, State to pyrec and back; store also checks that no module array was rebound.
@@ -128,8 +151,8 @@ class PyrecStorage:
         self.bound = None
 
     def install(self, physics, numerics) -> None:
-        """The families into pyrec's hook: the chains then call these instances' kernels (pyrec.families)."""
-        from pyrec import families
+        """The families into pyrec's hook: the chains then call these instances' kernels (pyrec_oop.families)."""
+        from pyrec_oop import families
         families.install(**physics.families(), **numerics.families())
 
     def rebind(self, model) -> None:
@@ -156,7 +179,7 @@ class PyrecStorage:
 
     def store(self, state: State) -> None:
         if state is self.view:
-            for name, mod, attr in MODULE_FIELDS:
-                if name in _ARRAY and getattr(_module(mod), attr) is not getattr(state, name):
-                    raise RuntimeError(f"pyrec rebound {mod}.{attr}: the State no longer shares it")
+            for name, mod, attr, is_array in _fields():
+                if is_array and getattr(mod, attr) is not getattr(state, name):
+                    raise RuntimeError(f"pyrec rebound {mod.__name__}.{attr}: the State no longer shares it")
         store(state)

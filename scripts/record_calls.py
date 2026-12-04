@@ -77,6 +77,7 @@ import subprocess
 import sys
 
 import numpy as np
+from pyrec_oop import layout
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PYREC = os.path.dirname(HERE)
@@ -713,21 +714,19 @@ def get_f2py(ext, dump):
 
 
 def set_pyrec(dump):
-    import importlib
     for k in dump:
         if not k.startswith("in__") or "." not in k: continue
         mod, var = k[4:].split(".")
-        m = importlib.import_module(f"pyrec.{mod}")
+        m = layout.module(mod)
         setattr(m, var, pad(dump[k]))
 
 
 def get_pyrec(dump):
-    import importlib
     got = {}
     for k in dump:
         if "." not in k or not k.startswith(("in__", "out__")): continue
         n = k.split("__", 1)[1]; mod, var = n.split(".")
-        got[n] = unpad(getattr(importlib.import_module(f"pyrec.{mod}"), var))
+        got[n] = unpad(getattr(layout.module(mod), var))
     return got
 
 
@@ -828,7 +827,7 @@ class Sandbox:
     def _open(self, u, path):
         if self.ext is not None: self.ext.f2py_open(u, path)
         else:
-            from pyrec import iounits_mod
+            from pyrec_oop.io import iounits_mod
             iounits_mod.open(u, path, status="REPLACE")
 
     @staticmethod
@@ -836,7 +835,7 @@ class Sandbox:
         """The unit numbers of input_units() as the side's iounits_mod holds them now (set from the dump)."""
         if ext is not None: mod = getattr(ext, "iounits_mod", None)
         else:
-            from pyrec import iounits_mod as mod
+            from pyrec_oop.io import iounits_mod as mod
         if mod is None: return set()
         return {int(getattr(mod, n, 0) or 0) for n in input_units()} - {0}
 
@@ -851,7 +850,7 @@ class Sandbox:
                 print("note: an f2py extension without f2py_open_old (built before Nov 15, 2026): its input units "
                       "stay closed", file=sys.stderr)
         else:
-            from pyrec import iounits_mod
+            from pyrec_oop.io import iounits_mod
             import builtins
             iounits_mod.close(u)
             iounits_mod._units[u] = builtins.open(path)          # read only: the clone's files are never written
@@ -865,7 +864,7 @@ class Sandbox:
             except AttributeError: pass
             for u in sorted(opened - {0, 5, 6}): self.ext.f2py_close(u)
         else:
-            from pyrec import iounits_mod
+            from pyrec_oop.io import iounits_mod
             for u in list(iounits_mod._units): iounits_mod.close(u)
         os.dup2(self.saved_fd, 1); os.close(self.saved_fd); self.screen.close()
         os.chdir(self.cwd); sys.argv = self.argv
@@ -993,7 +992,6 @@ def replay(side, stem, name, d, units=(), ext=None, routines=None, io=True, call
     sets), where map_returns cannot match them (g1.md's finding 2). The f2py routine's optional arguments are passed
     by keyword (_f2py_call). The units YREC reads (input_units) are not opened for writing; those whose file the
     namelists name are opened to it for reading."""
-    import importlib
     routines = routines or parse_pyf(os.path.join(BUILD, "f2py", stem, "orig.pyf"))[0]
     args, kind = args_of(d, routines, name)
     alt = any(re.fullmatch(r"e__e\w*", x) for x in routines[name][1])
@@ -1032,7 +1030,7 @@ def replay(side, stem, name, d, units=(), ext=None, routines=None, io=True, call
         got.update({x: (fargs[i] if np.ndim(fargs[i]) else next(sc)) for i, x in enumerate(args)})
     else:
         set_pyrec(d)
-        pyfun = getattr(importlib.import_module(f"pyrec.{stem}"), name)
+        pyfun = getattr(layout.module(stem), name)
         pargs = [pad(v.copy()) if np.ndim(v) else (_str(v) if v.dtype.kind in "SU" else v.item()) for v in vals]
         sb = Sandbox(side, unitset) if io else None
         if sb: sb.inputs.update(infiles); sb.__enter__()
@@ -1072,8 +1070,7 @@ class InitialState:
     back (arrays in place, since kernels and other modules hold references to them), before each sequence."""
 
     def __init__(self, files):
-        import importlib
-        self.mods = [importlib.import_module(f"pyrec.{m}") for m in files]
+        self.mods = [layout.module(m) for m in files]
         self.values = [{k: (v.copy() if isinstance(v, np.ndarray) else v) for k, v in vars(m).items()
                         if not k.startswith("__") and isinstance(v, (int, float, bool, np.ndarray))}
                        for m in self.mods]
@@ -1211,7 +1208,7 @@ def cmd_compare(a):
         if name.endswith("_mod"):
             # A module file: its DATA initializers in the f2py module and in pyrec, against the first snapshot.
             d = dict(np.load(files[0]))
-            pm = importlib.import_module(f"pyrec.{name}")
+            pm = layout.module(name)
             fx = {n.split(".")[1]: np.array(getattr(getattr(ext, name), n.split(".")[1]))
                   for n in (k[4:] for k in d if k.startswith("in__") and "." in k)}
             init = set(re.findall(r"::\s*(\w+)\s*=", open(os.path.join(w, "sig.pyf")).read()))

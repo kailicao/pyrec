@@ -46,13 +46,13 @@ BUILD = os.environ.get("BUILD", os.path.join(PROJ, "build"))
 UNIT = os.path.join(BUILD, "test-cwd-g1", "unit")  # Compiled snippets, keyed by their source's hash.
 sys.path.insert(0, PYREC)
 
-from pyrec import condopacpint as condopacpint_m  # noqa: E402
-from pyrec import galot06_mod  # noqa: E402
-from pyrec import getalex06 as getalex06_m  # noqa: E402
-from pyrec import getopac as getopac_m  # noqa: E402
-from pyrec import getopal95 as getopal95_m  # noqa: E402
-from pyrec import op952d as op952d_m  # noqa: E402
-from pyrec import op953d as op953d_m  # noqa: E402
+from pyrec_oop.opacity import condopacpint as condopacpint_m  # noqa: E402
+from pyrec_oop.opacity import galot06_mod  # noqa: E402
+from pyrec_oop.opacity import getalex06 as getalex06_m  # noqa: E402
+from pyrec_oop.opacity import getopac as getopac_m  # noqa: E402
+from pyrec_oop.opacity import getopal95 as getopal95_m  # noqa: E402
+from pyrec_oop.opacity import op952d as op952d_m  # noqa: E402
+from pyrec_oop.opacity import op953d as op953d_m  # noqa: E402
 
 FFLAGS = ["-ffixed-line-length-132", "-O3", "-w"]  # yrec/src/Makefile's release flags (warnings off).
 MODULES = ["dimensions_mod", "constants_mod", "nmlpar_mod", "iounits_mod", "comp_mod", "newopac_mod",

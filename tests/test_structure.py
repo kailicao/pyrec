@@ -69,7 +69,8 @@ sys.path.insert(0, os.path.join(PYREC, "scripts"))
 
 import record_calls as rc  # noqa: E402
 from conftest import quick_subset  # noqa: E402
-from pyrec import accel  # noqa: E402
+from pyrec_oop import accel  # noqa: E402
+from pyrec_oop import layout  # noqa: E402
 
 rc.REC = GROUP                                        # replay()'s sandbox: build/record/<set>/replay
 rc.CASE = SETS[SET]                                   # the case whose namelists the sandbox links
@@ -231,7 +232,7 @@ _initial = None
 def reset_state():
     """pyrec's SAVE'd state a dump cannot hold, back to its values at import, before each side's sequence."""
     global _initial
-    mods = [importlib.import_module(f"pyrec.{m}") for m in SAVED]
+    mods = [layout.module(m) for m in SAVED]
     if _initial is None:
         _initial = [{k: (v.copy() if isinstance(v, np.ndarray) else v) for k, v in vars(m).items()
                      if not k.startswith("__") and isinstance(v, (int, float, bool, np.ndarray))} for m in mods]
@@ -412,7 +413,7 @@ except ImportError:  # run as a script without pytest
 
 
 def check_resume(stage, point, limit=6):
-    from pyrec import coefft
+    from pyrec_oop.solver import coefft
     if not accel.HAVE_NUMBA:
         return
     coefft.test_stop = (point, stage)
@@ -438,7 +439,7 @@ def bench_one(name, nplain=2, limit=None):
     if limit: files = files[:limit]
     ext = ext_of(name)
     workdir()
-    fun = getattr(importlib.import_module(f"pyrec.{name}"), name)
+    fun = getattr(layout.module(name), name)
     f = getattr(ext, name)
     args, _ = rc.args_of(load(files[0]), _routines[name], name)
     ds = []

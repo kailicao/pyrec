@@ -93,7 +93,7 @@ sys.path.insert(0, os.path.join(PYREC, "tests"))
 
 import record_calls as rc  # noqa: E402
 from conftest import PLAIN, quick_subset  # noqa: E402
-from pyrec import accel  # noqa: E402
+from pyrec_oop import accel  # noqa: E402
 
 
 # Step 1: The family's constants (gen_tests.py's skeleton from precheck.py's report, completed by hand).

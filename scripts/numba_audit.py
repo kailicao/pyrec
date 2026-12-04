@@ -20,7 +20,7 @@ The counts are of the function's whole compiled library: what it inlined is coun
 apart is counted in its own row. Overloads loaded from Numba's disk cache carry no IR, so the driver should run with
 an empty cache (NUMBA_CACHE_DIR pointing at a fresh folder, the default here: --fresh-cache).
 
-  python scripts/numba_audit.py --package pyrec --out audit.md -m pyrec.main NML1 NML2
+  python scripts/numba_audit.py --package pyrec_oop --out audit.md -m pyrec_oop.control.main NML1 NML2
   python scripts/numba_audit.py --package OTHER --out audit.md --script SCRIPT ARGS   # another package's script
 
 Functions

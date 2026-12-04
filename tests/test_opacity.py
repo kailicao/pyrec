@@ -56,7 +56,8 @@ sys.path.insert(0, os.path.join(PYREC, "scripts"))
 
 import record_calls as rc  # noqa: E402
 from conftest import PLAIN, quick_subset  # noqa: E402  (the quick tier: PYREC_QUICK=1)
-from pyrec import accel  # noqa: E402
+from pyrec_oop import accel  # noqa: E402
+from pyrec_oop import layout  # noqa: E402
 
 rc.REC = GROUP                                         # replay()'s sandbox: build/record/g1/replay
 
@@ -186,7 +187,7 @@ def replay_named(stem, name, d):
     vals = [d[f"in__{x}"] for x in args]
     rc.set_pyrec(d)
     pargs = [rc.pad(v.copy()) if np.ndim(v) else v.item() for v in vals]
-    r = getattr(importlib.import_module(f"pyrec.{stem}"), name)(*pargs)
+    r = getattr(layout.module(stem), name)(*pargs)
     got = rc.get_pyrec(d)
     got.update(dict(zip(RETURNS[name], r)))
     for i, x in enumerate(args):
@@ -264,10 +265,10 @@ def _key(v):
 
 def condopacp_tables():
     """condopacp's table (at, ar, az, akap), read by pyrec's first call: {n: grid} for hunt."""
-    from pyrec import condopacp as cm
+    from pyrec_oop.opacity import condopacp as cm
     workdir()
     if cm.krun != 12345:
-        from pyrec import iounits_mod
+        from pyrec_oop.io import iounits_mod
         iounits_mod.icondopacp = unit_condopacp()
         accel.USE_NUMBA = False
         cm.condopacp(1.0, 6.0, 0.0, 0.0, 0.0, 0.0)
@@ -277,7 +278,7 @@ def condopacp_tables():
 def replay_hunt(folder=None):
     """hunt on every recorded call, from its recorded guess and from guesses 0, 1, n/2, n, n+1 (the answer does not
     depend on the guess for a strictly monotonic table): the Fortran (f2py), plain Python, and Numba."""
-    from pyrec import condopacp as cm
+    from pyrec_oop.opacity import condopacp as cm
     ext = ext_of("condopacp")
     grids = condopacp_tables()
     files = quick_subset(dumps_of("hunt", folder))
@@ -355,8 +356,8 @@ try:
     @pytest.mark.parametrize("use_numba", (False, True) if PLAIN or not accel.HAVE_NUMBA else (True,))
     def test_nan_control(use_numba):
         """The control: a NaN put into condopacp's table, or a change of 1e-12 in the OPAL table, must show."""
-        from pyrec import condopacp as cm
-        from pyrec import llot95_mod
+        from pyrec_oop.opacity import condopacp as cm
+        from pyrec_oop.opacity import llot95_mod
         if use_numba and not accel.HAVE_NUMBA:
             pytest.skip("Numba is not installed")
         condopacp_tables()
@@ -517,14 +518,14 @@ def bench_fortran(name, rows, d, nrep):
 
 
 def bench_python(name, rows, d, use_numba, nrep):
-    from pyrec import condopacp as cm
+    from pyrec_oop.opacity import condopacp as cm
     accel.USE_NUMBA = False
     if d is not None:
         rc.set_pyrec(d)
     condopacp_tables()
     accel.USE_NUMBA = use_numba
     if name == "getopac":
-        from pyrec.getopac import getopac
+        from pyrec_oop.opacity.getopac import getopac
         args = [(r[0], r[1], r[2], r[3], np.array([0.0, r[4], r[5], r[6]])) for r in rows]
         t0 = time.perf_counter()
         for _ in range(nrep):
@@ -534,7 +535,7 @@ def bench_python(name, rows, d, use_numba, nrep):
         for _ in range(nrep):
             for zi, tg, rg in rows: cm.condopacp(zi, tg, rg, 0.0, 0.0, 0.0)
     elif name == "op953d":
-        from pyrec.op953d import op953d
+        from pyrec_oop.opacity.op953d import op953d
         t0 = time.perf_counter()
         for _ in range(nrep):
             for _r in rows: op953d(0.0, 0.0, 0.0, 0.0)

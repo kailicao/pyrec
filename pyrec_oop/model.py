@@ -25,6 +25,7 @@ from pathlib import Path
 
 from pyrec_oop.config import Config
 from pyrec_oop.history import History
+from pyrec_oop.mixing import advance_composition
 from pyrec_oop.numerics import Numerics
 from pyrec_oop.physics import Physics
 from pyrec_oop.state import State
@@ -34,10 +35,13 @@ STAGES = (
     ('controls', 'the controls, in order'),
     ('start', 'start = state.copy()'),
     ('mass_loss', 'massloss (main.f 721-725)'),
-    ('composition', 'the start composition saved; mix: burning, mixing, settling over the step; the age '
+    ('composition', 'the start composition saved; mix (advance_composition: MIX at level 1 through the convection, '
+                    'network, and diffusion families): burning, mixing, settling over the step; the age '
                     '(main.f 726-741)'),
     ('rezone', 'hpoint (main.f 763-796)'),
-    ('structure', 'crrect levels 1-4, with lirate88, step_first_guess, step_store_rates, mixcz, and with rotation '
+    ('structure', 'lirate88 (light elements at the start); crrect levels 1-4 (levels 3 and 4 with '
+                  'advance_composition), '
+                  'step_first_guess, step_store_rates, mixcz, and with rotation '
                   'getw, fpft in the structure-rotation iteration (main.f 799-1010)'),
     ('zones', 'findsh; convec, lirate88, liburn; getnewenv (main.f 1013-1047)'),
     ('timestep', 'htimer, the model number, the output (wrtout), the history row, the stopping conditions '
@@ -212,7 +216,12 @@ class Model:
         """Stage 2: the start of the step. (YREC saves the start-of-step composition after mass loss:
         not yet followed.)"""
 
-        self.start = self.state.copy()
+        # The step before's start State takes the values in place (a quarter of a new copy's time: no arrays to
+        # allocate); nothing keeps it past its step (a branch copies it, Model.copy).
+        if self.start is None or self.start is self.state:
+            self.start = self.state.copy()
+        else:
+            self.start.assign(self.state)
         self.ages = self.numerics.timestep.ages(self.state)   # OOP numerics: main.f 712-720, before mass loss
 
     def _stage_mass_loss(self) -> None:
@@ -224,18 +233,17 @@ class Model:
 
     def _stage_composition(self) -> None:
         """Stage 4, on a step that ages the star: the start-of-step composition saved (network.save_start), then
-        burning, mixing, and settling with the current structure, then the age (timestep.advance_age).
-
-        YREC's MIX does zones, semiconvection, burning, mixing, and settling in one routine, so the default
-        convection's `mix` runs it whole, and the network's burn and the diffusion run inside it (pyrec's mix calls
-        the installed network and diffusion families); a convection family whose `mix` does not burn or settle
-        calls them itself."""
+        burning, mixing, and settling with the current structure (YREC's MIX at level 1: the composition operator,
+        pyrec_oop.mixing.advance_composition, which calls the convection, network, and diffusion families in MIX's
+        order), the zones' edges JCORE and JENV kept in the State, then the age (timestep.advance_age)."""
 
         if not self.ages:
             return
-        self.physics.network.save_start(self.state)
-        self.physics.convection.mix(self.state, self.state.timestep, 1)
-        self.numerics.timestep.advance_age(self.state)
+        st = self.state
+        self.physics.network.save_start(st)
+        zones = advance_composition(st, self.physics, st.timestep, 1)
+        st.core_shell, st.envelope_base_shell = zones.core_shell, zones.envelope_base_shell
+        self.numerics.timestep.advance_age(st)
 
     def _stage_rezone(self) -> None:
         """Stage 5: the shells placed."""
@@ -247,6 +255,7 @@ class Model:
 
         # OOP numerics: a step that does not age the star is solved with a negative time step (main.f 826-827).
         timestep = self.state.timestep if self.ages else -abs(self.state.timestep)
+        self.physics.network.light_elements_start(self.state)        # main.f 799-816, before the solver
         result = self.numerics.solver(self.state, self.start, self.physics, timestep)
         if result.converged:
             return False
@@ -318,5 +327,5 @@ def yrec_stops(config: Config | None = None) -> list[Stop]:
     put them (config is not read yet: its schema maps only end_age and end_central_x); they import pyrec.
 
     """
-    from pyrec_oop.timestep import stops
+    from pyrec_oop.timestep.default import stops
     return stops()

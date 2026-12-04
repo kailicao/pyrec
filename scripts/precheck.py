@@ -10,7 +10,7 @@ pyrec line:
              exponent (Python's ** calls the C library's pow, which can differ in the last bit).
   libmvec    loops (and basic blocks) gfortran -O3 vectorizes that hold EXP, LOG, LOG10, a real **, or another
              function glibc's libmvec provides: each call of a _ZGV symbol in the object, by its source line (from
-             -g), the loop it is in, and whether pyrec uses pyrec/libmvec.py there.
+             -g), the loop it is in, and whether pyrec uses pyrec_oop/utilities/libmvec.py there.
   logic      .EQV. or .NEQV. in a statement with .OR. or .AND. (Fortran gives .EQV. and .NEQV. the lowest
              precedence).
   single     a real literal without a D exponent (single precision) whose value is not exact in single
@@ -41,7 +41,8 @@ setting it). The schema (version "precheck-report/1"):
 
   {"schema": "precheck-report/1", "fortran_src": "yrec/src",
    "files": {"<stem>": {
-     "fortran": "yrec/src/<stem>.f", "pyrec": "pyrec/pyrec/<stem>.py" | null, "group": "<queue group>" | null,
+     "fortran": "yrec/src/<stem>.f", "pyrec": "pyrec/pyrec_oop/<folder>/<stem>.py" | null,
+     "group": "<queue group>" | null,
      "module_variables": {"<MODULE>.<NAME>": VAR, ...},            (a module file only)
      "routines": {"<NAME>": {
        "kind": "SUBROUTINE" | "FUNCTION" | "PROGRAM", "line": int, "calls_in_run": int | null (off the path),
@@ -113,9 +114,11 @@ import tokenize
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from module_paths import ModuleDir
+
 ROOT = Path(__file__).resolve().parents[2]  # the project folder: yrec/, pyrec/, build/
 SRC = ROOT / "yrec" / "src"
-PYREC = ROOT / "pyrec" / "pyrec"
+PYREC = ModuleDir(ROOT / "pyrec")  # the modules of YREC's files, in pyrec_oop's folders (module_paths.py)
 QUEUE = ROOT / "build" / "solar" / "queue.csv"  # the groups: a working file of the runs, not in the repository
 FFLAGS = ["-ffixed-line-length-132", "-cpp", "-DGIT_HASH='precheck'", "-O3"]  # the Makefile's, less -Wall
 
@@ -941,16 +944,17 @@ def module_bindings(stem: str) -> dict:
             bind(st.name, "class")
         elif isinstance(st, ast.Import):
             for al in st.names:
-                top = al.name.split(".")
+                top = PYREC.old_module(al.name).split(".")  # the names before the move into pyrec_oop's folders
                 pyrec = top[0] == "pyrec" and len(top) > 1 and _pyrec_module(top[1])
                 bind(al.asname or top[0], "module", top[1] if pyrec and al.asname else None)
         elif isinstance(st, ast.ImportFrom):
             for al in st.names:
                 nm = al.asname or al.name
-                if st.module == "pyrec" and _pyrec_module(al.name):
+                module = PYREC.old_from(st.module or "", al.name)  # the names before the move
+                if module == "pyrec" and _pyrec_module(al.name):
                     bind(nm, "module", al.name)
-                elif st.module and st.module.startswith("pyrec.") and _pyrec_module(st.module.split(".")[1]):
-                    bind(nm, "from", (st.module.split(".")[1], al.name))
+                elif module.startswith("pyrec.") and _pyrec_module(module.split(".")[1]):
+                    bind(nm, "from", (module.split(".")[1], al.name))
                 else:
                     bind(nm, "external")
         elif isinstance(st, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
@@ -1006,18 +1010,19 @@ def runtime_rebinds() -> set:
             continue
         alias = {}
         for st in ast.walk(tree):
-            if isinstance(st, ast.ImportFrom) and st.module == "pyrec":
+            if isinstance(st, ast.ImportFrom):
                 for al in st.names:
-                    alias[al.asname or al.name] = al.name
+                    if PYREC.old_from(st.module or "", al.name) == "pyrec":
+                        alias[al.asname or al.name] = al.name
             elif isinstance(st, ast.Import):
                 for al in st.names:
-                    if al.name.startswith("pyrec.") and al.asname:
-                        alias[al.asname] = al.name.split(".")[1]
+                    if PYREC.old_module(al.name).startswith("pyrec.") and al.asname:
+                        alias[al.asname] = al.name.split(".")[-1]
         for st in ast.walk(tree):
             if isinstance(st, ast.Attribute) and isinstance(st.ctx, ast.Store) and isinstance(st.value, ast.Name):
                 if st.attr.lstrip("_")[:1].isupper():
                     out.add((alias.get(st.value.id, "?"), st.attr))
-            elif isinstance(st, ast.Global) and path.parent == PYREC:
+            elif isinstance(st, ast.Global) and path in PYREC.glob("*.py"):
                 for nm in st.names:
                     out.add((path.stem, nm))
     return out
@@ -1132,7 +1137,7 @@ def check_globals(stem: str, rebinds: set = None) -> list:
 
 
 def run_globals(stems: list) -> None:
-    """--globals: the check over the given pyrec modules (all of pyrec/pyrec/ when none are given)."""
+    """--globals: the check over the given pyrec modules (all of YREC's files' modules when none are given)."""
     stems = stems or sorted(p.stem for p in PYREC.glob("*.py") if p.stem != "__init__")
     rebinds = runtime_rebinds()
     nk = nf = 0
@@ -1651,7 +1656,7 @@ def _kernels() -> dict:
 
 
 def pyrec_globals(stem: str, name: str) -> list:
-    """The names pyrec's function for routine `name` (in pyrec/pyrec/<stem>.py) declares global, upper case: the
+    """The names pyrec's function for routine `name` (in pyrec_oop/<folder>/<stem>.py) declares global, upper case: the
     SAVE'd locals the translation keeps at module level, which a kernel behind the function takes and writes back
     whether or not the Fortran reads them before setting them (engeb's F4 and T9M1)."""
     path = PYREC / f"{stem}.py"
@@ -1880,7 +1885,8 @@ def file_report(rep: Reporter, stem: str, group: str = "") -> dict:
     if not path.exists():
         return {"fortran": None, "error": f"no file {stem}.f in yrec/src"}
     py = PYREC / f"{stem}.py"
-    out = {"fortran": f"yrec/src/{stem}.f", "pyrec": f"pyrec/pyrec/{stem}.py" if py.exists() else None,
+    rel = f"pyrec/{PYREC.path(stem).relative_to(PYREC.parent)}"
+    out = {"fortran": f"yrec/src/{stem}.f", "pyrec": rel if py.exists() else None,
            "group": group or None, "routines": {}}
     for u in rep.index.files.get(stem, []):
         if u.kind == "MODULE":
@@ -2310,7 +2316,7 @@ def fix_libmvec(py: PyMod, text: str, units: list, path: Path, work: Path) -> tu
             continue
         funcs = {re.sub(r"^_ZGV\w+?_", "", k) for k in vector}
         if funcs - {"exp", "log", "log10", "pow"}:
-            left.append(Left("libmvec", "-", ln, f"{', '.join(sorted(funcs))}: not in pyrec/libmvec.py"))
+            left.append(Left("libmvec", "-", ln, f"{', '.join(sorted(funcs))}: not in pyrec_oop/utilities/libmvec.py"))
             continue
         cand = [lp for lp in loops if lp[1].line <= ln <= lp[2].line]
         if not cand:
@@ -2486,7 +2492,7 @@ def fix_file(stem: str, work: Path, compile_: bool = True) -> tuple:
         all_edits += kept
         all_left += left
     if any(e.kind == "libmvec" for e in all_edits):
-        text = _ensure_import(text, "from pyrec import libmvec", "from pyrec import ")
+        text = _ensure_import(text, "from pyrec_oop.utilities import libmvec", "from pyrec_oop.")
     if any(e.kind == "single" for e in all_edits):
         text = _ensure_import(text, "import numpy as np", "import ")
     if any(e.kind in ("power", "libmvec") for e in all_edits) and not re.search(r"^import math$", text, re.M) \
@@ -2640,7 +2646,7 @@ def main() -> None:
     ap.add_argument("--write", action="store_true", help="with --fix: write the rewrites in place")
     ap.add_argument("--diff-out", metavar="FILE", help="with --fix: also save the diff to FILE")
     ap.add_argument("--globals", action="store_true", help="only the check of kernels reading run-time globals, "
-                    "over the given pyrec modules (all of pyrec/pyrec/ when none are given)")
+                    "over the given pyrec modules (all of YREC's files' modules when none are given)")
     a = ap.parse_args()
     stems = a.stems + queue_stems(a.group)
     if a.globals:

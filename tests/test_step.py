@@ -43,6 +43,7 @@ sys.path.insert(0, os.path.join(PYREC, "scripts"))
 
 import record_calls as rc  # noqa: E402
 from conftest import quick_subset  # noqa: E402
+from pyrec_oop import layout  # noqa: E402
 
 rc.REC = GROUP                                        # the sandbox: build/record/step7/replay
 
@@ -85,7 +86,7 @@ def set_modules(d: dict, run_dir: str) -> None:
 def state_from(d: dict):
     """A main.State filled from dump d's main.f locals (arrays copied into the State's, with Fortran's shapes
     padded)."""
-    from pyrec import main as pm
+    from pyrec_oop.control import main as pm
     s = pm.State()
     missing = []
     for f in dataclasses.fields(s):
@@ -117,7 +118,7 @@ def run_step(model: int, perturb=None):
     """step() once from the state before `model`: (outcome, {name: (abs, rel)} for every compared value, the
     screen text, the number of screen lines not found in the recorded run's screen). perturb(d), if given, changes
     the dump's inputs first (the control: the comparison must then fail)."""
-    from pyrec import main as pm
+    from pyrec_oop.control import main as pm
     d = load(dump_of(model))
     if perturb is not None:
         perturb(d)
@@ -140,12 +141,11 @@ def run_step(model: int, perturb=None):
         got = getattr(s, f.name)
         got = rc.unpad(got) if isinstance(got, np.ndarray) else got
         res[f.name] = rc.diff(rc.norm(got, paths), rc.norm(expected(d, f.name), paths))
-    import importlib
     for k in d:
         if not k.startswith("in__") or "." not in k: continue
         name = k[4:]
         mod, var = name.split(".")
-        got = rc.unpad(getattr(importlib.import_module(f"pyrec.{mod}"), var))
+        got = rc.unpad(getattr(layout.module(mod), var))
         exp = expected(d, name)
         if name in KNOWN:                                 # the elements a hidden SAVE'd local sets, apart
             cut = KNOWN[name][0]
@@ -208,7 +208,7 @@ if pytest is not None:
     @skip
     def test_fields_recorded():
         """Every State field is one of main.f's recorded locals."""
-        from pyrec import main as pm
+        from pyrec_oop.control import main as pm
         d = load(dump_of(MODELS[0]))
         assert [f.name for f in dataclasses.fields(pm.State) if f"in__{f.name}" not in d] == []
 

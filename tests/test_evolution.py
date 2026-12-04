@@ -103,7 +103,8 @@ sys.path.insert(0, os.path.join(PYREC, "tests"))
 
 import record_calls as rc  # noqa: E402
 from conftest import PLAIN, quick_subset  # noqa: E402
-from pyrec import accel  # noqa: E402
+from pyrec_oop import accel  # noqa: E402
+from pyrec_oop import layout  # noqa: E402
 
 rc.REC = GROUP                                        # replay()'s sandbox: build/record/g4/replay
 
@@ -443,7 +444,7 @@ try:
     def test_simeqc_zero_pivot() -> None:
         """simeqc's kernel at a zero pivot: the plain code reruns from the same matrix, writes the message to unit
         5, and stops with code 29, as without the kernel."""
-        from pyrec import simeqc as simeqc_m
+        from pyrec_oop.utilities import simeqc as simeqc_m
         out = []
         for numba in (False, True):
             accel.USE_NUMBA = numba and accel.HAVE_NUMBA
@@ -489,7 +490,7 @@ def check_control(name: str, var: str) -> None:
 
 def _stopped(call: Callable) -> tuple:
     """Run call(), which must stop the run: (the exit code, the texts written through iounits_mod.write)."""
-    from pyrec import iounits_mod
+    from pyrec_oop.io import iounits_mod
     texts = []
     write = iounits_mod.write
     iounits_mod.write = lambda unit, text: texts.append((unit, text))
@@ -512,15 +513,14 @@ def check_stop(where: str) -> None:
         'kemcom' (a kemcom call that iterates) or 'mix' (mix's first recorded call: _mix_burn_nb's status).
 
     """
-    import importlib
-    from pyrec import nmlpar_mod
+    from pyrec_oop.io import nmlpar_mod
     f = dumps_of(where)[-1]
     out = []
     for numba in (False, True):
         d = filler()(load(f))
         rc.set_pyrec(d)
         INITIAL.restore()
-        mod = importlib.import_module(f"pyrec.{where}")
+        mod = layout.module(where)
         names, _ = rc.args_of(d, _routines(where), where)
         args = [rc.pad(d[f"in__{n}"]) if np.ndim(d[f"in__{n}"]) else d[f"in__{n}"].item() for n in names]
         kemmax, nmlpar_mod.kemmax = nmlpar_mod.kemmax, 1

@@ -89,11 +89,12 @@ def _array(yrec: str, shape: tuple, units: str, meaning: str, *, dtype: type = n
 
 
 def _scalar(yrec: str, default, units: str, meaning: str, *, module: str = 'main', role: str = 'star',
-            unsure: str = '') -> dataclasses.Field:
+            unsure: str = '', attr: str = '') -> dataclasses.Field:
     """A field holding a scalar (float, int, bool or str); arguments as `_array`."""
 
     return field(default=default, metadata=dict(yrec=yrec, shape=(), dtype=type(default), units=units,
-                                                meaning=meaning, module=module, role=role, unsure=unsure))
+                                                meaning=meaning, module=module, role=role, unsure=unsure,
+                                                attr=attr or yrec))
 
 
 @dataclass(eq=False)
@@ -342,6 +343,21 @@ class State:
     structure_timestep_on: bool = _scalar('lptime', True, '', "whether HTIMER's structure criterion (PTIME) is on "
                                           '(the setting LPTIME, switched off for good near the ZAMS)',
                                           module='nmlpar_mod', role='carried')
+
+    # The MIX and main restructuring (Nov 20, 2026): MIX switches settling off for the rest of the run once the
+    # central X is below XMIN (mix.f lines 413-416, a setting written by the run), so the switch carries results.
+    settling_on: bool = _scalar('ldify', False, '', 'whether gravitational settling is on (the setting LDIFY, '
+                                'switched off for good below XMIN)', module='nmlpar_mod', role='carried')
+    # CRRECT's own JENV (SAVE): set by MIX at levels 3 and 4 and passed to COEFFT at every level, so at levels 1 and
+    # 2 the previous step's (crrect.f's suspected bug 1; COEFFT reads it only with accretion); JCORE beside it,
+    # written and not read.
+    solver_envelope_base_shell: int = _scalar('jenv (crrect)', 0, 'shell index',
+                                              "the surface convection zone's base as CRRECT keeps it (its SAVE'd "
+                                              "JENV, from MIX at levels 3 and 4)", module='crrect', role='carried',
+                                              attr='jenv')
+    solver_core_shell: int = _scalar('jcore (crrect)', 0, 'shell index',
+                                     "the core's edge as CRRECT keeps it (its SAVE'd JCORE, from MIX at levels 3 "
+                                     'and 4; read nowhere)', module='crrect', role='work', attr='jcore')
 
     # The copy test: the opacity tables interpolated to the surface composition are rebuilt only when the
     # composition moves by more than a tolerance (getalex06.f: 1D-8 in X or Z; getopal95.f: 1D-4 in X), so the table

@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from pyrec import accel
+from pyrec_oop import accel
 
 # physic.f's DATA ATOMWT (index 0 unused): H, 4He, the metals (as 12C), 3He.
 ATOMIC_WEIGHT = np.array([0.0, 1.007825, 4.002603, 12.0, 3.01603])

@@ -7,7 +7,7 @@ table (parsed with `ast`, not imported, so that no pyrec module or Numba is load
 - `names-families.md`: one table per family module (the tables for `names.md`);
 - `names.json`: both, for tools.
 
-YREC's names are written in lower case, as the Fortran-tracking pyrec writes them; words in a note (SAVE) stay.
+YREC's names are written in lower case, as the translated routines write them; words in a note (SAVE) stay.
 
   python scripts/export_names.py --out OUT          # from the repository (--oop: another pyrec_oop/)
 
@@ -25,6 +25,8 @@ import json
 import re
 import sys
 from pathlib import Path
+
+from module_paths import OopDir  # a family's module, pyrec_oop/<family>/default.py
 
 # The family modules, in the design pages' order, with their family and default class (if any).
 MODULES = [
@@ -91,7 +93,7 @@ def main() -> None:
     # Step 2: Each family module's table.
     families, out = {}, []
     for stem, family, cls in MODULES:
-        names = family_names(args.oop / f"{stem}.py")
+        names = family_names(OopDir(args.oop) / f"{stem}.py")
         families[stem] = {"family": family, "class": cls, "names": names}
         title = f"`{cls}` (`pyrec_oop/{stem}.py`)" if cls else f"`pyrec_oop/{stem}.py`"
         out += [f"## {title}", "", "| Descriptive name | YREC name |", "| --- | --- |"]

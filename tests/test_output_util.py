@@ -44,8 +44,12 @@ import pytest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 
-from pyrec import calcad, envint, htimer, main, parmin, putmodel2, putstore, readcoeos06, starin, stitch, wrtmod  # noqa: E402
-from pyrec import wrtout  # noqa: E402
+from pyrec_oop.io import calcad, parmin, putmodel2, putstore, starin, stitch, wrtmod  # noqa: E402
+from pyrec_oop.atmosphere import envint  # noqa: E402
+from pyrec_oop.timestep import htimer  # noqa: E402
+from pyrec_oop.control import main  # noqa: E402
+from pyrec_oop.eos import readcoeos06  # noqa: E402
+from pyrec_oop.io import wrtout  # noqa: E402
 
 SEED = 20261115
 N_RANDOM = 4000
@@ -218,7 +222,7 @@ def test_format60_kernel():
     F12.9, 1PE24.16, and 0PE16.8, on random values, zeros of both signs, exact ties (dyadic values and odd halves of
     the last digit), and the values beside each power of ten; it declines (False, None) only what they write
     differently or it does not cover. Whole tables too, against FORMAT_60 row by row."""
-    from pyrec import accel
+    from pyrec_oop import accel
     if not accel.USE_NUMBA:
         pytest.skip("the kernel needs Numba")
     rng = np.random.default_rng(20261202)
@@ -293,7 +297,7 @@ def test_format60_kernel():
 def test_list_real():
     """iounits_mod.list_real against gfortran 13.2's list-directed WRITE of REAL(8) values (`write(*,*) 'X', v`),
     recorded on OSC's Cardinal cluster (Nov 20, 2026); 200,000 random values also matched there."""
-    from pyrec.iounits_mod import list_real
+    from pyrec_oop.io.iounits_mod import list_real
     cases = [(10.862256063373710, '   10.862256063373710     '), (-10395705.381181145, '  -10395705.381181145     '),
              (0.0, '   0.0000000000000000     '), (-1.0, '  -1.0000000000000000     '),
              (0.1, '  0.10000000000000001     '), (0.099999, '   9.9999000000000005E-002'),

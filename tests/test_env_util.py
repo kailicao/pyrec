@@ -20,7 +20,7 @@ import numpy as np
 
 import test_envelope as te
 import record_calls as rc
-from pyrec import accel
+from pyrec_oop import accel
 
 NGRID = 601          # log T points of the fast-path grid
 TL_RANGE = (3.0, 9.5)  # log T (K) of the grid, past both ends of the opacity tables
@@ -38,7 +38,8 @@ def _set_from(name, i=0):
 
 def check_opac_ok():
     """{(log T, Z, table read): (kernel's answer, fast_path's)} where they differ."""
-    from pyrec import condopacp, getopac, qenv
+    from pyrec_oop.opacity import condopacp, getopac
+    from pyrec_oop.atmosphere import qenv
     d = _set_from("qenv")
     x, z = float(d["in__x"]), float(d["in__z"])
     bad = {}
@@ -60,7 +61,7 @@ def check_opac_ok():
 def check_eqstat_k():
     """[(call, what differs)] between eqstat._eqstat_k and eqstat.eqstat on the first NCALLS recorded qenv calls
     (each from its recorded state, eqsaha's SAVE'd guess the same for both)."""
-    from pyrec import eqsaha, eqstat
+    from pyrec_oop.eos import eqsaha, eqstat
     bad = []
     te.reset_state()
     for i in range(min(NCALLS, len(te.dumps_of("qenv")))):
@@ -94,7 +95,7 @@ def check_eqstat_k():
 
 def check_hra_nb():
     """The optical depths where hra._hra_nb and the Fortran HRA differ."""
-    from pyrec import hra
+    from pyrec_oop.atmosphere import hra
     ext = te.ext_of("hra")
     return [float(t) for t in TAUS if hra._hra_nb(float(t)) != float(ext.hra(float(t))[0])]      # f2py: (HRA, TAU)
 
@@ -129,8 +130,8 @@ def _util_tests():
     import shutil
     import pytest
     import test_opacity_util as tu
-    from pyrec import surfbc as surfbc_m
-    from pyrec import tpgrad as tpgrad_m
+    from pyrec_oop.atmosphere import surfbc as surfbc_m
+    from pyrec_oop.convection import tpgrad as tpgrad_m
 
     needs = pytest.mark.skipif(shutil.which("gfortran") is None, reason="gfortran not found")
     tpgrad_head = (11, 75)  # tpgrad.f: USE PUALPHA_MOD ... SAVE.

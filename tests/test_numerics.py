@@ -11,12 +11,15 @@ import dataclasses
 import numpy as np
 import pytest
 
-from pyrec import findsh as findsh_mod
-from pyrec import main as pm
-from pyrec import nmlpar_mod as nml
-from pyrec import runloop_mod as rl_
-from pyrec import sound_mod
-from pyrec_oop import bridge, model, numerics, rezoner, solver, timestep
+from pyrec_oop.rezoner import findsh as findsh_mod
+from pyrec_oop.control import main as pm
+from pyrec_oop.io import nmlpar_mod as nml
+from pyrec_oop.control import runloop_mod as rl_
+from pyrec_oop.io import sound_mod
+from pyrec_oop import bridge, model, numerics
+from pyrec_oop.rezoner import default as rezoner
+from pyrec_oop.solver import default as solver
+from pyrec_oop.timestep import default as timestep
 from pyrec_oop.config import Config
 from pyrec_oop.model import Model, Outcome, yrec_stops
 from pyrec_oop.state import State
@@ -82,14 +85,15 @@ def test_bridge_view_shares_and_copy_does_not():
     v = bridge.view(s)
     c = bridge.view(s, copy=True)
     assert v.log_mass is s.hs and v.composition is s.hcomp
-    from pyrec import oldmod_mod
+    from pyrec_oop.solver import oldmod_mod
     assert v.old_log_pressure is oldmod_mod.hpo
     assert c.log_mass is not s.hs and c.log_mass.tobytes() == s.hs.tobytes()
     assert c.equals(v)
 
 
 def test_bridge_round_trip_keeps_bits_and_types():
-    from pyrec import comp_mod, entrop_mod
+    from pyrec_oop.convection import comp_mod
+    from pyrec_oop.timestep import entrop_mod
     s = random_pyrec_state()
     saved = (comp_mod.senv, entrop_mod.htt0.copy())
     try:

@@ -16,11 +16,11 @@ import math
 
 import numpy as np
 
-from pyrec import accel
-from pyrec import constants_mod
-from pyrec import temp_mod
-from pyrec.intrp2 import _intrp2_nb, intrp2
-from pyrec.viscos import viscos
+from pyrec_oop import accel
+from pyrec_oop.io import constants_mod
+from pyrec_oop.rotation import temp_mod
+from pyrec_oop.utilities.intrp2 import _intrp2_nb, intrp2
+from pyrec_oop.rotation.viscos import viscos
 
 # The module's names -> YREC's (physic.f), for the glossary.
 NAMES = {"log_mass": "HS", "log_pressure": "HP", "log_density": "HD", "mean_gravity": "HG", "convective": "LC",

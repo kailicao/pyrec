@@ -1,6 +1,6 @@
 """Profiles: the physics families evaluated on a State's shells, in place of YREC's PHYSIC (physic is dropped in the
 OOP version; Nov 18, 2026). Called where STARIN, HPOINT, and GETW called physic (through
-pyrec/families.py's `profiles`). Bit for bit with pyrec's physic: the same calls in the same order, with the EOS,
+pyrec_oop/families.py's `profiles`). Bit for bit with pyrec's physic: the same calls in the same order, with the EOS,
 opacity, and convection reached through the installed families' `plain` code, then the mean molecular weight
 (`composition`) and the shear-stability limit with the diffusivity and viscosity (`shear`).
 
@@ -42,7 +42,8 @@ def pyrec_out() -> SimpleNamespace:
     """pyrec's arrays that physic filled, as `profiles`' `out`: `gradients` (SDEL, rows 1-3: nabla_rad, nabla,
     nabla_ad), `kappa` (SO), `convective_velocity` (SVEL), `cp` (CP), `dlnrho_dlnt` (SQDT). The diffusivity and
     viscosity (VISCOS) read SO and CP from these."""
-    from pyrec import scrtch_mod, temp_mod
+    from pyrec_oop.solver import scrtch_mod
+    from pyrec_oop.rotation import temp_mod
     return SimpleNamespace(gradients=scrtch_mod.sdel, kappa=scrtch_mod.so, convective_velocity=scrtch_mod.svel,
                            cp=temp_mod.cp, dlnrho_dlnt=temp_mod.sqdt)
 
@@ -68,7 +69,7 @@ def profiles(state, physics, out: SimpleNamespace | None = None) -> None:
         arrays by default, which pyrec's VISCOS and its other readers use).
 
     """
-    from pyrec import comp2_mod, comp_mod, dpmix_mod
+    from pyrec_oop.convection import comp2_mod, comp_mod, dpmix_mod
     o = pyrec_out() if out is None else out
     s = state
     m = s.n_shells
@@ -77,10 +78,10 @@ def profiles(state, physics, out: SimpleNamespace | None = None) -> None:
     fxion = _saved.ionization
 
     # Step 1: the EOS, the opacity, and the gradients at every shell (physic.f lines 81-142): with Numba and the
-    # installed families, through pyrec.physic's chain (Nov 20, 2026), which leaves to _shell, from the stage where it
-    # stopped, the shells its kernels do not cover; else shell by shell in _shell.
+    # installed families, through pyrec_oop.solver.physic's chain (Nov 20, 2026), which leaves to _shell, from the stage
+    # where it stopped, the shells its kernels do not cover; else shell by shell in _shell.
     if _chain_ok(physics):
-        from pyrec import physic as _physic
+        from pyrec_oop.solver import physic as _physic
         im = 1
         while im <= m:
             stage, im, _saved.saha_iterations = _physic.chain(
@@ -109,11 +110,13 @@ def profiles(state, physics, out: SimpleNamespace | None = None) -> None:
 
 def _shell(s, o: SimpleNamespace, physics, im: int, stage: int = 1, buf: np.ndarray | None = None) -> None:
     """Step 1 of profiles at shell im (physic.f lines 81-142), the plain code: the Debye-Hueckel composition, the EOS,
-    the opacity, and the gradients; from `stage` on when pyrec.physic's chain did the first part (2: the EOS, with a
+    the opacity, and the gradients; from `stage` on when solver.physic's chain did the first part (2: the EOS, with a
     message or a status to handle here; 3: the EOS, and the opacity's kernel stopped; 4: the EOS and the opacity, and
     TPGRAD's kernel sent the shell to the plain code), the chain's results in buf."""
-    from pyrec import accel, debhu_mod, nmlpar_mod
-    from pyrec import eqstat as eqstat_mod
+    from pyrec_oop import accel
+    from pyrec_oop.eos import debhu_mod
+    from pyrec_oop.io import nmlpar_mod
+    from pyrec_oop.eos import eqstat as eqstat_mod
     hcomp = s.composition
     sdel = o.gradients
     fxion = _saved.ionization
@@ -175,8 +178,8 @@ def _shell(s, o: SimpleNamespace, physics, im: int, stage: int = 1, buf: np.ndar
 
 
 def _chain_ok(physics) -> bool:
-    """Whether step 1 runs through pyrec.physic's chain: Numba, the families passed being the installed ones (whose
+    """Whether step 1 runs through solver.physic's chain: Numba, the families passed being the installed ones (whose
     kernels the chain calls), and their `serves` (families.chains_serve, as coefft's kernel_ok)."""
-    from pyrec import accel, families
+    from pyrec_oop import accel, families
     return bool(accel.USE_NUMBA and physics.eos is families.eos() and physics.opacity is families.opacity()
                 and physics.convection is families.convection() and families.chains_serve())

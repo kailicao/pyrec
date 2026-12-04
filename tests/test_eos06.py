@@ -42,7 +42,8 @@ sys.path.insert(0, os.path.join(PYREC, "scripts"))
 
 import record_calls as rc  # noqa: E402
 from conftest import PLAIN, quick_subset  # noqa: E402  (the quick tier: PYREC_QUICK=1)
-from pyrec import accel  # noqa: E402
+from pyrec_oop import accel  # noqa: E402
+from pyrec_oop import layout  # noqa: E402
 
 # Each routine: its source file, and what pyrec's function returns, in order ('result': a FUNCTION's value; 'alt':
 # the alternate return; the other names are scalar arguments the routine sets).
@@ -102,7 +103,7 @@ def tables():
 
 def set_module(mod, var, val):
     """A module variable of pyrec set from a recorded (unpadded) value, an array in place where it can be."""
-    m = importlib.import_module(f"pyrec.{mod}")
+    m = layout.module(mod)
     if np.ndim(val) == 0:
         setattr(m, var, val.item() if hasattr(val, "item") else val)
         return
@@ -116,7 +117,7 @@ def set_module(mod, var, val):
 
 def get_module(key):
     mod, var = key.split(".")
-    return rc.unpad(getattr(importlib.import_module(f"pyrec.{mod}"), var))
+    return rc.unpad(getattr(layout.module(mod), var))
 
 
 _base_set = set()
@@ -137,7 +138,7 @@ def run_pyrec(name, d, use_numba):
     """Call pyrec's routine on dump d; {name: value} of everything it gave, unpadded."""
     file, returns = ROUTINES[name]
     args, kind, alt = arg_names(name)
-    fun = getattr(importlib.import_module(f"pyrec.{file}"), name)
+    fun = getattr(layout.module(file), name)
     accel.USE_NUMBA = use_numba
     vals = [d[f"in__{a}"] for a in args]
     pargs = [rc.pad(v.copy()) if np.ndim(v) else v.item() for v in vals]
@@ -266,8 +267,8 @@ def replay_seteos06(use_numba=False, f2py=False):
         got = {k[4:]: np.array(getattr(getattr(ext, k[4:].split(".")[0]), k[4:].split(".")[1]))
                for k in d if k.startswith("in__") and "." in k}
     else:
-        from pyrec import iounits_mod
-        from pyrec.esac06 import seteos06
+        from pyrec_oop.io import iounits_mod
+        from pyrec_oop.eos.esac06 import seteos06
         set_state(d, base=False)
         iounits_mod.iopale = iopale
         iounits_mod.open(iopale, EOSFILE, status="OLD")
@@ -280,7 +281,7 @@ def replay_quadeos06(use_numba=False, f2py=False):
     """quadeos06 keeps its abscissa factors between calls (SAVE): its calls, recorded inside t6rinteos06's, are
     replayed in order, each window starting with a call that fills the cache (ic = 0). The Numba version is the
     kernel the other kernels call, given the cache as arrays."""
-    from pyrec import quadeos06 as qm
+    from pyrec_oop.eos import quadeos06 as qm
     worst = {}
     files = quick_subset(dumps_of("quadeos06"), prefix=True)       # windows in order, from the first
     if f2py:
@@ -317,8 +318,8 @@ def chained_failure(name, side):
     alternate return at label 65: the module scalars must then keep what the Fortran leaves (the second call's
     indices, the first call's esact). The module scalars start at a sentinel (-7). Returns {name: value}, or None
     if no recorded call has the two densities' stencils apart."""
-    from pyrec import aeos06_mod
-    from pyrec import rhoofp06 as rmod
+    from pyrec_oop.eos import aeos06_mod
+    from pyrec_oop.eos import rhoofp06 as rmod
     for f in dumps_of(name)[1:40]:
         d = load(f)
         set_state(d)
@@ -423,7 +424,7 @@ try:
     @pytest.mark.parametrize("use_numba", paths)
     def test_nan_control(use_numba):
         """The control: a NaN put into the tables must make the replay of esac06 fail."""
-        from pyrec import aeos06_mod
+        from pyrec_oop.eos import aeos06_mod
         keep = aeos06_mod.xz
         real = set_state
 
@@ -466,7 +467,7 @@ def coverage(names):
 
     def tracer(frame, event, arg):
         f = frame.f_code.co_filename
-        if "/pyrec/pyrec/" in f:
+        if "/pyrec_oop/" in f:  # the routines' modules, in pyrec_oop's folders
             hit.setdefault(f, set()).add(frame.f_lineno)
             return tracer
         return None
@@ -478,7 +479,7 @@ def coverage(names):
         sys.settrace(None)
     for n in names:
         file = ROUTINES[n][0]
-        mod = importlib.import_module(f"pyrec.{file}")
+        mod = layout.module(file)
         fun = getattr(mod, n)
         src, start = inspect.getsourcelines(fun)
         path = inspect.getsourcefile(fun)
@@ -590,10 +591,11 @@ def bench_fortran(kind, rows, comp, nrep):
 
 def bench_python(kind, rows, comp, d, use_numba, nrep):
     import time
-    from pyrec import comp_mod, constants_mod
-    from pyrec.eqbound06 import eqbound06
-    from pyrec.esac06 import esac06
-    from pyrec.oeqos06 import oeqos06
+    from pyrec_oop.convection import comp_mod
+    from pyrec_oop.io import constants_mod
+    from pyrec_oop.eos.eqbound06 import eqbound06
+    from pyrec_oop.eos.esac06 import esac06
+    from pyrec_oop.eos.oeqos06 import oeqos06
     set_state(d)
     constants_mod.cgas, comp_mod.xenv, comp_mod.zenv, comp_mod.amuenv = comp
     accel.USE_NUMBA = use_numba

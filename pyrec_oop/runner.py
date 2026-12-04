@@ -1,8 +1,8 @@
 """A run from a configuration: pyrec's main with the settings from YAML, returning the Model and its history.
 
-`run(config)` runs one case as `python -m pyrec.main NML1 NML2` does, with the settings taken from the
+`run(config)` runs one case as `python -m pyrec_oop.control.main NML1 NML2` does, with the settings taken from the
 configuration (a YAML file, a dict, or a Config) instead of the namelist files: they are stored where the
-namelist reader would store them (`pyrec.parmin.settings`, `parmin.apply_settings`), and the rest of the run
+namelist reader would store them (`pyrec_oop.io.parmin.settings`, `parmin.apply_settings`), and the rest of the run
 (PARMIN's derived values and checks, the tables, the kind cards, the steps, YREC's output files) is the same
 code. The paths to YREC's inputs, starting models, and output come from the arguments, the configuration's
 `paths`, or the environment (YREC_INPUT, YREC_START, YREC_OUTPUT), in that order.
@@ -58,7 +58,7 @@ def ran() -> bool:
     """Whether this process has started a run (pyrec's main, from here or directly): pyrec's modules then hold
     its state, so a later run goes to a new process."""
 
-    main_module = sys.modules.get('pyrec.main')
+    main_module = sys.modules.get('pyrec_oop.control.main')
     return bool(getattr(main_module, 'started', False))
 
 
@@ -92,7 +92,7 @@ def _is_file_member(name: str) -> bool:
 
 
 def _where(name: str) -> tuple[str, str] | None:
-    from pyrec import parmin
+    from pyrec_oop.io import parmin
     return next(((w, n) for w, n in parmin._CONTROL + parmin._PHYSICS if n == name), None)
 
 
@@ -112,7 +112,7 @@ def _relative(value: str) -> bool:
 
 def _absolute_names(values: list, cwd: str) -> list:
     """The settings with each relative file name taken relative to `cwd`, the folder the run was called from, as a
-    run from the namelists (python -m pyrec.main) takes it; the run itself works in the output folder."""
+    run from the namelists (python -m pyrec_oop.control.main) takes it; the run itself works in the output folder."""
 
     return [(where, name, os.path.join(cwd, value.strip()) if isinstance(value, str) and _is_file_member(name)
              and _relative(value) else value) for where, name, value in values]
@@ -226,7 +226,8 @@ def _run_here(config: Config, values: list, folders: dict[str, str], screen) -> 
     The process's state (the working folder, YREC_INPUT/START/OUTPUT, parmin.settings, the driver's
     configuration) is changed only inside try/finally, so that it is restored whatever happens."""
 
-    from pyrec import families, iounits_mod, parmin
+    from pyrec_oop import families
+    from pyrec_oop.io import iounits_mod, parmin
     from pyrec_oop import driver
     cfg.defaults()                       # the defaults, before the run changes the modules
     label = config.source or '(configuration)'
@@ -244,7 +245,7 @@ def _run_here(config: Config, values: list, folders: dict[str, str], screen) -> 
             parmin.settings = (label, values)
             driver.RUN_CONFIG = config          # the running Model's configuration (run.retry_failed_step)
             try:
-                from pyrec.main import main as pyrec_main
+                from pyrec_oop.control.main import main as pyrec_main
                 pyrec_main()
             except SystemExit as stop:      # YREC's STOP
                 code = stop.code if isinstance(stop.code, int) else (0 if stop.code is None else 1)
@@ -339,11 +340,11 @@ def run(config: str | Path | dict | Config, output: str | Path | None = None, *,
 
     Notes
     -----
-    The settings are checked before the run (`config.checked_values`): a value of the wrong type or shape is
-    refused with an error naming its key. A relative file name in the configuration (ftrack: 'case.track') is
-    taken relative to the folder `run` is called from, as python -m pyrec.main takes it from the namelists; the
-    run itself works in the output folder (where YREC's unnamed files, such as Csound.dat, go). A relative folder
-    under `paths` in a YAML file is relative to that file's folder. A Grid (one Model per point, each run in
+    The settings are checked before the run (`config.checked_values`): a value of the wrong type or shape is refused
+    with an error naming its key. A relative file name in the configuration (ftrack: 'case.track') is taken
+    relative to the folder `run` is called from, as `python -m pyrec_oop.control.main` takes it from the namelists; the
+    run itself works in the output folder (where YREC's unnamed files, such as Csound.dat, go). A relative folder under
+    `paths` in a YAML file is relative to that file's folder. A Grid (one Model per point, each run in
         `output`/point_NNN) when some setting is a list (Config.axes).
 
     """
@@ -389,7 +390,7 @@ def run(config: str | Path | dict | Config, output: str | Path | None = None, *,
 
 
 def main(argv: list[str] | None = None) -> None:
-    """python -m pyrec_oop.runner CONFIG.yaml: one case, the screen on standard output, as pyrec.main's."""
+    """python -m pyrec_oop.runner CONFIG.yaml: one case, the screen on standard output, as pyrec_oop.control.main's."""
 
     parser = argparse.ArgumentParser(prog='python -m pyrec_oop.runner', description=main.__doc__)
     parser.add_argument('config', help='the YAML configuration')

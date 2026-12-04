@@ -52,17 +52,17 @@ BUILD = os.environ.get("BUILD", os.path.join(PROJ, "build"))
 UNIT = os.path.join(BUILD, "test-cwd", "unit-eos")  # Compiled snippets, keyed by their source's hash.
 sys.path.insert(0, PYREC)
 
-from pyrec import aeos06_mod  # noqa: E402
-from pyrec import eqbound06 as eqbound06_m  # noqa: E402
-from pyrec import eqrelv as eqrelv_m  # noqa: E402
-from pyrec import eqsaha as eqsaha_m  # noqa: E402
-from pyrec import eqstat2 as eqstat2_m  # noqa: E402
-from pyrec import esac06 as esac06_m  # noqa: E402
-from pyrec import mu as mu_m  # noqa: E402
-from pyrec import oeqos06 as oeqos06_m  # noqa: E402
-from pyrec import radsub06 as radsub06_m  # noqa: E402
-from pyrec import rhoofp06 as rhoofp06_m  # noqa: E402
-from pyrec import setscv as setscv_m  # noqa: E402
+from pyrec_oop.eos import aeos06_mod  # noqa: E402
+from pyrec_oop.eos import eqbound06 as eqbound06_m  # noqa: E402
+from pyrec_oop.eos import eqrelv as eqrelv_m  # noqa: E402
+from pyrec_oop.eos import eqsaha as eqsaha_m  # noqa: E402
+from pyrec_oop.eos import eqstat2 as eqstat2_m  # noqa: E402
+from pyrec_oop.eos import esac06 as esac06_m  # noqa: E402
+from pyrec_oop.eos import mu as mu_m  # noqa: E402
+from pyrec_oop.eos import oeqos06 as oeqos06_m  # noqa: E402
+from pyrec_oop.eos import radsub06 as radsub06_m  # noqa: E402
+from pyrec_oop.eos import rhoofp06 as rhoofp06_m  # noqa: E402
+from pyrec_oop.eos import setscv as setscv_m  # noqa: E402
 
 FFLAGS = ["-ffixed-line-length-132", "-O3", "-w"]  # yrec/src/Makefile's release flags (warnings off).
 MODULES = ["aeos06_mod", "eeeos06_mod", "eos06misc_mod", "iounits_mod", "constants_mod", "comp_mod",

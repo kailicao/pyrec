@@ -2,7 +2,7 @@
 
 These are stage families: the step calls each by stage, on the State, and none is called point by point inside a
 compiled chain (the solver's own chain, coefft's loop, calls the physics families' kernels). Each base class fixes
-the interface; the defaults, YREC's (pyrec_oop.solver, .timestep, .rezoner), wrap pyrec's routines unchanged.
+the interface; the defaults, YREC's (pyrec_oop.solver.default, .timestep, .rezoner), wrap pyrec's routines unchanged.
 
 Renamed (Nov 18, 2026: the base class is the family's name plus Base, the default the plain name):
 StructureSolver -> SolverBase (default Solver), TimeStep -> TimestepBase (default Timestep), Rezoner (the base)
@@ -204,9 +204,9 @@ class Numerics:
     def yrec(cls) -> Numerics:
         """YREC's numerics: the defaults Solver, Timestep, Rezoner (they import pyrec)."""
 
-        from pyrec_oop.rezoner import Rezoner
-        from pyrec_oop.solver import Solver
-        from pyrec_oop.timestep import Timestep
+        from pyrec_oop.rezoner.default import Rezoner
+        from pyrec_oop.solver.default import Solver
+        from pyrec_oop.timestep.default import Timestep
         return cls(solver=Solver(), timestep=Timestep(), rezoner=Rezoner())
 
     def families(self) -> dict[str, Family]:

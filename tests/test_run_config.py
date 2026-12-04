@@ -1,4 +1,5 @@
-"""The entry point pyrec.run(config): a case from YAML (pyrec_oop/runner.py, pyrec_oop/config.py, parmin's settings).
+"""The entry point pyrec_oop.run(config): a case from YAML (pyrec_oop/runner.py, pyrec_oop/config.py, parmin's
+settings).
 
 Quick tests (a few seconds; the run test about 20 s on a warm Numba cache, 2-3 min into an empty one):
 
@@ -10,9 +11,9 @@ Quick tests (a few seconds; the run test about 20 s on a warm Numba cache, 2-3 m
 - History's columns and their NPZ round trip;
 - the review's fixes (Nov 20, 2026): the values' types and shapes checked; the private start tree the runner's
   own, and what the run writes there kept; the process's state restored after a failure; relative file names; the
-  configuration's NumPy values; the run's configuration reaching the running Model; a run made by pyrec.main
+  configuration's NumPy values; the run's configuration reaching the running Model; a run made by pyrec_oop.control.main
   itself; the `paths` group (most with pyrec's main replaced by a stand-in, so that they take no time);
-- a run's start-up: the ZAMS sample case cut to three models, run in a new process through pyrec.run, returns a
+- a run's start-up: the ZAMS sample case cut to three models, run in a new process through pyrec_oop.run, returns a
   Model with three rows of history and writes YREC's track file with them.
 
     YREC=<the clone> python -m pytest tests/test_run_config.py     # from a working folder under build/
@@ -55,7 +56,7 @@ def _equal(a, b):
 @pytest.mark.skipif(not ZAMS.with_suffix('.nml1').exists(), reason='YREC clone not found (set YREC)')
 @pytest.mark.parametrize('nml1', CASES, ids=[p.stem for p in CASES])
 def test_yaml_sets_what_the_namelists_set(nml1, tmp_path):
-    from pyrec import parmin
+    from pyrec_oop.io import parmin
     nml2 = nml1.with_suffix('.nml2')
     # The namelists, read as a run reads them.
     by_namelist = _snapshot()
@@ -85,7 +86,7 @@ def test_unknown_settings_are_refused():
 
 
 def test_apply_settings_types_and_vectors():
-    from pyrec import parmin
+    from pyrec_oop.io import parmin
     owners = _snapshot()
     parmin.apply_settings([('nml', 'niter2', 20.0), ('nml', 'cmixla', [1.8, 2]), ('loc', 'descrip', ['a']),
                            ('nml', 'htoler', [[1e-5]]), ('nml', 'lrot', True)], owners)
@@ -123,11 +124,11 @@ def test_history_columns_and_npz(tmp_path):
 
 @pytest.mark.skipif(not ZAMS.with_suffix('.nml1').exists(), reason='YREC clone not found (set YREC)')
 def test_run_starts_from_yaml(tmp_path):
-    import pyrec
+    import pyrec_oop
     settings = cfg.from_namelists(ZAMS.with_suffix('.nml1'), ZAMS.with_suffix('.nml2'), changed_only=True)
     settings['run']['models_per_kind_card'] = [2, 1]          # the rescaling, then one evolved model
     settings['unmapped']['lstore'] = False
-    model = pyrec.run(settings, tmp_path / 'run', yrec_input=YREC / 'input', yrec_start=YREC / 'startmodels',
+    model = pyrec_oop.run(settings, tmp_path / 'run', yrec_input=YREC / 'input', yrec_start=YREC / 'startmodels',
                       process='child')
     assert len(model.history) == 3
     assert list(model.history['kind_card']) == [1, 1, 2]
@@ -146,7 +147,7 @@ def test_run_starts_from_yaml(tmp_path):
 
 
 def test_values_checked_against_the_members_types():
-    from pyrec import parmin
+    from pyrec_oop.io import parmin
     owners = _snapshot()
     parmin.apply_settings([('nml', 'lrot', 'T'), ('nml', 'lmdot', '.true.'), ('nml', 'ldify', 'F'),
                            ('nml', 'lsemic', '.false.'), ('nml', 'dmdt0', '1d-12'), ('nml', 'wmax', '1e-5'),
@@ -176,8 +177,9 @@ def test_values_checked_against_the_members_types():
 def stand_in(monkeypatch):
     """pyrec's main replaced by a stand-in that records the process's state and may write a file or fail."""
 
-    import pyrec.main
-    from pyrec import families, parmin
+    import pyrec_oop.control.main
+    from pyrec_oop import families
+    from pyrec_oop.io import parmin
     from pyrec_oop import driver
     seen, act = {}, {}
 
@@ -190,8 +192,8 @@ def stand_in(monkeypatch):
         if 'fail' in act:
             raise act['fail']
 
-    monkeypatch.setattr(pyrec.main, 'main', fake_main)
-    monkeypatch.setattr(pyrec.main, 'started', False)
+    monkeypatch.setattr(pyrec_oop.control.main, 'main', fake_main)
+    monkeypatch.setattr(pyrec_oop.control.main, 'started', False)
     monkeypatch.setattr(families, 'driver', lambda: SimpleNamespace(model=SimpleNamespace()))
     return seen, act
 
@@ -206,14 +208,14 @@ def _start(tmp_path):
 
 
 def test_private_start_tree_is_the_runners_own(tmp_path, stand_in):
-    import pyrec
+    import pyrec_oop
     seen, act = stand_in
     start, out = _start(tmp_path), tmp_path / 'out'
     (out / 'start').mkdir(parents=True)
     (out / 'start' / 'keep.txt').write_text('the user\'s')
     settings = {'unmapped': {'flast': '{YREC_START}/tams/m.last', 'ffirst': '{YREC_START}/dbl/m.first'}}
     act['write'] = 'tams/m.last'
-    model = pyrec.run(settings, out, yrec_input=tmp_path, yrec_start=start, screen=None, process='here')
+    model = pyrec_oop.run(settings, out, yrec_input=tmp_path, yrec_start=start, screen=None, process='here')
     assert (out / 'start' / 'keep.txt').read_text() == 'the user\'s'           # a folder of the user's: untouched
     assert seen['env']['YREC_START'] == str(out / 'pyrec_start_tree') and not (out / 'pyrec_start_tree').exists()
     assert (start / 'tams' / 'm.last').read_text() == 'the shared copy'       # the shared models: not written
@@ -223,21 +225,21 @@ def test_private_start_tree_is_the_runners_own(tmp_path, stand_in):
     # A folder of the tree's name that the runner did not make is refused, and left as it is.
     (out / 'pyrec_start_tree').mkdir()
     with pytest.raises(FileExistsError):
-        pyrec.run(settings, out, yrec_input=tmp_path, yrec_start=start, screen=None, process='here')
+        pyrec_oop.run(settings, out, yrec_input=tmp_path, yrec_start=start, screen=None, process='here')
     assert (out / 'pyrec_start_tree').is_dir()
     # The starting models inside the output folder, or the output folder inside them: refused.
     with pytest.raises(ValueError, match='overlap'):
-        pyrec.run(settings, start, yrec_input=tmp_path, yrec_start=start, screen=None, process='here')
+        pyrec_oop.run(settings, start, yrec_input=tmp_path, yrec_start=start, screen=None, process='here')
     with pytest.raises(ValueError, match='overlap'):
-        pyrec.run(settings, tmp_path, yrec_input=tmp_path, yrec_start=tmp_path / 'pyrec_start_tree',
+        pyrec_oop.run(settings, tmp_path, yrec_input=tmp_path, yrec_start=tmp_path / 'pyrec_start_tree',
                   screen=None, process='here')
     assert (start / 'dbl' / 'm.first').exists()
 
 
 def test_process_state_restored_after_a_failure(tmp_path, stand_in):
-    import pyrec
-    import pyrec.main
-    from pyrec import parmin
+    import pyrec_oop
+    import pyrec_oop.control.main
+    from pyrec_oop.io import parmin
     from pyrec_oop import driver, runner
     seen, act = stand_in
     start, out = _start(tmp_path), tmp_path / 'out'
@@ -249,28 +251,28 @@ def test_process_state_restored_after_a_failure(tmp_path, stand_in):
         assert not (out / 'pyrec_start_tree').exists()
 
     with pytest.raises(FileNotFoundError):         # the screen's folder does not exist
-        pyrec.run({}, out, yrec_input=tmp_path, yrec_start=start, screen='logs/screen.txt', process='here')
+        pyrec_oop.run({}, out, yrec_input=tmp_path, yrec_start=start, screen='logs/screen.txt', process='here')
     unchanged()
     act['fail'] = ZeroDivisionError('inside the run')
     with pytest.raises(ZeroDivisionError):
-        pyrec.run({}, out, yrec_input=tmp_path, yrec_start=start, screen=None, process='here')
+        pyrec_oop.run({}, out, yrec_input=tmp_path, yrec_start=start, screen=None, process='here')
     unchanged()
     with pytest.raises(ValueError, match='lrot'):  # a wrong value: refused before anything changes
-        pyrec.run({'unmapped': {'lrot': 'maybe'}}, out, yrec_input=tmp_path, yrec_start=start, process='here')
+        pyrec_oop.run({'unmapped': {'lrot': 'maybe'}}, out, yrec_input=tmp_path, yrec_start=start, process='here')
     unchanged()
 
 
 def test_relative_file_names_and_the_runs_configuration(tmp_path, stand_in, monkeypatch):
-    import pyrec
+    import pyrec_oop
     seen, act = stand_in
     start, out, here = _start(tmp_path), tmp_path / 'out', tmp_path / 'caller'
     here.mkdir()
     monkeypatch.chdir(here)
     config = Config({'run': {'retry_failed_step': True},
                      'unmapped': {'ftrack': 'case.track', 'fshort': '{YREC_OUTPUT}/case.short'}})
-    model = pyrec.run(config, out, yrec_input=tmp_path, yrec_start=start, screen=None, process='here')
+    model = pyrec_oop.run(config, out, yrec_input=tmp_path, yrec_start=start, screen=None, process='here')
     values = {name: value for _, name, value in seen['settings'][1]}
-    assert values['ftrack'] == str(here / 'case.track')                # as python -m pyrec.main takes it
+    assert values['ftrack'] == str(here / 'case.track')                # as python -m pyrec_oop.control.main takes it
     assert values['fshort'] == '{YREC_OUTPUT}/case.short'               # placeholders: as given
     assert seen['cwd'] == str(out.resolve())
     assert model.files['track'] == here / 'case.track' and model.files['short'] == out.resolve() / 'case.short'
@@ -291,10 +293,10 @@ def test_driver_model_takes_the_runs_configuration(monkeypatch):
 
 
 def test_a_run_by_pyrec_main_is_seen(monkeypatch, tmp_path):
-    import pyrec.main
-    from pyrec import npyio
+    import pyrec_oop.control.main
+    from pyrec_oop.io import npyio
     from pyrec_oop import runner
-    monkeypatch.setattr(pyrec.main, 'started', False)
+    monkeypatch.setattr(pyrec_oop.control.main, 'started', False)
     assert not runner.ran()
 
     def stop():
@@ -302,7 +304,7 @@ def test_a_run_by_pyrec_main_is_seen(monkeypatch, tmp_path):
 
     monkeypatch.setattr(npyio, 'io_modes_from_env', stop)
     with pytest.raises(RuntimeError, match='stopped at the start'):
-        pyrec.main.main()                          # a run started directly, not through pyrec.run
+        pyrec_oop.control.main.main()                          # a run started directly, not through pyrec_oop.run
     assert runner.ran()
     with pytest.raises(RuntimeError, match='run a case already'):
         runner.run({}, tmp_path, yrec_input=tmp_path, yrec_start=tmp_path, process='here')

@@ -70,7 +70,7 @@ def _derived(state: State) -> dict:
     computes it: log R = (log L + log L_sun - log 4 pi - log sigma - 4 log Teff) / 2 - log R_sun), and the
     central (shell 1) and surface (shell m) values."""
 
-    from pyrec import constants_mod as c
+    from pyrec_oop.io import constants_mod as c
     comp = state.composition
     m = min(max(int(state.n_shells), 1), comp.shape[1] - 1)   # a State whose shells are not filled: its last
     log_r = 0.5 * (state.log_luminosity + c.clsunl - c.c4pil - c.csigl - 4.0 * state.log_teff) - c.crsunl

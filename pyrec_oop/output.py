@@ -1,15 +1,15 @@
 """Output: the .store profile (stitch.f's lines and derived profiles), split from its integration
 (`stitch` is split into the atmosphere family's integration and pure output). OOP atmosphere (Nov 18, 2026).
 
-The lines are pyrec's (pyrec.stitch's StitchLines and stitch_lines, formats 62, 63, 64), so that the NPY path records
-the same blocks (npyio's "stitch_lines") and scripts/npz_to_text.py converts them as before. What this module adds
-to them is the profiles derived for output: the local gravity, the envelope's masses, the rotation's shape terms,
+The lines are pyrec's (pyrec_oop.io.stitch's StitchLines and stitch_lines, formats 62, 63, 64), so that the NPY path
+records the same blocks (npyio's "stitch_lines") and scripts/npz_to_text.py converts them as before. What this module
+adds to them is the profiles derived for output: the local gravity, the envelope's masses, the rotation's shape terms,
 and the atmosphere's radii. The envelope and atmosphere are integrated by the installed atmosphere family
 (`envelope_profile`), which fills envstruct_mod's and atmstruct_mod's profiles read here.
 
 Functions
 ---------
-stitch : One model's profile written to the .store unit (pyrec.stitch.stitch's arguments, its lines bit for bit).
+stitch : One model's profile written to the .store unit (pyrec_oop.io.stitch.stitch's arguments, its lines bit for bit).
 
 """
 
@@ -19,19 +19,19 @@ import math
 
 import numpy as np
 
-from pyrec import atmstruct_mod
-from pyrec import constants_mod
-from pyrec import dimensions_mod
-from pyrec import envstruct_mod
-from pyrec import iounits_mod
-from pyrec import libmvec
-from pyrec import nmlpar_mod
-from pyrec import pulse1_mod
-from pyrec import roten_mod
-from pyrec import scrtch_mod
-from pyrec import sound_mod
-from pyrec import temp2_mod
-from pyrec.stitch import StitchLines
+from pyrec_oop.atmosphere import atmstruct_mod
+from pyrec_oop.io import constants_mod
+from pyrec_oop.io import dimensions_mod
+from pyrec_oop.atmosphere import envstruct_mod
+from pyrec_oop.io import iounits_mod
+from pyrec_oop.utilities import libmvec
+from pyrec_oop.io import nmlpar_mod
+from pyrec_oop.io import pulse1_mod
+from pyrec_oop.rotation import roten_mod
+from pyrec_oop.solver import scrtch_mod
+from pyrec_oop.io import sound_mod
+from pyrec_oop.rotation import temp2_mod
+from pyrec_oop.io.stitch import StitchLines
 
 JSON = dimensions_mod.json
 
@@ -48,17 +48,17 @@ def stitch(hcomp: np.ndarray, hr: np.ndarray, hp: np.ndarray, hd: np.ndarray, hs
            hl: np.ndarray, hs1: np.ndarray, omega: np.ndarray, eta2: np.ndarray, hi: np.ndarray, r0: np.ndarray,
            hjm: np.ndarray, fp: np.ndarray, ft: np.ndarray, teffl: float, hstot: float, bl: float, m: int,
            lc: np.ndarray, model: int, cmixl: float) -> None:
-    """Write one model's full profile to the .store unit ISTOR, as pyrec.stitch.stitch (its parameters): the
+    """Write one model's full profile to the .store unit ISTOR, as pyrec_oop.io.stitch.stitch (its parameters): the
     interior shells; with LSTENV, the envelope integrated again by the installed atmosphere family at fixed output
     steps; with LSTATM, the atmosphere.
 
     Translates: stitch.f#STITCH (7be4133), lines 108-133 and 178-227 (the integration, lines 136-176, is
-    pyrec_oop.atmosphere.Atmosphere.envelope_profile).
+    pyrec_oop.atmosphere.default.Atmosphere.envelope_profile).
 
     """
 
     global b
-    from pyrec import families
+    from pyrec_oop import families
     c = constants_mod
     nml = nmlpar_mod
     sc = scrtch_mod

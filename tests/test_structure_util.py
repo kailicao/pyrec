@@ -37,9 +37,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 import test_evolution_util as teu  # noqa: E402
-from pyrec import crrect as crrect_m  # noqa: E402
-from pyrec import engeb as engeb_m  # noqa: E402
-from pyrec import spline as spline_m  # noqa: E402
+from pyrec_oop.solver import crrect as crrect_m  # noqa: E402
+from pyrec_oop.network import engeb as engeb_m  # noqa: E402
+from pyrec_oop.utilities import spline as spline_m  # noqa: E402
 
 UNIT = os.path.join(teu.BUILD, "test-cwd-g3", "unit")  # Compiled snippets, keyed by their source's hash.
 MODULES = teu.MODULES + ["fluxes_mod", "debhu_mod", "ctol_mod", "comp_mod"]  # Group 3's USEs added.
