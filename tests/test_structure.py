@@ -89,7 +89,7 @@ RETURNS = {
     "choose": ["ncase"],
     "search": ["lcn", "fnd"],
     "splintd2": ["y", "klo", "khi"],
-    "coefft": ["latmo", "lderiv", "lmix", "locond", "ksaha"],
+    "coefft": ["latmo", "lderiv", "lmix", "locond", "ksaha", "ieosnan"],
     "crrect": ["lfini", "large", "lnew", "lreset", "lsbc", "ftri", "istore", "bl", "teffl", "latmo", "lderiv", "lmix",
                "locond", "itdone"],
     "engeb": ["epp1", "epp2", "epp3", "ecn", "e3al", "pep", "pet", "sum1", "be7massfraction", "ealpca", "enu"],

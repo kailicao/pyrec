@@ -37,7 +37,8 @@ from pyrec import wrtout
 from pyrec.putmodel2 import putmodel2
 
 # The YREC clone's tables (the project folder's layout: ../yrec beside the repository), or YREC_INPUT.
-YREC_INPUT = Path(os.environ.get("YREC_INPUT", Path(__file__).resolve().parents[2] / "yrec" / "input"))
+YREC_INPUT = Path(os.environ.get("YREC_INPUT",
+                                Path(os.environ.get("YREC", Path(__file__).resolve().parents[2] / "yrec")) / "input"))
 FERMI = YREC_INPUT / "eos/yale/FERMI.TAB"
 OPAL06 = YREC_INPUT / "eos/opal2006/EOSOPAL06Z0.016492"
 EOS_UNIT = 49    # IOPALE in YREC

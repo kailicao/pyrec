@@ -1,4 +1,4 @@
-"""Python version of main.f (YREC 7be4133): YREC's main program, which reads
+"""Python version of main.f (YREC 7be4133 with its pull requests' fixes): YREC's main program, which reads
 the run's settings, sets up the tables, and evolves the starting model of
 each kind card model by model.
 
@@ -8,12 +8,12 @@ State : main()'s locals that a model's step reads or sets: the model, its work a
 
 Functions
 ---------
-step : One pass of the model loop (DO 100): advances the model one step (Fortran lines 608–1129).
+step : One pass of the model loop (DO 100): advances the model one step (Fortran lines 616–1190).
 main : The program: settings and tables, the kind-card loop around step(), the calibrations (the whole file); it
     reads the I/O modes first (npyio: text or binary tables, text or recorded output).
-step_save_comp : The composition at the step's start (Fortran lines 726–733, loops 33 and 32).
-step_first_guess : The structure's first guess: the rates zeroed, or the model extrapolated (Fortran lines 830–859).
-step_store_rates : The structure's rates of change over the step, for the next first guess (Fortran lines 893–900).
+step_save_comp : The composition at the step's start (Fortran lines 776–783, loops 33 and 32).
+step_first_guess : The structure's first guess: the rates zeroed, or the model extrapolated (Fortran lines 880–909).
+step_store_rates : The structure's rates of change over the step, for the next first guess (Fortran lines 943–950).
 _e0p : Fortran's Ew.d edit descriptor without 1P (formats 101–106).
 
 The utilities' kernels are `_<name>_nb`, compiled from the same source (speed step c3, Nov 15, 2026: as plain loops
@@ -79,6 +79,7 @@ from pyrec.setcal import setcal
 from pyrec.setscal import setscal
 from pyrec.setups import setups
 from pyrec.starin import starin
+from pyrec.stepsave import stepsave
 from pyrec.version import setversion
 from pyrec.wrthead import wrthead
 from pyrec.wrtlst import wrtlst
@@ -90,8 +91,8 @@ JSON = dimensions_mod.json
 NEXT = 0       # the next model (label 100)
 END_KIND = 1   # a stop condition met: the kind card is done (GOTO 110)
 RESCALE = 2    # the star of given Teff and L rescaled (CHKSCAL's LPASSR): the next kind card (GOTO 200)
-NSPEC = 11        # the species saved at the step's start (Fortran line 727) ...
-NSPEC_EXCOM = 15  # ... or with LEXCOM (line 728).
+NSPEC = 11        # the species saved at the step's start (Fortran line 777) ...
+NSPEC_EXCOM = 15  # ... or with LEXCOM (line 778).
 
 
 def _shells(dtype: type = float) -> np.ndarray:
@@ -102,6 +103,10 @@ def _shells(dtype: type = float) -> np.ndarray:
 def _array(*shape: int, dtype: type = float):
     """A dataclass field holding a new zero array of this shape (Fortran's dimensions plus one each)."""
     return field(default_factory=lambda: np.zeros(shape, dtype=dtype))
+
+
+# The most retries of a step that fails to converge (the step retry's NCUTMX).
+NCUTMX = 5
 
 
 def _e0p(v: float, w: int, d: int) -> str:
@@ -315,7 +320,7 @@ def step(s: State) -> int:
     (with rotation), light elements, the next time step, the output, and the
     stop conditions.
 
-    Translates: main.f#(file level), lines 608–1129 (7be4133)
+    Translates: main.f#(file level), lines 616–1190 (7be4133 with its pull requests' fixes)
 
     Parameters
     ----------
@@ -374,16 +379,16 @@ def step(s: State) -> int:
             fp, ft, eta2, omega, r0, itdone, hg, hi, hjm, itlvl,
             mxzone, qiw, hkerot, hkeroto, cmixl)
 
-    # Fortran lines 609–612.
+    # Fortran lines 617–620.
     if nml.lrwsh:
         io.rewind(io.ishort)
 
-    # Pulsation output on the last model of the run (Fortran lines 614–616).
+    # Pulsation output on the last model of the run (Fortran lines 622–624).
     if modeln == nml.nmodls[nk] and nk == nml.numrun:
         nml.lpulse = lsavpu
 
     # Pulsation output at chosen ages (AGEOUT), for the steps before
-    # and after each (JVS 02/11) (Fortran lines 625–655).
+    # and after each (JVS 02/11) (Fortran lines 633–663).
     a = acdpth_mod
     if a.lacout:
         a.ladon = True
@@ -410,23 +415,55 @@ def step(s: State) -> int:
                 a.ljlast = True
                 a.ljwrt = True
 
-    # At the final age, pulsation output and sound speed (MHP 10/24) (Fortran lines 662–667).
+    # The end-of-card flags as they are before the step is found to land on ENDAGE: a retried step, at a smaller
+    # time step, no longer lands there (the step retry).
+    lsoundsv = sound_mod.lsound
+    lpulsesv = nml.lpulse
+
+    # At the final age, pulsation output and sound speed (MHP 10/24) (Fortran lines 676–681).
     if (rl_.lendag[nk] and nml.endage[nk] > 0.0
             and abs(nml.endage[nk] - dage * 1.0e9 - ddage) <= 1.0):
         nml.lpulse = lsavpu
         sound_mod.lsound = True
 
-    # Fortran lines 673–677.
+    # Fortran lines 687–691.
     if nml.lpout:
         pol1, pot1, poa1, polen = pdist(
             pol1, pot1, poa1, polen, bl, teffl, modeln, nk, fpatm,
             fpenv, fpmod, dage)
 
+    # The model at the start of the step, kept by STEPSAVE so that a step that fails to converge can be retried from
+    # it (the step retry; Fortran lines 693–703).
+    ncut = 0
+    lage = False  # set at each pass below, and read only after a failed one
+    stepsave(False, hcomp, hd, hg, hi, hjm, hkerot, hkeroto, hl, hp, hpp, hr, hs, hs1, hs2, ht, htt, hhc, omega, qiw,
+             r0, eta2, fp, ft, cfenv, tlumx, tril, trit, ps, ts, rs, estore, v, bl, dage, ddage, delts, delts0, deltsh,
+             ftri, hstot, sjtot, skerot, smass, teffl, vel, senvold, mxzone, mxzon0, mrzone, istore, jcore, jenv, m,
+             model, nzone, nrzone, jxbeg, jxend, jxmid, lc, lnew, lshell, lreset)
+
     # Label 15: the step, from STARIN (after a failure) to the end
     # of the rotation iterations. GOTO 15 is `continue` below.
     while True:
-        # "STARIN called here for timestep cutting": with LARGE
-        # set, STARIN prints RUN STOPPED and stops (Fortran lines 680–697).
+        # "STARIN called here for timestep cutting": a step that fails to converge is retried from the saved model,
+        # with the time step halved at each retry, up to NCUTMX times; only then does STARIN stop the run. A step
+        # that does not age the model (LAGE false) is not retried, since its solve would be the same (the step
+        # retry; before it, STARIN stopped the run at the first failure; Fortran lines 704–729).
+        if large and lage and ncut < NCUTMX:
+            (bl, dage, ddage, delts, delts0, deltsh, ftri, hstot, sjtot, skerot, smass, teffl, vel, senvold, istore,
+             jcore, jenv, m, model, nzone, nrzone, jxbeg, jxend, jxmid, lnew, lshell, lreset) = stepsave(
+                True, hcomp, hd, hg, hi, hjm, hkerot, hkeroto, hl, hp, hpp, hr, hs, hs1, hs2, ht, htt, hhc, omega, qiw,
+                r0, eta2, fp, ft, cfenv, tlumx, tril, trit, ps, ts, rs, estore, v, bl, dage, ddage, delts, delts0,
+                deltsh, ftri, hstot, sjtot, skerot, smass, teffl, vel, senvold, mxzone, mxzon0, mrzone, istore, jcore,
+                jenv, m, model, nzone, nrzone, jxbeg, jxend, jxmid, lc, lnew, lshell, lreset)
+            sound_mod.lsound = lsoundsv
+            nml.lpulse = lpulsesv
+            ncut = ncut + 1
+            delts = delts * 0.5**ncut
+            deltsh = abs(delts)
+            io.write(io.ishort, f" MODEL{io.iw(model + 1, 7)} FAILED TO CONVERGE; RETRY{io.iw(ncut, 2)} WITH TIME STEP"
+                                f"{delts / c.csecyr:12.4E} YR")                    # format 16
+            large = False
+        # With LARGE still set, STARIN prints RUN STOPPED and stops (Fortran lines 730–747).
         if large:
             (bl, dage, ddage, delts, deltsh, ftri, hstot, ikut,
              istore, lnew, m, model, sjtot, skerot,
@@ -447,7 +484,7 @@ def step(s: State) -> int:
         # Age the model, unless the kind card only relaxes a
         # rescaled model (pre-main-sequence models, log Tc < 6.6,
         # still age as a failsafe, unless L_ZERODT_PREMS is set)
-        # (Fortran lines 712–720).
+        # (Fortran lines 762–770).
         # Question (see the page): the 6.6.
         if rl_.iresca[nk] != 2 and model >= 0:
             lage = True
@@ -458,7 +495,7 @@ def step(s: State) -> int:
             lage = False
         lnewfit = False
 
-        # Mass loss, mixing and the age (Fortran lines 721–741).
+        # Mass loss, mixing and the age (Fortran lines 771–791).
         if lage:
             # Mass loss.
             delts, hstot, lnew, smass, senvold, lnewfit = massloss(
@@ -483,7 +520,7 @@ def step(s: State) -> int:
             dage = dage + 1.0e-9 * ddage
 
         # Rezone, except for He-flash runs, which only keep the old
-        # model for PTIME (Fortran lines 763–790).
+        # model for PTIME (Fortran lines 813–840).
         if not nml.lkuthe:
             m, lreset, jcore, jenv, sjtot, skerot = hpoint(
                 m, hstot, hs, hs1, hs2, ht, hp, hr, lc, hl, hd,
@@ -501,12 +538,12 @@ def step(s: State) -> int:
             old.tefflo = teffl
             old.hlsuro = hl[m]
 
-        # Fortran lines 792–796.
+        # Fortran lines 842–846.
         if nml.lrot:
             for i in range(1, m + 1):
                 hkeroto[i] = hkerot[i]
 
-        # Light elements at the start of the step (Fortran lines 799–816).
+        # Light elements at the start of the step (Fortran lines 849–866).
         if nml.lexcom:
             prevcz_mod.rbase0 = 0.0
             jenv0 = jenv
@@ -520,7 +557,7 @@ def step(s: State) -> int:
             lirate88(hcomp, hd, ht, m, 2)
 
         # Flags for CRRECT: LNEW0, a new envelope triangle on the
-        # first iteration; LFINI, converged; LARGE, diverged (Fortran lines 824–829).
+        # first iteration; LFINI, converged; LARGE, diverged (Fortran lines 874–879).
         if nml.lnew0:
             lnew = True
         if not lage:
@@ -530,12 +567,12 @@ def step(s: State) -> int:
         large = False
         lfini = False
 
-        # First guess of the structure (Fortran lines 830–859).
+        # First guess of the structure (Fortran lines 880–909).
         first_guess = _step_first_guess_nb if accel.USE_NUMBA else step_first_guess
         first_guess(m, not (not nml.lnews or delts <= 0.0), delts, htt, hpp, ht, hp, hl, hr, hhc, ent.htt0, ent.hpp0,
                     ent.hll0, ent.hrr0)
 
-        # Level 1: the previous envelope triangle (Fortran lines 864–878).
+        # Level 1: the previous envelope triangle (Fortran lines 914–928).
         niter = nml.niter1
         lsbc = False
         itlvl = 1
@@ -545,7 +582,7 @@ def step(s: State) -> int:
         if large:
             continue                              # go to 15
 
-        # Level 2: check the surface boundary condition (Fortran lines 879–890).
+        # Level 2: check the surface boundary condition (Fortran lines 929–940).
         lsbc = True
         niter = nml.niter2
         itlvl = 2
@@ -555,12 +592,12 @@ def step(s: State) -> int:
         if large:
             continue                              # go to 15
 
-        # Store the rates of change for the next step's guess (Fortran lines 893–900).
+        # Store the rates of change for the next step's guess (Fortran lines 943–950).
         if delts > 0.0:
             store_rates = _step_store_rates_nb if accel.USE_NUMBA else step_store_rates
             store_rates(m, delts, htt, hpp, hl, hr, old.hlo, old.hro, ent.htt0, ent.hpp0, ent.hll0, ent.hrr0)
 
-        # Level 3 (Fortran lines 902–916).
+        # Level 3 (Fortran lines 952–966).
         lsbc = False
         niter = nml.niter3
         itlvl = 3
@@ -573,7 +610,7 @@ def step(s: State) -> int:
             nml.itdif1 = 1
 
         # With rotation, iterate between structure and rotation
-        # ITDIF1 times from the start-of-step j and composition (Fortran lines 922–939).
+        # ITDIF1 times from the start-of-step j and composition (Fortran lines 972–989).
         if nml.itdif1 > 1:
             for i in range(1, m + 1):
                 hjm0[i] = hjm[i]
@@ -589,7 +626,7 @@ def step(s: State) -> int:
             # Level 4: repeats the iteration between mixing and
             # structure (not for models where semiconvection matters,
             # where it oscillates; for high-precision work such as
-            # solar models) (7/91) (Fortran lines 940–964).
+            # solar models) (7/91) (Fortran lines 990–1014).
             # Question (see the page): what level 4 is for; operator splitting.
             niter = nml.niter4
             lsbc = False
@@ -604,11 +641,11 @@ def step(s: State) -> int:
                 break
 
             # Converged: fully mix the convection zones (LIMIX, so that
-            # the correct gradients are used) (G. Somers 6/14) (Fortran lines 975–977).
+            # the correct gradients are used) (G. Somers 6/14) (Fortran lines 1025–1027).
             limix = True  # noqa: F841  (unused in the Fortran too)
             mixcz(hcomp, hs2, lc, m)
 
-            # The total age, for disk locking (MHP 9/94); rotation (Fortran lines 981–1010).
+            # The total age, for disk locking (MHP 9/94); rotation (Fortran lines 1031–1060).
             disk_mod.sage = dage
             if nml.lrot:
                 if itrot > 1:
@@ -635,11 +672,11 @@ def step(s: State) -> int:
             continue                              # go to 15
         break
 
-    # The H-burning shell and convection-zone edges again (Fortran lines 1013–1014).
+    # The H-burning shell and convection-zone edges again (Fortran lines 1063–1064).
     jcore, jenv, jxbeg, jxend, jxmid, lshell = findsh(
         hcomp, hl, lc, m, jcore, jenv, jxbeg, jxend, jxmid, lshell)
 
-    # Light-element burning (with rotational mixing, GETW does it) (Fortran lines 1016–1036).
+    # Light-element burning (with rotational mixing, GETW does it) (Fortran lines 1066–1086).
     if nml.lexcom and model >= 0 and delts > 0.0:
         if not nml.lrot or not nml.linstb:
             jcore, jenv, nrzone, nzone, nzone0 = convec(
@@ -656,7 +693,7 @@ def step(s: State) -> int:
             lirate88(hcomp, hd, ht, m, 1)
             liburn(delts, hcomp, hr, hs1, hs2, ht, jenv1, jenv0, m)
 
-    # Restore the earlier fitting point after accretion (MHP 07/02) (Fortran lines 1039–1047).
+    # Restore the earlier fitting point after accretion (MHP 07/02) (Fortran lines 1089–1097).
     if lnewfit:
         senvold, sjtot, skerot, m, lnew = getnewenv(
             senvold, hcomp, hd, hl, hp, hr, hs, hs1, hs2, hstot, ht,
@@ -666,7 +703,7 @@ def step(s: State) -> int:
         lnewfit = False
 
     # The time step for the next model (HTIMER also locates the
-    # H-burning shell) (Fortran lines 1051–1057).
+    # H-burning shell) (Fortran lines 1101–1107).
     delts = abs(delts)
     delts0 = delts
     delts, deltsh, ddage, dwmax = htimer(
@@ -675,7 +712,7 @@ def step(s: State) -> int:
 
     # At a fixed final age, write the previous step, floored at 1D-3
     # of the age (DAGE in Gyr), rather than the clipped last one, so
-    # that the sequence can be continued (Fortran lines 1062–1075).
+    # that the sequence can be continued (Fortran lines 1112–1125).
     if rl_.lendag[nk] and nml.endage[nk] > 0.0:
         if nml.endage[nk] - dage * 1.0e9 <= 1.0:
             delts = max(delts0, 1.0e-3 * dage * 1.0e9 * c.csecyr)
@@ -685,17 +722,25 @@ def step(s: State) -> int:
     else:
         delts0 = delts
 
-    # The model number, and the output driver (Fortran lines 1076–1082).
+    # The model number, and the output driver (Fortran lines 1126–1142).
     if rl_.iresca[nk] != 2:
         model = model + 1
+    # The last model of the last run, flagged for the pulsation model (WRTMOD) by the same tests that end the run
+    # below: its model count, its end age, and its central D, X, and Y (YREC's fix of wrtmod.f bug 2).
+    rl_.lplast = nk == nml.numrun and (modeln == nml.nmodls[nk] or (
+        rl_.lendag[nk] and ((nml.endage[nk] > 0.0 and (nml.endage[nk] - dage * 1.0e9) <= 1.0)
+                            or (nml.end_dcen[nk] > 0.0 and hcomp[12, 1] < nml.end_dcen[nk])
+                            or (nml.end_xcen[nk] > 0.0 and hcomp[1, 1] < nml.end_xcen[nk])
+                            or (nml.end_ycen[nk] > 0.0 and hcomp[2, 1] < nml.end_ycen[nk]))))
     gl, lpunch = wrtout(
         hcomp, hd, hl, hp, hr, hs, hs1, ht, lc, m, model, dage,
         ddage, smass, teffl, bl, gl, lshell, jxbeg, jxmid, jxend,
         jcore, jenv, tlumx, trit, tril, ps, ts, rs, cfenv, ftri,
         hstot, omega, lpunch, fp, ft, eta2, r0, hjm, hi, sjtot,
         skerot, hs2, cmixl, xmsol, compmix)
+    rl_.lplast = False
 
-    # Stop conditions (MHP 10/24) (Fortran lines 1087–1115).
+    # Stop conditions (MHP 10/24) (Fortran lines 1148–1176).
     # Suspected bug (see the page): LENDAG is set only for KINDRN = 1.
     outcome = NEXT
     if (rl_.lendag[nk] and nml.endage[nk] > 0.0
@@ -725,7 +770,7 @@ def step(s: State) -> int:
             outcome = END_KIND                            # go to 110
 
         # Is the model near the desired Teff and L? If not, rescale and
-        # try again (Fortran lines 1117–1126).
+        # try again (Fortran lines 1178–1187).
         elif nml.lcalst and not lstar:
             if nk % 2 == 0:
                 if modeln == 1:
@@ -758,7 +803,7 @@ def main() -> None:
     the starting model and the evolution loop (step(), one model each),
     with the solar and stellar calibrations around it.
 
-    Translates: main.f#(file level) (7be4133)
+    Translates: main.f#(file level) (7be4133 with its pull requests' fixes)
 
     No arguments; it ends with STOP (SystemExit).
 
@@ -791,26 +836,26 @@ def main() -> None:
     # recorded as NPZ; PYREC_IO sets both. Chosen here and passed to nothing compiled.
     tables_io, output_io = npyio.io_modes_from_env()
     npyio.start(tables_io, record=output_io == "npy")
-    # Start: the version; IOWR (PARMIN sets it again) (Fortran lines 351–355).
+    # Start: the version; IOWR (PARMIN sets it again) (Fortran lines 359–363).
     yrecver, githash = setversion('', '')
     io.iowr = 9
     # LPUNCH is true once the first model is calculated.
     s.lpunch = False
 
-    # Read the run's parameters; it returns the table files' names (Fortran lines 357–359).
+    # Read the run's parameters; it returns the table files' names (Fortran lines 365–367).
     (falex06, fallard, fatm, ffermi, fliv95, s.fpatm, s.fpenv, s.fpmod, fpurez,
      fscvh, fscvhe, fscvz) = parmin('', '', '', '', '', '', '', '', '', '',
                                     '', '', yrecver, githash)
 
-    # Constants and tables (Fortran lines 362–363).
+    # Constants and tables (Fortran lines 370–371).
     setups(falex06, fallard, fatm, ffermi, fliv95, fpurez, fscvh, fscvhe,
            fscvz)
 
-    # The Monte Carlo option is removed: one pass, the age factor 1 (Fortran lines 369–372).
+    # The Monte Carlo option is removed: one pass, the age factor 1 (Fortran lines 377–380).
     facage = 1.0
     s.lsavpu = nml.lpulse
 
-    # Automatic solar calibration: starting estimates of alpha and X (Fortran lines 378–387).
+    # Automatic solar calibration: starting estimates of alpha and X (Fortran lines 386–395).
     if nml.lcals:
         lsol = setcal(facage, lsol)
         iconv = 1
@@ -821,11 +866,11 @@ def main() -> None:
     else:
         iconv = 0
 
-    # Calibration of a star of given Teff and L (Fortran lines 390–392).
+    # Calibration of a star of given Teff and L (Fortran lines 398–400).
     if nml.lcalst:
         s.alri, s.lstar, s.lpassr = setscal(s.alri, s.lstar, s.lpassr)
 
-    # The kind-card loop (DO 200): the run's settings (Fortran lines 397–409).
+    # The kind-card loop (DO 200): the run's settings (Fortran lines 405–417).
     for nk in range(1, nml.numrun + 1):
         s.nk = nk
         sound_mod.lsound = False
@@ -839,7 +884,7 @@ def main() -> None:
         s.sjtot = 0.0
         s.skerot = 0.0
 
-        # Read in (or keep) the starting model (Fortran lines 413–428).
+        # Read in (or keep) the starting model (Fortran lines 421–436).
         (s.bl, s.dage, s.ddage, s.delts, s.deltsh, s.ftri, s.hstot, s.ikut, s.istore, s.lnew,
          s.m, s.model, s.sjtot, s.skerot, s.smass, s.teffl, s.vel,
          s.compmix) = starin(
@@ -853,7 +898,7 @@ def main() -> None:
                   ' Initialize rotation rates or set LROT to FALSE.')
             raise SystemExit(3)
 
-        # Disable stop conditions the starting model already meets (Fortran lines 430–460).
+        # Disable stop conditions the starting model already meets (Fortran lines 438–468).
         hcomp = s.hcomp
         if rl_.lendag[nk]:
             if nml.end_dcen[nk] > 0.0 and hcomp[12, 1] < nml.end_dcen[nk]:
@@ -875,7 +920,7 @@ def main() -> None:
                 print(msg)
                 io.write(io.ishort, msg)
 
-        # The neutrino table, switched off (MHP 2/04); unused (Fortran lines 461–550).
+        # The neutrino table, switched off (MHP 2/04); unused (Fortran lines 469–558).
         lnutab = False
         if lnutab:
             hs, hs1, hs2, hd, ht, hr, m = s.hs, s.hs1, s.hs2, s.hd, s.ht, s.hr, s.m
@@ -950,23 +995,23 @@ def main() -> None:
                              fluxi0[3, i])))  # format 145
             # label 141
 
-        # Mass in solar units, kept for the output (formerly COMMON/PULSE/) (Fortran lines 552–555).
+        # Mass in solar units, kept for the output (formerly COMMON/PULSE/) (Fortran lines 560–563).
         s.xmsol = s.smass
         # Store the starting convection-zone properties (MHP 08/02).
         deuter_mod.jcz = s.jenv
         ovrtrn_mod.taucz = 0.0
 
-        # Headers of the output files (Fortran line 557).
+        # Headers of the output files (Fortran line 565).
         wrthead(s.smass, s.cmixl, nk)
 
-        # For deciding when to dump pulsation output (Fortran lines 560–563).
+        # For deciding when to dump pulsation output (Fortran lines 568–571).
         s.pol1 = s.bl
         s.pot1 = s.teffl
         s.poa1 = s.dage
         s.polen = 0.0
 
         # Time-step cutting needs a model in unit ILAST, or it will crash:
-        # copy the initial model there (Fortran lines 565–574).
+        # copy the initial model there (Fortran lines 573–582).
         if nml.lkuthe:
             # Question (see the page): still needed? Only if LPUNCH, and before FINDSH.
             if s.lpunch:
@@ -976,17 +1021,17 @@ def main() -> None:
                        s.smass, s.teffl, s.bl, s.hstot, s.dage, s.ddage, s.omega, s.cmixl,
                        s.compmix)
 
-        # The H-burning shell and the convection-zone edges (Fortran lines 578–579).
+        # The H-burning shell and the convection-zone edges (Fortran lines 586–587).
         s.jcore, s.jenv, s.jxbeg, s.jxend, s.jxmid, s.lshell = findsh(
             s.hcomp, s.hl, s.lc, s.m, s.jcore, s.jenv, s.jxbeg, s.jxend, s.jxmid, s.lshell)
 
-        # The first time step (Fortran lines 584–588).
+        # The first time step (Fortran lines 592–596).
         s.delts, s.deltsh, s.ddage, s.dwmax = htimer(
             s.delts, s.deltsh, s.m, s.hd, s.hl, s.hs1, s.hs2, s.ht, s.hcomp, s.jcore, s.jxmid,
             s.tlumx, s.dage, s.ddage, nk, s.hp, s.hr, s.omega, s.dwmax, s.jxbeg, s.teffl)
         s.delts0 = s.delts
 
-        # Zero the rates of change for the first guess (Fortran lines 590–595).
+        # Zero the rates of change for the first guess (Fortran lines 598–603).
         for i in range(1, s.m + 1):
             ent.htt0[i] = 0.0
             ent.hpp0[i] = 0.0
@@ -994,11 +1039,11 @@ def main() -> None:
             ent.hrr0[i] = 0.0
 
         # Light-element rates of the surface zone: LIBURN recomputes the
-        # start rates until it has stored end rates (LBLIOLD) (Fortran lines 601–603).
+        # start rates until it has stored end rates (LBLIOLD) (Fortran lines 609–611).
         if nml.lexcom:
             prevcz_mod.lbliold = False
 
-        # The model loop (DO 100): one evolutionary step each, step() (Fortran lines 608–1129).
+        # The model loop (DO 100): one evolutionary step each, step() (Fortran lines 616–1190).
         goto200 = False
         for modeln in range(1, nml.nmodls[nk] + 1):
             s.modeln = modeln
@@ -1012,7 +1057,7 @@ def main() -> None:
         if goto200:
             continue                                      # go to 200
 
-        # Label 110: store the last model in ISTOR if asked (Fortran lines 1133–1138).
+        # Label 110: store the last model in ISTOR if asked (Fortran lines 1194–1199).
         if nml.lstore and nml.lstpch and s.lpunch:
             putstore(s.hcomp, s.hd, s.hl, s.hp, s.hr, s.hs, s.ht, s.lc, s.trit, s.tril, s.ps, s.ts,
                      s.rs, s.cfenv, s.ftri, s.tlumx, s.jcore, s.jenv, s.model, s.m, s.smass,
@@ -1020,7 +1065,7 @@ def main() -> None:
                      s.ft, s.hjm, s.hi, s.cmixl, s.xmsol, s.compmix)
             s.lpunch = False
 
-        # The solar calibration, in three kind cards (MHP 1/93, 5/96) (Fortran lines 1144–1183).
+        # The solar calibration, in three kind cards (MHP 1/93, 5/96) (Fortran lines 1205–1244).
         if nml.lcals:
             acdpth_mod.ladon = False   # calcad off, for speed (JVS)
             if nk % 3 == 0:
@@ -1046,18 +1091,18 @@ def main() -> None:
                         io.rewind(io.iopenv)
                         io.rewind(io.iopatm)
 
-        # The star of given Teff and L is matched (Fortran line 1186).
+        # The star of given Teff and L is matched (Fortran line 1247).
         if nml.lcalst and s.lstar and nk % 2 == 0:
             break                                         # go to 250
         # label 200
     else:
         # DO 200 completed (or ran no iteration): Fortran leaves NK at
         # max(1, NUMRUN + 1), which label 250's block below reads (Fortran
-        # lines 1221–1223); Python's for leaves nk at numrun (unset for no
+        # lines 1282–1284); Python's for leaves nk at numrun (unset for no
         # iteration). The exits to label 250 above keep nk as it was.
         nk = max(1, nml.numrun + 1)
 
-    # Label 250: the solar calibration's summary (Fortran lines 1195–1233).
+    # Label 250: the solar calibration's summary (Fortran lines 1256–1294).
     if nml.lcals and nml.lsnu and lsol:
         hcomp, m = s.hcomp, s.m
         for unit in (io.ilast, io.ifirst, io.idebug, io.itrack, io.ishort,
@@ -1092,7 +1137,7 @@ def main() -> None:
         io.write(io.isnu, "".join(f"{s.tlumx[j]:10.3E}"
                                   for j in (1, 2, 3, 4, 7)))  # format 1523
 
-    # Fortran line 1235; on the NPY path, the recorded output saved first.
+    # Fortran line 1296; on the NPY path, the recorded output saved first.
     npyio.finish()
     raise SystemExit  # STOP
 
@@ -1101,7 +1146,7 @@ def main() -> None:
 
 
 def step_save_comp(m: int, nspec: int, hcomp: np.ndarray, hcompp: np.ndarray) -> None:
-    """The composition at the step's start (Fortran lines 729–733, loops 33 and 32).
+    """The composition at the step's start (Fortran lines 779–783, loops 33 and 32).
 
     Parameters
     ----------
@@ -1121,7 +1166,7 @@ def step_save_comp(m: int, nspec: int, hcomp: np.ndarray, hcompp: np.ndarray) ->
 def step_first_guess(m: int, extrapolate: bool, delts: float, htt: np.ndarray, hpp: np.ndarray, ht: np.ndarray,
                      hp: np.ndarray, hl: np.ndarray, hr: np.ndarray, hhc: np.ndarray, htt0: np.ndarray,
                      hpp0: np.ndarray, hll0: np.ndarray, hrr0: np.ndarray) -> None:
-    """The structure's first guess for the step (Fortran lines 830–859): the rates of change zeroed (loop 20,
+    """The structure's first guess for the step (Fortran lines 880–909): the rates of change zeroed (loop 20,
     without LNEWS or for DELTS <= 0), or the model extrapolated from the previous step's rates (loop 30).
 
     Parameters
@@ -1143,7 +1188,7 @@ def step_first_guess(m: int, extrapolate: bool, delts: float, htt: np.ndarray, h
 
     """
     if not extrapolate:
-        # Loop 20: zero the entropy and gravitational energy terms (Fortran lines 831–842).
+        # Loop 20: zero the entropy and gravitational energy terms (Fortran lines 881–892).
         for i in range(1, m + 1):
             htt[i] = 0.0
             hpp[i] = 0.0
@@ -1153,7 +1198,7 @@ def step_first_guess(m: int, extrapolate: bool, delts: float, htt: np.ndarray, h
             hrr0[i] = 0.0
             hhc[i] = 0.0
     else:
-        # Loop 30: extrapolate from the previous model's rates (Fortran lines 843–859).
+        # Loop 30: extrapolate from the previous model's rates (Fortran lines 893–909).
         for i in range(1, m + 1):
             dt = htt0[i] * delts
             dp = hpp0[i] * delts
@@ -1171,7 +1216,7 @@ def step_first_guess(m: int, extrapolate: bool, delts: float, htt: np.ndarray, h
 def step_store_rates(m: int, delts: float, htt: np.ndarray, hpp: np.ndarray, hl: np.ndarray, hr: np.ndarray,
                      hlo: np.ndarray, hro: np.ndarray, htt0: np.ndarray, hpp0: np.ndarray, hll0: np.ndarray,
                      hrr0: np.ndarray) -> None:
-    """The structure's rates of change over the step, for the next step's first guess (Fortran lines 893–900, loop
+    """The structure's rates of change over the step, for the next step's first guess (Fortran lines 943–950, loop
     27; called for DELTS > 0).
 
     Parameters

@@ -1,5 +1,5 @@
-"""Python version of eqscvg.f (YREC development, 7be4133): the SCV equation of state for a general composition, from
-the pure-H, pure-He, and metal tables.
+"""Python version of eqscvg.f (YREC 7be4133 with its pull requests' fixes): the SCV equation of state for a general
+composition, from the pure-H, pure-He, and metal tables.
 
 Functions
 ---------
@@ -88,7 +88,7 @@ def eqscvg(tl: float, t: float, p: float, dl: float, d: float, x: float, z: floa
     derivatives as volume-weighted means, c_P from the tabulated entropies, then radiation and the H and He
     ionization fractions (equations on the page). Called by eqscve.
 
-    Translates: eqscvg.f#EQSCVG (7be4133)
+    Translates: eqscvg.f#EQSCVG (7be4133 with its pull requests' fixes)
 
     Parameters
     ----------
@@ -278,9 +278,9 @@ def eqscvg(tl: float, t: float, p: float, dl: float, d: float, x: float, z: floa
     xtf_hepp = 1.0 - xtf_he - xtf_hep - xtf_he_e
 
     # Fractions of H nuclei singly ionized, of He nuclei singly and doubly
-    # (Fortran lines 326–333).
-    # Suspected bug (see the page): H2 counted once among the H nuclei.
-    xhp = xtf_hp / (xtf_h2 + xtf_h1 + xtf_hp)
+    # (Fortran lines 326–336), with the two hydrogen nuclei of each H2 molecule counted (YREC's fix of eqscvg.f
+    # bug 1: H2 was counted once).
+    xhp = xtf_hp / (2.0 * xtf_h2 + xtf_h1 + xtf_hp)
     xhep = xtf_hep / (xtf_he + xtf_hep + xtf_hepp)
     xhepp = xtf_hepp / (xtf_he + xtf_hep + xtf_hepp)
     fxion[1] = xhp
@@ -484,8 +484,8 @@ def _eqscvg_nb(tl: float, t: float, p: float, dl: float, d: float, x: float, z: 
     xtf_hp = xtf_h_e
     xtf_he_e = (1.0 / 3.0) * (2.0 - 2.0 * xtf_he - xtf_hep)
     xtf_hepp = 1.0 - xtf_he - xtf_hep - xtf_he_e
-    # Fractions of H and He nuclei in each stage (Fortran lines 326–333).
-    xhp = xtf_hp / (xtf_h2 + xtf_h1 + xtf_hp)
+    # Fractions of H and He nuclei in each stage (Fortran lines 326–336; YREC's fix of eqscvg.f bug 1, as above).
+    xhp = xtf_hp / (2.0 * xtf_h2 + xtf_h1 + xtf_hp)
     xhep = xtf_hep / (xtf_he + xtf_hep + xtf_hepp)
     xhepp = xtf_hepp / (xtf_he + xtf_hep + xtf_hepp)
     fxion[1] = xhp

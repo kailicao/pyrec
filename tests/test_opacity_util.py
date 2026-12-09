@@ -41,7 +41,7 @@ import pytest
 HERE = os.path.dirname(os.path.abspath(__file__))
 PYREC = os.path.dirname(HERE)
 PROJ = os.path.dirname(PYREC)
-YREC_SRC = os.path.join(PROJ, "yrec", "src")
+YREC_SRC = os.path.join(os.environ.get("YREC", os.path.join(PROJ, "yrec")), "src")
 BUILD = os.environ.get("BUILD", os.path.join(PROJ, "build"))
 UNIT = os.path.join(BUILD, "test-cwd-g1", "unit")  # Compiled snippets, keyed by their source's hash.
 sys.path.insert(0, PYREC)
@@ -355,11 +355,11 @@ def test_getalex06_stencil() -> None:
 
 @needs_gfortran
 def test_getopal95_stencil() -> None:
-    """getopal95_stencil against getopal95.f lines 113–131 (log T, JT) and 143–161 (log R, JD(1)), on the OPAL95
+    """getopal95_stencil against getopal95.f lines 113–131 (log T, JT) and 154–172 (log R, JD(1)), on the OPAL95
     grids, with starts from 1 to n-3."""
     rng = np.random.default_rng(RNG_SEED + 7)
     for var, ivar, lines, grid, n, gname in (("TL", "JT", (113, 131), OPAL_TGR, getopal95_m.NUMT, "TGR"),
-                                             ("RHO_T63L", "JD(1)", (143, 161), OPAL_R0GR, getopal95_m.NUMD,
+                                             ("RHO_T63L", "JD(1)", (154, 172), OPAL_R0GR, getopal95_m.NUMD,
                                               "R0GR")):
         rows = _stencil_rows(rng, grid, 1, n - 3)
         args = {"OUTI": ("REAL*8", "")}

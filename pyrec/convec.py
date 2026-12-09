@@ -1,4 +1,4 @@
-"""Python version of convec.f (YREC 7be4133): the convection zones (without
+"""Python version of convec.f (YREC 7be4133 with its pull requests' fixes): the convection zones (without
 and with overshoot), the radiative regions, JCORE and JENV.
 
 Functions
@@ -30,7 +30,7 @@ def convec(hcomp: np.ndarray, hd: np.ndarray, hp: np.ndarray, hr: np.ndarray, hs
     overshoot). Overshoot is overmixing: the overshoot shells are mixed
     with the zone but keep the radiative gradient.
 
-    Translates: convec.f#CONVEC (7be4133)
+    Translates: convec.f#CONVEC (7be4133 with its pull requests' fixes)
 
     Parameters
     ----------
@@ -125,7 +125,7 @@ def convec(hcomp: np.ndarray, hd: np.ndarray, hp: np.ndarray, hr: np.ndarray, hs
         jenv = m
 
     # Overshoot, if any switch is on: oversh moves the edges in mxzone;
-    # then merge zones whose edges now meet (Fortran lines 151–182).
+    # then merge zones whose edges now meet (Fortran lines 151–185).
     if n.lovstc or n.lovste or n.lovstm:
         oversh(hcomp, hd, hp, hr, hs, ht, m, mxzone, mxzon0, nzone)
         if nzone != 1:
@@ -140,6 +140,8 @@ def convec(hcomp: np.ndarray, hd: np.ndarray, hp: np.ndarray, hr: np.ndarray, hs
                         f'[{iounits_mod.iw(mxzone[j + 1, 1], 3)}-{iounits_mod.iw(mxzone[j + 1, 2], 3)}]'
                         f' NEW[{iounits_mod.iw(mxzone[j, 1], 3)}-{iounits_mod.iw(mxzone[j + 1, 2], 3)}]')
                     mxzone[j + 1, 1] = mxzone[j, 1]
+                    # The higher of the two tops (YREC's fix of convec.f bug 2: the upper zone's was kept).
+                    mxzone[j + 1, 2] = max(mxzone[j, 2], mxzone[j + 1, 2])
                     for k in range(j, nzone):
                         for j2 in range(1, 3):
                             mxzone[k, j2] = mxzone[k + 1, j2]
@@ -152,7 +154,7 @@ def convec(hcomp: np.ndarray, hd: np.ndarray, hp: np.ndarray, hr: np.ndarray, hs
                     continue  # GOTO 85
                 break
 
-    # label 100: the radiative regions (Fortran lines 183–205).
+    # label 100: the radiative regions (Fortran lines 186–208).
     # Below the first convection zone.
     if mxzone[1, 1] > 1:
         nrzone = 1

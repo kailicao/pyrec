@@ -76,7 +76,7 @@ RETURNS = {
     "stitch": [],
     "surfbc": ["ftri", "istore", "lnew", "lreset", "ksaha", "kenv", "katm", "lflp"],
     "qenv": ["rl", "kenv", "ksaha"],
-    "coefft": ["latmo", "lderiv", "lmix", "locond", "ksaha"],
+    "coefft": ["latmo", "lderiv", "lmix", "locond", "ksaha", "ieosnan"],
 }
 # The controls: a scalar input of each kernel's routine, changed by one part in 1e12.
 CONTROL = {"tpgrad": "in__tl", "qenv": "in__teffl", "coefft": "in__teffl"}

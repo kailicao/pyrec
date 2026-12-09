@@ -1,4 +1,4 @@
-"""Python version of coefft.f (YREC 7be4133): the structure equations and
+"""Python version of coefft.f (YREC 7be4133 with its pull requests' fixes): the structure equations and
 their derivatives at every point, for the Henyey solution.
 
 Functions
@@ -106,14 +106,14 @@ def coefft(delts: float, m: int, hd: np.ndarray, hha: np.ndarray, hhb: np.ndarra
            hmax: np.ndarray, hp: np.ndarray, hpp: np.ndarray, hr: np.ndarray, hs: np.ndarray, hs1: np.ndarray,
            hs2: np.ndarray, ht: np.ndarray, htt: np.ndarray, hcomp: np.ndarray, lc: np.ndarray, tlumx: np.ndarray,
            latmo: bool, lderiv: bool, lmix: bool, locond: bool, ksaha: int, fp: np.ndarray, ft: np.ndarray,
-           hkerot: np.ndarray, hkeroto: np.ndarray, jenv: int, teffl: float, cmixl: float) -> tuple[bool, bool, bool,
-           bool, int]:
+           hkerot: np.ndarray, hkeroto: np.ndarray, jenv: int, teffl: float, cmixl: float,
+           ieosnan: int) -> tuple[bool, bool, bool, bool, int, int]:
     """For each point: the equation of state, opacity, temperature gradient
     and nuclear energy; the structure equations and their derivatives,
     passed to REDUCE (the central conditions at point 1); the luminosity by
     source; and per-point physics stored for output and other routines.
 
-    Translates: coefft.f#COEFFT (7be4133)
+    Translates: coefft.f#COEFFT (7be4133 with its pull requests' fixes)
 
     Arrays have index 0 unused and are changed in place.
 
@@ -153,6 +153,8 @@ def coefft(delts: float, m: int, hd: np.ndarray, hha: np.ndarray, hhb: np.ndarra
         The base of the convective envelope.
     teffl, cmixl : float
         log Teff; the mixing length.
+    ieosnan : int
+        Set here (passed in with any value).
 
     Returns
     -------
@@ -160,6 +162,9 @@ def coefft(delts: float, m: int, hd: np.ndarray, hha: np.ndarray, hhb: np.ndarra
         The flags set here.
     ksaha : int
         The EOS's KSAHA.
+    ieosnan : int
+        The first shell where the equation of state gave a NaN density or adiabatic gradient, where the loop ended;
+        0 if none.
 
     With Numba (accel.USE_NUMBA), the loop over the points runs in one
     kernel (_coefft_nb) where the case allows it (kernel_ok); a point the
@@ -203,21 +208,25 @@ def coefft(delts: float, m: int, hd: np.ndarray, hha: np.ndarray, hhb: np.ndarra
             stage, im, ksaha = _kernel(im, m, ksaha, args)
             if stage == 0:
                 break
-            ksaha = _point(im, ksaha, args, stage)
+            ksaha, nan = _point(im, ksaha, args, stage)
+            if nan:
+                return latmo, lderiv, lmix, locond, ksaha, im
             im += 1
     else:
         for im in range(1, m + 1):  # label 30
-            ksaha = _point(im, ksaha, args)
-    return latmo, lderiv, lmix, locond, ksaha
+            ksaha, nan = _point(im, ksaha, args)
+            if nan:
+                return latmo, lderiv, lmix, locond, ksaha, im
+    return latmo, lderiv, lmix, locond, ksaha, 0
 
 
-def _point(im: int, ksaha: int, args: tuple, stage: int = 1) -> int:
-    """One point of COEFFT's loop (Fortran lines 175–503), the plain code;
+def _point(im: int, ksaha: int, args: tuple, stage: int = 1) -> tuple[int, bool]:
+    """One point of COEFFT's loop (Fortran lines 176–514), the plain code;
     from `stage` on when the kernel did the first part (2: the EOS, with a
     message or a status to handle here; 3: the EOS, normally, and the
     opacity's kernel stopped; 4: the EOS and the opacity, and TPGRAD's
     kernel sent it to the plain code), the kernel's results in _buf.
-    Returns KSAHA.
+    Returns KSAHA, and whether the equation of state gave a NaN (the point then ends after it).
 
     """
 
@@ -229,7 +238,7 @@ def _point(im: int, ksaha: int, args: tuple, stage: int = 1) -> int:
     s = scrtch_mod
     (qp0, qpr0, qpp0, qt0, qtr0, qtl0, qtp0, qtt0, qr0, qrr0, qrp0, qrt0, ql0, qlp0, qlt0, qdt, qdp) = cs.tolist()
 
-    # Local variables for the physics routines (Fortran lines 175–204).
+    # Local variables for the physics routines (Fortran lines 176–205).
     thl = 0.0
     sl = hs[im]
     tl = ht[im]
@@ -244,7 +253,7 @@ def _point(im: int, ksaha: int, args: tuple, stage: int = 1) -> int:
     ftl = ft[im]
 
     if stage <= 1:
-        # Debye-Hueckel composition (Fortran lines 205–214).
+        # Debye-Hueckel composition (Fortran lines 206–215).
         if nml.ldh:
             debhu_mod.xxdh = hcomp[1, im]
             debhu_mod.yydh = hcomp[2, im] + hcomp[4, im]
@@ -254,7 +263,7 @@ def _point(im: int, ksaha: int, args: tuple, stage: int = 1) -> int:
             debhu_mod.zdh[3] = hcomp[9, im] + hcomp[10, im] + hcomp[11, im]
 
         # The equation of state, the opacity and the gradient (Fortran lines
-        # 215–224).
+        # 216–235).
         (t, p, dl, d, beta, betai, beta14, rmu, amu, emu, eta, qdt, qdp,
          qcp, dela, qdtt, qdtp, qat, qap, qcpt, qcpp, ksaha) = eqstat(
             tl, 0.0, pl, 0.0, dl, 0.0, x, z, 0.0, 0.0, 0.0, fxion, 0.0, 0.0,
@@ -266,6 +275,12 @@ def _point(im: int, ksaha: int, args: tuple, stage: int = 1) -> int:
         (t, p, dl, d, beta, betai, beta14, rmu, amu, emu, eta, qdt, qdp, qcp, dela, qdtt, qdtp, qat, qap, qcpt,
          qcpp) = _buf[:21].tolist()
         ksaha = int(_buf[21])
+    # An iterate the equation of state cannot evaluate (a shell with no gas pressure, for one) gives a NaN density
+    # or adiabatic gradient: the loop ends here and COEFFT returns the shell in IEOSNAN, so that CRRECT ends the
+    # iteration as failed and MAIN retries the step (the step retry; the NaN used to reach TPGRAD, which stops the
+    # run).
+    if not (dl == dl and dela == dela):
+        return ksaha, True
     if stage <= 3:
         if stage == 3:
             # The opacity's kernel stopped (condopacp): the plain code, as getopac itself does.
@@ -286,7 +301,7 @@ def _point(im: int, ksaha: int, args: tuple, stage: int = 1) -> int:
     hd[im] = dl
 
     # The structure equations (d/d ln m) and their derivatives (Fortran
-    # lines 225–271).
+    # lines 236–282).
     qtemp = c.c4pil + rl + rl + rl
     qr = math.exp(c.cln * (sl - dl - qtemp))
     qrr = -qr - qr - qr
@@ -316,14 +331,14 @@ def _point(im: int, ksaha: int, args: tuple, stage: int = 1) -> int:
     pulse2_mod.qtl = qtl
 
     # The luminosity equation, and the epsilon derivatives zero below the
-    # burning cutoff (Fortran lines 272–280).
+    # burning cutoff (Fortran lines 283–291).
     ql = 0.0
     qlt = 0.0
     qlp = 0.0
     qed = 0.0
     qet = 0.0
 
-    # Nuclear energy above TCUT(1) (Fortran lines 281–320).
+    # Nuclear energy above TCUT(1) (Fortran lines 292–331).
     if tl > nml.tcut[1]:
         (egg11, egg22, egg33, egg44, egg55, qed, qet, sum1, be7mfloc,
          ealpca, enu) = engeb(
@@ -350,7 +365,7 @@ def _point(im: int, ksaha: int, args: tuple, stage: int = 1) -> int:
         qlt = qlt + qet + qed * qdt
         qlp = qlp + qed * qdp
 
-    # Gravothermal energy (Fortran lines 321–368).
+    # Gravothermal energy (Fortran lines 332–379).
     if lntrpy:
         dt = deltsi
         # Accretion: points at and above JENV add DLOGT, DLOGP.
@@ -387,14 +402,14 @@ def _point(im: int, ksaha: int, args: tuple, stage: int = 1) -> int:
                                    / hs2[im])
             ql = ql - roten_mod.derot[im]
 
-    # Fortran lines 369–372.
+    # Fortran lines 380–383.
     cccql = c.clnsun * hs1[im]
     ql = cccql * ql
     qlp = cccql * qlp
     qlt = cccql * qlt
 
     # REDUCE for each pair of points; the central conditions at 1
-    # (Fortran lines 373–387).
+    # (Fortran lines 384–398).
     if im > 1:
         im1 = im
         reduce(im1, hha, hhb, hl, hmax, hp, hr, hs, ht, qp0, qp, qpr0,
@@ -409,11 +424,11 @@ def _point(im: int, ksaha: int, args: tuple, stage: int = 1) -> int:
         hha[4, 2, 1] = -qlt
         hhb[4, 1] = c.clni * ql - b
 
-    # This point's equations, for the next (Fortran lines 388–402).
+    # This point's equations, for the next (Fortran lines 399–413).
     cs[:] = (qp, qpr, qpp, qt, qtr, qtl, qtp, qtt, qr, qrr, qrp, qrt, ql, qlp, qlt, qdt, qdp)
 
     # Per-point physics for output and other routines (Fortran lines
-    # 403–453).
+    # 414–464).
     s.svel[im] = vel
     # Suspected bug (see the page): EG is stale at HT = TCUT(1) exactly.
     if ht[im] < nml.tcut[1]:
@@ -444,7 +459,7 @@ def _point(im: int, ksaha: int, args: tuple, stage: int = 1) -> int:
     s.scp[im] = qcp
 
     # Gamma_1, always (for the sound speed and pulsation output) (JVS
-    # 01/11) (Fortran lines 454–471).
+    # 01/11) (Fortran lines 465–482).
     chrh = 1.0 / qdp
     cht = -chrh * qdt
     cv = qcp - math.exp(c.cln * (hp[im] - hd[im] - ht[im])) * (cht * cht) / chrh
@@ -452,7 +467,7 @@ def _point(im: int, ksaha: int, args: tuple, stage: int = 1) -> int:
     pulse1_mod.pqdp[im] = qdp
     pulse1_mod.pqdt[im] = qdt
 
-    # With rotation (Fortran lines 474–488).
+    # With rotation (Fortran lines 485–499).
     if nml.lrot:
         rotder_mod.sqot[im] = qot
         if s.sesum[im] > 0.0:
@@ -463,7 +478,7 @@ def _point(im: int, ksaha: int, args: tuple, stage: int = 1) -> int:
             rotder_mod.fracnuc[im] = 0.0
         rotder_mod.sqet[im] = qet
 
-    # For the pulsation output (Fortran lines 489–503).
+    # For the pulsation output (Fortran lines 500–514).
     if nml.lpulse:
         p1 = pulse1_mod
         p1.pqdp[im] = qdp
@@ -475,7 +490,7 @@ def _point(im: int, ksaha: int, args: tuple, stage: int = 1) -> int:
         p1.prmu[im] = rmu
         p1.pemu[im] = emu
         p1.pqdt[im] = qdt
-    return ksaha
+    return ksaha, False
 
 
 # --- The Numba kernel: the loop over the points ----------------------------------------------------------------------
@@ -710,7 +725,7 @@ def _coefft_nb(start: int, m: int, ksaha: int, delts: float, hd: np.ndarray, hha
     stage = 0
     im = start
     while im <= m:  # label 30
-        # Local variables for the physics routines (Fortran lines 175–204).
+        # Local variables for the physics routines (Fortran lines 176–205).
         thl = 0.0
         sl = hs[im]
         tl = ht[im]
@@ -748,7 +763,7 @@ def _coefft_nb(start: int, m: int, ksaha: int, delts: float, hd: np.ndarray, hha
             stage = 1
             break
 
-        # Debye-Hueckel composition (Fortran lines 205–214).
+        # Debye-Hueckel composition (Fortran lines 206–215).
         if ldh:
             xxdh = hcomp[1, im]
             yydh = hcomp[2, im] + hcomp[4, im]
@@ -757,7 +772,7 @@ def _coefft_nb(start: int, m: int, ksaha: int, delts: float, hd: np.ndarray, hha
             zdh[2] = hcomp[7, im] + hcomp[8, im]
             zdh[3] = hcomp[9, im] + hcomp[10, im] + hcomp[11, im]
 
-        # The equation of state, the opacity, and the gradient (Fortran lines 215–224).
+        # The equation of state, the opacity, and the gradient (Fortran lines 216–235).
         # The equation of state: eqstat (no numerical derivatives) calls eqstat2 once, LDERIV true.
         kssahax = ksaha
         # Through `eos_point` (eqstat2._eos_point).
@@ -787,7 +802,8 @@ def _coefft_nb(start: int, m: int, ksaha: int, delts: float, hd: np.ndarray, hha
         ksaha = r[21]
         flags = r[24]
         status = r[25]
-        if flags != 0 or status != 0 or st[12] != 0 or (im == stop_at and stop_stage == 2):
+        if (flags != 0 or status != 0 or st[12] != 0 or (im == stop_at and stop_stage == 2)
+                or not (dl == dl and dela == dela)):  # a NaN: the plain code ends the loop (the step retry)
             # A message or a status: the plain code handles them (stage 2), with esac06's flags of the earlier
             # points merged into this call's.
             _eos_to_buf(buf, r)
@@ -846,7 +862,7 @@ def _coefft_nb(start: int, m: int, ksaha: int, delts: float, hd: np.ndarray, hha
         lconv = g[6]
         hd[im] = dl
 
-        # The structure equations (d/d ln m) and their derivatives (Fortran lines 225–271).
+        # The structure equations (d/d ln m) and their derivatives (Fortran lines 236–282).
         qtemp = c4pil + rl + rl + rl
         qr = math.exp(cln * (sl - dl - qtemp))
         qrr = -qr - qr - qr
@@ -871,14 +887,14 @@ def _coefft_nb(start: int, m: int, ksaha: int, delts: float, hd: np.ndarray, hha
         pqt = qt
         pqtl = qtl
 
-        # The luminosity equation, the epsilon derivatives zero below the burning cutoff (Fortran lines 272–280).
+        # The luminosity equation, the epsilon derivatives zero below the burning cutoff (Fortran lines 283–291).
         ql = 0.0
         qlt = 0.0
         qlp = 0.0
         qed = 0.0
         qet = 0.0
 
-        # Nuclear energy above TCUT(1) (Fortran lines 281–320).
+        # Nuclear energy above TCUT(1) (Fortran lines 292–331).
         if tl > tcut[1]:
             # Through `network_point` (engeb._engeb_point).
             n = network_point(dl, tl, hcomp, iu, hrs, eng)
@@ -904,7 +920,7 @@ def _coefft_nb(start: int, m: int, ksaha: int, delts: float, hd: np.ndarray, hha
             qlt = qlt + qet + qed * qdt
             qlp = qlp + qed * qdp
 
-        # Gravothermal energy, no rotation here (Fortran lines 321–368).
+        # Gravothermal energy, no rotation here (Fortran lines 332–379).
         if lntrpy:
             dt = deltsi
             if lmdot:
@@ -936,13 +952,13 @@ def _coefft_nb(start: int, m: int, ksaha: int, delts: float, hd: np.ndarray, hha
                              / hs2[im])
                 ql = ql - derot[im]
 
-        # Fortran lines 369–372.
+        # Fortran lines 380–383.
         cccql = clnsun * hs1[im]
         ql = cccql * ql
         qlp = cccql * qlp
         qlt = cccql * qlt
 
-        # REDUCE for each pair of points; the central conditions at 1 (Fortran lines 373–387).
+        # REDUCE for each pair of points; the central conditions at 1 (Fortran lines 384–398).
         if im > 1:
             _reduce_nb(im, hha, hhb, hl, hmax, hp, hr, hs, ht, qp0, qp, qpr0, qpr, qpp0, qpp, qt0, qt, qtr0, qtr, qtl0,
                        qtl, qtp0, qtp, qtt0, qtt, qr0, qr, qrr0, qrr, qrp0, qrp, qrt0, qrt, ql0, ql, qlp0, qlp, qlt0,
@@ -955,7 +971,7 @@ def _coefft_nb(start: int, m: int, ksaha: int, delts: float, hd: np.ndarray, hha
             hha[4, 2, 1] = -qlt
             hhb[4, 1] = clni * ql - b
 
-        # This point's equations, for the next (Fortran lines 388–402).
+        # This point's equations, for the next (Fortran lines 399–413).
         qp0 = qp
         qpr0 = qpr
         qpp0 = qpp
@@ -973,7 +989,7 @@ def _coefft_nb(start: int, m: int, ksaha: int, delts: float, hd: np.ndarray, hha
         qlt0 = qlt
 
         # Per-point physics for output and other routines; EG stale at HT = TCUT(1) exactly, as in the Fortran
-        # (Fortran lines 403–453).
+        # (Fortran lines 414–464).
         svel[im] = vel
         if ht[im] < tcut[1]:
             sesum[im] = 0.0
@@ -1002,7 +1018,7 @@ def _coefft_nb(start: int, m: int, ksaha: int, delts: float, hd: np.ndarray, hha
         svel[im] = vel
         scp[im] = qcp
 
-        # Gamma_1, always (Fortran lines 454–471).
+        # Gamma_1, always (Fortran lines 465–482).
         chrh = 1.0 / qdp
         cht = -chrh * qdt
         cv = qcp - math.exp(cln * (hp[im] - hd[im] - ht[im])) * (cht * cht) / chrh
@@ -1010,7 +1026,7 @@ def _coefft_nb(start: int, m: int, ksaha: int, delts: float, hd: np.ndarray, hha
         pqdp[im] = qdp
         pqdt[im] = qdt
 
-        # With rotation (Fortran lines 474–488).
+        # With rotation (Fortran lines 485–499).
         if lrot:
             sqot[im] = qot
             if sesum[im] > 0.0:
@@ -1021,7 +1037,7 @@ def _coefft_nb(start: int, m: int, ksaha: int, delts: float, hd: np.ndarray, hha
                 fracnuc[im] = 0.0
             sqet[im] = qet
 
-        # For the pulsation output (Fortran lines 489–503; PQDP and PQDT again, as above).
+        # For the pulsation output (Fortran lines 500–514; PQDP and PQDT again, as above).
         if lpulse:
             pqed[im] = qed
             pqet[im] = qet

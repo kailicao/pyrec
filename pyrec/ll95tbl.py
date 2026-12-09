@@ -25,7 +25,7 @@ NUMD = 19     # densities, log R = log(rho/T6**3)
 NUMX = 10     # hydrogen abundances
 NUMZ = 13     # metallicities
 NUMXZ = 126   # tables in the file
-TABLE_VERSION = 1  # the binary copy's version (npyio.cached_table): raised when _read_tables changes
+TABLE_VERSION = 2  # the binary copy's version (npyio.cached_table): raised when _read_tables changes
 CORNER_FILL = 9.999  # log kappa set in the corner of a table without data (9.999D0, Fortran lines 144–170).
 
 

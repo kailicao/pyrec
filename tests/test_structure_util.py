@@ -50,7 +50,7 @@ JSON = teu.JSON  # dimensions_mod's JSON (the Fortran arrays' length).
 
 ENGEB_HEAD = (13, 462)  # engeb.f: USE DIMENSIONS_MOD ... SAVE.
 SPLINE_HEAD = (6, 48)  # spline.f: IMPLICIT NONE ... the declarations (no USE).
-CRRECT_HEAD = (26, 109)  # crrect.f: USE DIMENSIONS_MOD ... SAVE.
+CRRECT_HEAD = (26, 110)  # crrect.f: USE DIMENSIONS_MOD ... SAVE.
 
 needs_gfortran = teu.needs_gfortran
 _check = teu._check
@@ -254,12 +254,12 @@ def _crrect_rows(rng) -> list:
 
 @needs_gfortran
 def test_crrect_largest() -> None:
-    """crrect_largest against crrect.f lines 214–240 (loops 30 and 40): HMAX and NHMAX."""
+    """crrect_largest against crrect.f lines 226–252 (loops 30 and 40): HMAX and NHMAX."""
     rng = np.random.default_rng(RNG_SEED + 30)
     rows = _crrect_rows(rng)
     args = {"M": ("INTEGER", ""), "HHB": ("REAL*8", "4,JSON"), "HL": ("REAL*8", "JSON"), "HMAX": ("REAL*8", "4"),
             "NHMAX": ("INTEGER", "4"), "TEST": ("REAL*8", "")}
-    fort = fortran_mixed("crrect.f", CRRECT_HEAD, [(214, 240)], args, ["M", "HHB", "HL"], ["HMAX", "NHMAX"], rows,
+    fort = fortran_mixed("crrect.f", CRRECT_HEAD, [(226, 252)], args, ["M", "HHB", "HL"], ["HMAX", "NHMAX"], rows,
                          [("d", 4), ("i", 4)])
     for f in (crrect_m.crrect_largest, crrect_m._crrect_largest_nb):
         for r, want in zip(rows, fort):
@@ -276,7 +276,7 @@ def test_crrect_largest() -> None:
 
 @needs_gfortran
 def test_crrect_apply() -> None:
-    """crrect_apply against crrect.f lines 282–291 (loop 90): the damped corrections added to HP, HPP, HT, HTT, HR,
+    """crrect_apply against crrect.f lines 294–303 (loop 90): the damped corrections added to HP, HPP, HT, HTT, HR,
     and HL."""
     rng = np.random.default_rng(RNG_SEED + 31)
     rows, py = [], []
@@ -290,7 +290,7 @@ def test_crrect_apply() -> None:
     names = ["HP", "HPP", "HT", "HTT", "HR", "HL"]
     args = {"M": ("INTEGER", ""), "FACT": ("REAL*8", ""), "HHB": ("REAL*8", "4,JSON"),
             **{n: ("REAL*8", "JSON") for n in names}, "TEMP": ("REAL*8", "")}
-    fort = fortran("crrect.f", CRRECT_HEAD, [(282, 291)], args, ["M", "FACT", "HHB", *names], names, rows)
+    fort = fortran("crrect.f", CRRECT_HEAD, [(294, 303)], args, ["M", "FACT", "HHB", *names], names, rows)
 
     def run(f):
         out = []

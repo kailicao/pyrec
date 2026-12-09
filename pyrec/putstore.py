@@ -1,4 +1,4 @@
-"""Python version of putstore.f (YREC 7be4133): writes a verbose model to
+"""Python version of putstore.f (YREC 7be4133 with its pull requests' fixes): writes a verbose model to
 the .store file."""
 
 import math
@@ -19,19 +19,19 @@ from pyrec.wrtmil import wrtmil
 from pyrec.wrtmod import wrtmod
 
 # Locals kept between calls (SAVE). ATM keeps its last value when KTTAU is
-# not 0-4; JXBEG, JXEND, LSHELL are never set (see the page, bug 3)
-# (Fortran lines 51–52, 131). ATM starts as gfortran leaves an unset SAVE'd
-# CHARACTER*4: four NUL bytes, which KTTAU = 5 (no branch, lines 135–145; the
-# page's bug 2) writes into the flags line, as the Fortran's .store shows.
+# not 0-5; JXBEG, JXEND, LSHELL are never set (see the page, bug 3)
+# (Fortran lines 55–56, 135). ATM starts as gfortran leaves an unset SAVE'd
+# CHARACTER*4: four NUL bytes, which a KTTAU outside 0-5 (lines 139–153)
+# writes into the flags line.
 atm = '\0\0\0\0'
 jxbeg = 0
 jxend = 0
 lshell = False
 
-_ATM_LABELS = {0: 'EDD ', 1: 'KS  ', 2: 'HRA ', 3: 'KUR ', 4: 'ALL '}
+_ATM_LABELS = {0: 'EDD ', 1: 'KS  ', 2: 'HRA ', 3: 'KUR ', 4: 'ALL ', 5: 'K/C '}  # 5: YREC's fix of putstore.f bug 2
 
 # Output formats are approximate: Fortran's 0PE (0.ddd) is written as
-# Python's E (d.ddd). FORMATs 1013 and 1014 (Fortran lines 200–209).
+# Python's E (d.ddd). FORMATs 1013 and 1014 (Fortran lines 208–217).
 _FMT1013 = ('# JCORE  JENV  CMIXL  EOS  ATM  ALOK HIK  LPUREZ  COMPMIX'
             '  LEXCOM  LDIFY  LDIFZ  LSEMIC  LOVSTC  LOVSTE  LOVSTM'
             '  LROT  LINSTB  LJDOT0  LDISK  TDISK  PDISK  WMAX  LSTORE'
@@ -42,8 +42,7 @@ _FMT1014 = (
     'O17 O18 H2 Li6 Li7 Be9 OPACITY GRAV DELR DEL DELAD V_CONV GAM1 HII HEII HEIII '
     'BETA ETA PPI PPII PPIII CNO TRIPLE_ALPHA E_NUC E_NEU E_GRAV CP DLNRHODLNT A '
     'RP/RE FP FT J/M MOMENT DEL_KE V_ES V_GSF V_SS VTOT ')
-# FORMAT 55 (Fortran lines 267–278). Suspected bug (see the page): '3HE'
-# names the triple-alpha column.
+# FORMAT 55 (Fortran lines 280–295).
 _FMT55 = (
     '\n'
     ' SHELL       MASS             RADIUS             LUMINOSITY            '
@@ -53,7 +52,7 @@ _FMT55 = (
     '    O17             O18             H2              Li6             Li7'
     '             Be9           OPAC       GRAV        DELR        DEL      '
     '   DELA       V_CONV     GAM1      HII     HEII     HEIII    BETA      '
-    'ETA       PPI         PPII       PPIII        CNO         3HE         '
+    'ETA       PPI         PPII       PPIII        CNO         3ALPHA      '  # YREC's fix of putstore.f bug 4
     'E_NUC        E_NEU       E_GRAV          A           RP/RE           FP'
     '            FT           J/M          MOMENT        DEL_KE       V_ES '
     '      V_GSF      V_SS       VTOT   \n')
@@ -124,7 +123,7 @@ def putstore(hcomp: np.ndarray, hd: np.ndarray, hl: np.ndarray, hp: np.ndarray, 
     (LSTROT) columns; then, with LSTATM or LSTENV, the envelope and
     atmosphere through wrtmil (LMILNE) and wrtmod.
 
-    Translates: putstore.f#PUTSTORE (7be4133)
+    Translates: putstore.f#PUTSTORE (7be4133 with its pull requests' fixes)
 
     Arguments: the model's arrays (hcomp ... lc, omega, hs1, eta2, r0, fp,
     ft, hjm, hi; index 0 unused), the envelope triangle (trit, tril, ps,
@@ -142,12 +141,11 @@ def putstore(hcomp: np.ndarray, hd: np.ndarray, hl: np.ndarray, hp: np.ndarray, 
     sc = scrtch_mod
     t2 = temp2_mod
 
-    # Physics flags. Atmosphere flag ATM (Fortran lines 133–145).
-    # Suspected bug (see the page): KTTAU = 5 has no label.
+    # Physics flags. Atmosphere flag ATM (Fortran lines 137–153).
     if n.kttau in _ATM_LABELS:
         atm = _ATM_LABELS[n.kttau]
 
-    # Equation of state flag EOS (Fortran lines 146–163).
+    # Equation of state flag EOS (Fortran lines 154–171).
     eos = 'SAHA  '
     if n.ldh:
         eos = 'SAH+DH'
@@ -166,23 +164,23 @@ def putstore(hcomp: np.ndarray, hd: np.ndarray, hl: np.ndarray, hp: np.ndarray, 
             if n.ldh:
                 eos = 'OP6+DH'
 
-    # Low-temperature opacity flag, always NONE (Fortran lines 164–169).
+    # Low-temperature opacity flag, always NONE (Fortran lines 172–177).
     # Question (see the page): no label for LALEX06.
     alok = 'NONE'
 
-    # High-temperature opacity flag (Fortran lines 170–174).
+    # High-temperature opacity flag (Fortran lines 178–182).
     hik = 'NONE'
     if n.lopal95:
         hik = 'OP95'
 
-    # Never true: no branch sets ' ? ' (Fortran lines 176–180).
+    # Never true: no branch sets ' ? ' (Fortran lines 184–188).
     if atm == ' ? ':
         iounits_mod.write(iounits_mod.ishort,
                           '*** YREC7 input file, flags, etc., have been '
                           'defaulted.  ***')
 
     # The stitched format, or the old one, not both (JvS 09/25) (Fortran
-    # lines 182–210).
+    # lines 190–218).
     if n.lstch:
         if ccout_mod.lphhd:
             iounits_mod.write(istor, _FMT1013)
@@ -195,7 +193,7 @@ def putstore(hcomp: np.ndarray, hd: np.ndarray, hl: np.ndarray, hp: np.ndarray, 
         return
 
     # Header record (FORMATs 10-13): the decimals depend on DAGE's size
-    # (Fortran lines 212–229).
+    # (Fortran lines 220–237).
     if dage < 1.0e3:
         head = "".join(f"{v:16.11f}" for v in (smass, teffl, bl, hstot, dage))
     else:
@@ -210,22 +208,23 @@ def putstore(hcomp: np.ndarray, hd: np.ndarray, hl: np.ndarray, hp: np.ndarray, 
     iounits_mod.write(istor, f"MOD2 {model:8d}{m:8d}" + head
                       + f"{ddage:18.10E}{hs[1]:16.12f}{hs[m]:16.12f}")
 
-    # Physics flags (FORMAT 30) (Fortran lines 231–237).
+    # Physics flags (FORMAT 30) (Fortran lines 239–245).
     iounits_mod.write(istor, _flags_line(jcore, jenv, cmixl, eos, alok,
                                          hik, compmix))
 
-    # Luminosities: if TLUMX are in solar units, convert to erg/s (decided
-    # by comparing with 1e20), in place (Fortran lines 239–251).
-    # Question (see the page): duplicated code.
+    # Luminosities: if TLUMX are in solar units, a copy converted to erg/s (decided by comparing with 1e20)
+    # (Fortran lines 247–264; YREC's fix of putmodel2.f bug 1, as in PUTMODEL2: the caller's TLUMX was converted in
+    # place). Question (see the page): duplicated code.
+    tlumxo = tlumx.copy()
     cccmax = max(tlumx[1], tlumx[2], tlumx[3], tlumx[4], tlumx[5],
                  abs(tlumx[6]), tlumx[7])
     if cccmax <= 1.0e20:
         for j in range(1, 8):
-            tlumx[j] = tlumx[j] * c.clsun
+            tlumxo[j] = tlumx[j] * c.clsun
     iounits_mod.write(istor, 'TLUMX     '
-                      + "".join(f"{tlumx[j]:17.9E}" for j in range(1, 8)))
+                      + "".join(f"{tlumxo[j]:17.9E}" for j in range(1, 8)))
 
-    # Envelope data (FORMAT 50) (Fortran lines 253–260).
+    # Envelope data (FORMAT 50) (Fortran lines 266–273).
     for i in range(1, 4):
         i0 = i
         if ftri < 0.0:
@@ -235,12 +234,12 @@ def putstore(hcomp: np.ndarray, hd: np.ndarray, hl: np.ndarray, hp: np.ndarray, 
             f"{ps[i]:16.12f}{ts[i]:16.12f}{rs[i]:16.12f}"
             + "".join(f"{cfenv[3 * i - 3 + j]:20.12E}" for j in range(1, 4)))
 
-    # Which shells to print (Fortran line 262). Suspected bug (see the
+    # Which shells to print (Fortran line 275). Suspected bug (see the
     # page): jxbeg, jxend and lshell are never set.
     id_ = np.zeros(len(hs), dtype=int)
     idm = pindex(jxbeg, jxend, lshell, m, id_, 0)
 
-    # One line per selected shell (Fortran lines 264–339).
+    # One line per selected shell (Fortran lines 277–356).
     if n.lstmod:
         iounits_mod.write(istor, _FMT55)
         cg = math.exp(c.cln * c.cgl)
@@ -248,7 +247,7 @@ def putstore(hcomp: np.ndarray, hd: np.ndarray, hl: np.ndarray, hp: np.ndarray, 
             i = id_[ii]
 
             # The basic columns, led by MODEL (FORMAT 62) (Fortran lines
-            # 284–303).
+            # 301–320).
             line = (f"{model:6d} {i:6d}{hs[i]:18.14f}{hr[i]:18.14f}"
                     f"{hl[i]:24.16E}{hp[i]:18.14f} {ht[i]:18.14f} "
                     f"{hd[i]:18.14f}{omega[i]:24.16E} {_l(lc[i])}"
@@ -256,7 +255,7 @@ def putstore(hcomp: np.ndarray, hd: np.ndarray, hl: np.ndarray, hp: np.ndarray, 
                     + "".join(_e0p(hcomp[j, i], 16, 8) for j in range(4, 16))
                     + "  ")
 
-            # Additional physics (FORMAT 63) (Fortran lines 304–316).
+            # Additional physics (FORMAT 63) (Fortran lines 321–333).
             if n.lstphys:
                 sg = math.exp(c.cln * (c.cgl - 2.0 * hr[i])) * hs1[i]
                 # Question (see the page): the ionization fractions are
@@ -275,7 +274,7 @@ def putstore(hcomp: np.ndarray, hd: np.ndarray, hl: np.ndarray, hp: np.ndarray, 
                      + "".join(_e0p(v, 12, 4) for v in vals[12:17])
                      + "".join(_e0p(v, 13, 5) for v in vals[17:20]))
 
-            # Additional rotation info (FORMAT 64) (Fortran lines 317–328).
+            # Additional rotation info (FORMAT 64) (Fortran lines 334–345).
             if n.lstrot and n.lrot:
                 fm = math.exp(c.cln * hs[i])
                 duma = c.cc13 * (omega[i] * omega[i]) / (cg * fm) * 5.0 / (2.0 + eta2[i])
@@ -291,12 +290,12 @@ def putstore(hcomp: np.ndarray, hd: np.ndarray, hl: np.ndarray, hp: np.ndarray, 
                      + "".join(_e0p(v, 11, 3) for v in rot[7:]))
             iounits_mod.write(istor, line)
 
-    # The envelope and atmosphere (Fortran lines 340–349).
+    # The envelope and atmosphere (Fortran lines 357–366).
     if n.lstatm or n.lstenv:
         if n.lmilne:
             wrtmil(hcomp, hd, hl, hp, hr, hs1, m, model)
         wrtmod(m, jenv, hcomp, hs1, hd, hl, hp, hr, ht, model, bl, teffl,
                fp, ft, hs, dage, cmixl, xmsol)
 
-    # FORMAT 65, (/,/) (Fortran lines 351–352).
+    # FORMAT 65, (/,/) (Fortran lines 368–369).
     iounits_mod.write(istor, '\n\n')

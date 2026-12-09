@@ -1,4 +1,4 @@
-"""Python version of mdot.f (YREC 7be4133): mass loss or accretion over a
+"""Python version of mdot.f (YREC 7be4133 with its pull requests' fixes): mass loss or accretion over a
 step."""
 
 import math
@@ -27,7 +27,7 @@ def mdot(delts: float, hcomp: np.ndarray, hd: np.ndarray, hjm: np.ndarray, hp: n
     and shell masses, remove angular momentum with lost mass, and mix
     accreted matter into the surface convection zone.
 
-    Translates: mdot.f#MDOT (7be4133)
+    Translates: mdot.f#MDOT (7be4133 with its pull requests' fixes)
 
     Arguments: the step delts (s); the model hcomp[species, shell], hd, hjm,
     hp, hr, hs, hs1, hs2, ht, omega (arrays, index 0 unused, changed in
@@ -59,9 +59,11 @@ def mdot(delts: float, hcomp: np.ndarray, hd: np.ndarray, hjm: np.ndarray, hp: n
     dmczt = sumdm
 
     # Mass of the surface convection zone below the fitting point (Fortran
-    # lines 118–123).
-    # Suspected bug (see the page): a hard stop with code 911 only.
+    # lines 118–130).
+    # With no surface convection zone the run stops, saying why (YREC's fix of mdot.f bug 2: a stop with code 911
+    # only).
     if jenv == m:
+        print(" MDOT: NO SURFACE CONVECTION ZONE; STOPPED")
         raise SystemExit(911)
     if jenv > 1:
         dmcz = hs1[m] - hs1[jenv]
@@ -69,7 +71,7 @@ def mdot(delts: float, hcomp: np.ndarray, hd: np.ndarray, hjm: np.ndarray, hp: n
         dmcz = hs1[m]
 
     # Maximum step: not too much mass from the zone (FCZDMDT) or from the
-    # star (FTOTDMDT) (Fortran lines 128–145).
+    # star (FTOTDMDT) (Fortran lines 135–152).
     # A zero rate sets no limit.
     if rate > 0.0:
         dttot = nmlpar_mod.ftotdmdt * smass * c.cmsun / rate
@@ -87,7 +89,7 @@ def mdot(delts: float, hcomp: np.ndarray, hd: np.ndarray, hjm: np.ndarray, hp: n
         delts = dtmax
 
     # Turn accretion off once the disk is exhausted (MHP 8/10) (Fortran
-    # lines 147–157).
+    # lines 154–164).
     # Suspected bug (see the page): a negative step if sage > tdisk.
     if nmlpar_mod.ldisk and dmdt > 0.0:
         test = disk_mod.sage + 1.0e-9 * delts / c.csecyr
@@ -99,11 +101,11 @@ def mdot(delts: float, hcomp: np.ndarray, hd: np.ndarray, hjm: np.ndarray, hp: n
     else:
         ldone = False
 
-    # Mass change in g (Fortran line 159).
+    # Mass change in g (Fortran line 166).
     delm = dmdt * c.cmsun * delts / c.csecyr
 
     # Accretion: mean thermal energy and structure changes of the zone
-    # (Fortran lines 162–202).
+    # (Fortran lines 169–209).
     if delm > 0.0:
         # ethnew and fac are not used (see the page).
         ethnew = (eacc * delm + ethav * sumdm) / (delm + sumdm)
@@ -136,7 +138,7 @@ def mdot(delts: float, hcomp: np.ndarray, hd: np.ndarray, hjm: np.ndarray, hp: n
                 hr[j] = math.log10(rnew)
 
     # Rotation and mass loss: the lost matter carries its local specific
-    # angular momentum (a thermal wind) (Fortran lines 206–236).
+    # angular momentum (a thermal wind) (Fortran lines 213–243).
     if nmlpar_mod.lrot and delm < 0.0:
         surfi = 2.0 / 3.0 * rtot**2
         walpcz = nmlpar_mod.walpcz
@@ -160,7 +162,7 @@ def mdot(delts: float, hcomp: np.ndarray, hd: np.ndarray, hjm: np.ndarray, hp: n
         # J/M is scaled below, once the new shell masses are known.
 
     # Remove mass in the convection zone: compress toward its base
-    # (hs1: shell centres in g; hs: log10 of hs1) (Fortran lines 240–258).
+    # (hs1: shell centres in g; hs: log10 of hs1) (Fortran lines 247–265).
     # A fully convective star (dmcz = hs1[m]) is compressed about the center.
     if delm < 0.0:
         fx = (dmcz + delm) / dmcz
@@ -174,7 +176,7 @@ def mdot(delts: float, hcomp: np.ndarray, hd: np.ndarray, hjm: np.ndarray, hp: n
                 hs[i] = math.log10(hs1[i])
 
     # New total mass in solar units (smass) and log g (hstot, stotal)
-    # (Fortran lines 262–270).
+    # (Fortran lines 269–277).
     smass = smass + delm / c.cmsun
     masschg2_mod.smass0 = smass
     dmsun0 = delm / c.cmsun
@@ -184,7 +186,7 @@ def mdot(delts: float, hcomp: np.ndarray, hd: np.ndarray, hjm: np.ndarray, hp: n
     hstot = math.log10(hstot2)
     comp_mod.stotal = hstot
 
-    # Shell masses hs2 (g) (Fortran lines 276–280).
+    # Shell masses hs2 (g) (Fortran lines 283–287).
     # With jenv = 1 the innermost shell runs from the center to the
     # midpoint of hs1[1] and hs1[2] (the hs1[0] = -hs1[1] convention).
     if jenv == 1:
@@ -194,7 +196,7 @@ def mdot(delts: float, hcomp: np.ndarray, hd: np.ndarray, hjm: np.ndarray, hp: n
     hs2[m] = hstot2 - 0.5 * (hs1[m] + hs1[m - 1])
 
     # Scale J/M on the new shell masses, so the zone holds exactly cjnew
-    # (Fortran lines 282–291).
+    # (Fortran lines 289–298).
     if nmlpar_mod.lrot and delm < 0.0:
         cjsum = 0.0
         for j in range(jenv, m + 1):
@@ -203,12 +205,12 @@ def mdot(delts: float, hcomp: np.ndarray, hd: np.ndarray, hjm: np.ndarray, hp: n
         for j in range(jenv, m + 1):
             hjm[j] = hjm[j] * ratio
 
-    # Fortran lines 293–295.
+    # Fortran lines 300–302.
     comp_mod.senv = hs[m] - hstot
     lnew = True
 
     # Accretion: remix the zone with the accreted composition (Fortran
-    # lines 300–321).
+    # lines 307–328).
     if delm > 0.0:
         for i in range(1, 12):
             # The zone's own sum(X dm), over the shell masses before the
@@ -226,7 +228,7 @@ def mdot(delts: float, hcomp: np.ndarray, hd: np.ndarray, hjm: np.ndarray, hp: n
                 hcomp[i, j] = abund
         deuter_mod.fmassacc = delm
 
-    # Fortran line 323.
+    # Fortran line 330.
     if ldone:
         nmlpar_mod.lmdot = False
     return delts, hstot, lnew, rmu, smass, dmdt, senvold

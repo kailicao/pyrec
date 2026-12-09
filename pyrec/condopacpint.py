@@ -1,4 +1,4 @@
-"""Python version of condopacpint.f (YREC 7be4133): the conductive opacity
+"""Python version of condopacpint.f (YREC 7be4133 with its pull requests' fixes): the conductive opacity
 of an H/He/metal mixture from Potekhin's conductivities.
 
 Functions
@@ -24,7 +24,7 @@ AOX = 16.0
 OCL_NONE = 9.9998  # log10 of the opacity standing for "no conduction" (9.9998D0, Fortran line 47).
 TL_MIN, TL_MAX = 3.0, 9.0  # The table's range in log T (K) (3.0D0, 9.0D0, line 53).
 DL_MAX = 9.75  # The table's top in log rho (g/cm^3) (9.75D0, line 53).
-DL_MIN = -6.0  # The table's bottom in log rho; below it, an extrapolation (-6.0D0, lines 54 and 82).
+DL_MIN = -6.0  # The table's bottom in log rho; below it, an extrapolation (-6.0D0, lines 54 and 92).
 
 
 # --- Utilities (each routine its own copies) --------------------------------------------------------------------
@@ -69,7 +69,7 @@ def condopacpint(dl: float, tl: float, x: float, z: float, oc: float, ocl: float
     fraction, then kappa = 16 sigma T^3 / (3 rho K); extrapolated linearly
     below log rho = -6.
 
-    Translates: condopacpint.f#CONDOPACPINT (7be4133)
+    Translates: condopacpint.f#CONDOPACPINT (7be4133 with its pull requests' fixes)
 
     Parameters
     ----------
@@ -131,13 +131,14 @@ def condopacpint(dl: float, tl: float, x: float, z: float, oc: float, ocl: float
             condz = 10.0 ** (-condzl)
             condl = -math.log10(wth1 * condx + wthe4 * condy + wtox * condz)
 
-            # The mixture's derivatives (Fortran lines 68–74).
-            # Suspected bug (see the page): the factor condl (log K).
-            qodc = condl * (wth1 * qodcx + wthe4 * qodcy + wtox * qodcz)
-            # Suspected bug (see the page): the density derivatives again.
-            qotc = condl * (wth1 * qodcx + wthe4 * qodcy + wtox * qodcz)
+            # The mixture's derivatives (Fortran lines 68–84): the harmonic sum's, each composition weighted by its
+            # share of 1/K, WT*CONDX*K, K = 10**CONDL (YREC's fix of condopacpint.f bug 1: the factor was CONDL).
+            qodc = 10.0 ** condl * (wth1 * condx * qodcx + wthe4 * condy * qodcy + wtox * condz * qodcz)
+            # The temperature derivatives, weighted as the density derivatives are (YREC's fix of condopacpint.f
+            # bug 2: the density derivatives were taken again).
+            qotc = 10.0 ** condl * (wth1 * condx * qotcx + wthe4 * condy * qotcy + wtox * condz * qotcz)
 
-            # The conductive opacity (Fortran lines 76–80).
+            # The conductive opacity (Fortran lines 86–90).
             ocl = -3.5194 + 3.0 * tl - dl - condl
             qodc = -1.0 - qodc
             qotc = 3.0 - qotc
@@ -145,19 +146,19 @@ def condopacpint(dl: float, tl: float, x: float, z: float, oc: float, ocl: float
             oc = 10.0 ** ocl
 
         if dl < DL_MIN and rl >= 0.0:
-            # Extrapolate from log rho = -6: the table there (Fortran lines 82–86).
+            # Extrapolate from log rho = -6: the table there (Fortran lines 92–96).
             condxl, qodc, qotc = condopacp(1.0, tl, -6.0, 0.0, 0.0, 0.0)
             condyl, crap, crap2 = condopacp(2.0, tl, -6.0, 0.0, 0.0, 0.0)
             condzl, crap, crap2 = condopacp(8.0, tl, -6.0, 0.0, 0.0, 0.0)
 
-            # Their harmonic sum (Fortran lines 88–92).
+            # Their harmonic sum (Fortran lines 98–105).
             condx = 10.0 ** (-condxl)
             condy = 10.0 ** (-condyl)
             condz = 10.0 ** (-condzl)
-            # Suspected bug (see the page): no minus sign here, unlike above.
-            condl = math.log10(wth1 * condx + wthe4 * condy + wtox * condz)
+            # CONDL with the sign it has above, log K (YREC's fix of condopacpint.f bug 3: the sign was left out).
+            condl = -math.log10(wth1 * condx + wthe4 * condy + wtox * condz)
 
-            # The opacity at log rho = -6, extrapolated to dl (Fortran lines 96–101).
+            # The opacity at log rho = -6, extrapolated to dl (Fortran lines 109–114).
             ocl = -3.5194 + 3.0 * tl + 6.0 - condl
             qodc = -1.0 - qodc
             qotc = 3.0 - qotc
@@ -175,7 +176,7 @@ def condopacpint(dl: float, tl: float, x: float, z: float, oc: float, ocl: float
 @accel.njit(_nrt=False)
 def _condopacpint_nb(dl: float, tl: float, x: float, z: float, fxion: np.ndarray, at: np.ndarray, ar: np.ndarray,
                      az: np.ndarray, akap: np.ndarray, guess: np.ndarray) -> tuple:
-    """condopacpint's kernel (Fortran lines 24–101): condopacp's table (at, ar, az, akap) and HUNT's guesses
+    """condopacpint's kernel (Fortran lines 24–114): condopacp's table (at, ar, az, akap) and HUNT's guesses
     (IZ, IT, IR in guess, changed in place) passed in; returns (oc, ocl, qodc, qotc, lcondo, status), status 0 or
     condopacp's stop (1-3)."""
     wth1, wthe4, wtox = _condopacpint_weights_nb(x, z, fxion)
@@ -200,8 +201,8 @@ def _condopacpint_nb(dl: float, tl: float, x: float, z: float, fxion: np.ndarray
             condy = 10.0 ** (-condyl)
             condz = 10.0 ** (-condzl)
             condl = -math.log10(wth1 * condx + wthe4 * condy + wtox * condz)
-            qodc = condl * (wth1 * qodcx + wthe4 * qodcy + wtox * qodcz)
-            qotc = condl * (wth1 * qodcx + wthe4 * qodcy + wtox * qodcz)
+            qodc = 10.0 ** condl * (wth1 * condx * qodcx + wthe4 * condy * qodcy + wtox * condz * qodcz)
+            qotc = 10.0 ** condl * (wth1 * condx * qotcx + wthe4 * condy * qotcy + wtox * condz * qotcz)
             ocl = -3.5194 + 3.0 * tl - dl - condl
             qodc = -1.0 - qodc
             qotc = 3.0 - qotc
@@ -220,7 +221,7 @@ def _condopacpint_nb(dl: float, tl: float, x: float, z: float, fxion: np.ndarray
             condx = 10.0 ** (-condxl)
             condy = 10.0 ** (-condyl)
             condz = 10.0 ** (-condzl)
-            condl = math.log10(wth1 * condx + wthe4 * condy + wtox * condz)
+            condl = -math.log10(wth1 * condx + wthe4 * condy + wtox * condz)
             ocl = -3.5194 + 3.0 * tl + 6.0 - condl
             qodc = -1.0 - qodc
             qotc = 3.0 - qotc

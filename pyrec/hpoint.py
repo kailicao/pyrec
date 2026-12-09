@@ -1,4 +1,4 @@
-"""Python version of hpoint.f (YREC 7be4133): rezoning the model at the
+"""Python version of hpoint.f (YREC 7be4133 with its pull requests' fixes): rezoning the model at the
 start of each step.
 
 Functions
@@ -6,11 +6,11 @@ Functions
 hpoint : The rezoning (the routine: plain Python around the kernels below when accel.USE_NUMBA).
 _stop_insertion : FORMAT 104 and the stop, where the X or Z point insertion would run past JSON.
 _fmt_row : One row of the debug table (its FORMAT).
-_rezone_plain : The plain code from the flags to the variables on the new points (Fortran lines 190–692).
+_rezone_plain : The plain code from the flags to the variables on the new points (Fortran lines 194–704).
 _interp_nb : One variable moved to the new points by OSPLIN (compiled).
 _rezone_nb : _rezone_plain's kernel, with a status where the plain code stops.
-_transfer_nb : The new points copied into the model (Fortran lines 733–750).
-_masses_nb : The masses HS1 and HS2 (Fortran lines 763–773).
+_transfer_nb : The new points copied into the model (Fortran lines 745–762).
+_masses_nb : The masses HS1 and HS2 (Fortran lines 775–785).
 
 Constants
 ---------
@@ -50,6 +50,7 @@ from pyrec import splinc as splinc_mod  # the module: its SAVE'd array U
 from pyrec import temp_mod
 from pyrec.fpft import fpft
 from pyrec.getrot import getrot
+from pyrec.hsubp import hsubp
 from pyrec.momi import momi
 from pyrec.osplin import _osplin_nb, osplin
 from pyrec.ovrot import ovrot
@@ -60,7 +61,7 @@ from pyrec.physic import physic
 
 JSON = dimensions_mod.json
 
-# The Fortran's local arrays (Fortran lines 72–79, 128–137). HPOINT has
+# The Fortran's local arrays (Fortran lines 76–83, 132–141). HPOINT has
 # SAVE, so they keep their values between calls; they are module-level here
 # for the same reason (the debug table can print entries of HKO and HFO left
 # from an earlier call).
@@ -84,8 +85,8 @@ ixflag = np.zeros(JSON + 1, dtype=int)
 # DATA ID: the species of HCOMPM that were interpolated (index 0 unused);
 # still declared in the Fortran, unused since the regrid of HCOMPM went.
 ID = np.array([0, 1, 2, 4, 5, 6, 7, 9])
-NSPEC = 11  # IEND, the species followed ... (Fortran line 146)
-NSPEC_EXCOM = 15  # ... or with LEXCOM (Fortran line 147).
+NSPEC = 11  # IEND, the species followed ... (Fortran line 150)
+NSPEC_EXCOM = 15  # ... or with LEXCOM (Fortran line 151).
 
 
 def _stop_insertion(what: str, npts: int) -> None:
@@ -139,7 +140,7 @@ def hpoint(m: int, hstot: float, hs: np.ndarray, hs1: np.ndarray, hs2: np.ndarra
     points, recompute the shell masses and, for rotating models, the
     rotation and the start-of-step physics.
 
-    Translates: hpoint.f#HPOINT (7be4133)
+    Translates: hpoint.f#HPOINT (7be4133 with its pull requests' fixes)
 
     Arrays have index 0 unused and are changed in place.
 
@@ -193,14 +194,14 @@ def hpoint(m: int, hstot: float, hs: np.ndarray, hs1: np.ndarray, hs2: np.ndarra
 
     # Rezone so that the user's maximum jumps between successive points in
     # P, L, X and Z are not exceeded; flag real discontinuities. IEND is the
-    # number of species followed (Fortran lines 144–147).
+    # number of species followed (Fortran lines 148–151).
     lreset = False
     iend = NSPEC
     if nmlpar_mod.lexcom:
         iend = NSPEC_EXCOM
 
     # Outermost Henyey point colder than the minimum envelope T: drop points
-    # (Fortran lines 149–167).
+    # (Fortran lines 153–171).
     # Question (see the page): the documentation says the code stops.
     if ht[m] < nmlpar_mod.tenv0:
         for i in range(m - 1, 0, -1):  # loop 20
@@ -221,7 +222,7 @@ def hpoint(m: int, hstot: float, hs: np.ndarray, hs1: np.ndarray, hs2: np.ndarra
             sys.exit(1)
 
     # Outermost point hotter than the maximum envelope T: add one point
-    # (Fortran lines 169–186).
+    # (Fortran lines 173–190).
     elif ht[m] > nmlpar_mod.tenv1 and istore != 0:
         m = m + 1
         comp_mod.senv = estore[4]
@@ -242,8 +243,18 @@ def hpoint(m: int, hstot: float, hs: np.ndarray, hs1: np.ndarray, hs2: np.ndarra
                               f"{hp[k]:10.6f}{ht[k]:10.6f}{hr[k]:10.6f}")
         lreset = True
 
+    # The base of the envelope overshoot is found as OVERSH sets it: the first point more than ALPHAE pressure scale
+    # heights (from HSUBP, at the base of the convection zone) below JENV in radius (YREC's fix of hpoint.f bug 3:
+    # ALPHAE was taken as a depth in log P). HSUBP calls the equation of state, so it runs here, before the flags,
+    # which call nothing; the radius ROS goes to the flags' code (the Fortran skips the call when more than 100 flag
+    # points were found, which no case reaches).
+    ros = 0.0
+    if lc[m] and jenv != 1 and nmlpar_mod.lovste:
+        pscald = hsubp(hcomp, hd, hp, hr, hs, ht, jenv, 0.0)
+        ros = math.exp(constants_mod.cln * hr[jenv]) - nmlpar_mod.alphae * pscald
+
     # The flags, the new points, and every variable on them (Fortran lines
-    # 190–692) run as one kernel (_rezone_nb); it hands back to the plain
+    # 194–704) run as one kernel (_rezone_nb); it hands back to the plain
     # code (_rezone_plain) by its status where the run would stop, so that
     # the plain code writes the message and stops. The kernel changes only
     # the work arrays before those stops, which the plain code sets again.
@@ -252,7 +263,7 @@ def hpoint(m: int, hstot: float, hs: np.ndarray, hs1: np.ndarray, hs2: np.ndarra
         status, iflag, too_many, mnew, jc, je = _rezone_nb(
             m, hs, hp, ht, hr, hl, hd, hcomp, lc, omega, jcore, jenv, jxbeg,
             lshell, iend, nmlpar_mod.lrot, nmlpar_mod.lovste,
-            nmlpar_mod.alphae, nmlpar_mod.hpttol, JSON, nflag, chi, xtab,
+            ros, constants_mod.cln, nmlpar_mod.hpttol, JSON, nflag, chi, xtab,
             ytab, y2, splinc_mod.u, hko, hfo, hpmax, ixflag, oldmod_mod.hss,
             oldmod_mod.hpo, oldmod_mod.hlo, oldmod_mod.hto, oldmod_mod.hro,
             oldmod_mod.hdo, oldmod_mod.hcompp, entrop_mod.htt0,
@@ -260,8 +271,8 @@ def hpoint(m: int, hstot: float, hs: np.ndarray, hs1: np.ndarray, hs2: np.ndarra
             deuter_mod.drate0, osplin_mod.m)
     if status == 0:
         jcore, jenv = jc, je
-        # The texts the plain code writes on the way (Fortran lines 225 and
-        # 321–323), the unused OMEGAL, and the saved Teff and surface L.
+        # The texts the plain code writes on the way (Fortran lines 229 and
+        # 333–335), the unused OMEGAL, and the saved Teff and surface L.
         if too_many:
             iounits_mod.write(iounits_mod.ishort,
                               " MORE THAN 100 FLAG POINTS-FIRST 100 RETAINED")
@@ -280,11 +291,11 @@ def hpoint(m: int, hstot: float, hs: np.ndarray, hs1: np.ndarray, hs2: np.ndarra
     else:
         mnew, jcore, jenv = _rezone_plain(
             m, hs, hp, ht, hr, hl, hd, hcomp, lc, omega, jcore, jenv, jxbeg,
-            lshell, iend, teffl)
+            lshell, iend, teffl, ros)
     ntab = m
     ntot = mnew
     # Rotating models: omega, j/m, fp, ft, r0 and eta2 (Fortran lines
-    # 695–702).
+    # 707–714).
     if nmlpar_mod.lrot:
         osplin(oldmod_mod.hss, oldrot_mod.wold, hs, omega, ntab, ntot)
         osplin(oldmod_mod.hss, oldrot_mod.hjx, hs, hjm, ntab, ntot)
@@ -293,7 +304,7 @@ def hpoint(m: int, hstot: float, hs: np.ndarray, hs1: np.ndarray, hs2: np.ndarra
         osplin(oldmod_mod.hss, oldrot_mod.r0x, hs, r0, ntab, ntot)
         osplin(oldmod_mod.hss, oldrot_mod.eta2x, hs, eta2, ntab, ntot)
 
-    # The point distribution, if requested (Fortran lines 706–729).
+    # The point distribution, if requested (Fortran lines 718–741).
     if nmlpar_mod.ldebug and nmlpar_mod.npoint < 9999:
         if model % nmlpar_mod.npoint == 0:
             idebug = iounits_mod.idebug
@@ -328,7 +339,7 @@ def hpoint(m: int, hstot: float, hs: np.ndarray, hs1: np.ndarray, hs2: np.ndarra
                         oldmod_mod.hlo[i],
                         hcomp[1, i], hcomp[3, i], hcomp[9, i]))
 
-    # Transfer the new points (Fortran lines 733–750).
+    # Transfer the new points (Fortran lines 745–762).
     if accel.USE_NUMBA:
         _transfer_nb(mnew, hs, hp, ht, hr, hl, hd, oldmod_mod.hss,
                      oldmod_mod.hpo, oldmod_mod.hto, oldmod_mod.hro,
@@ -351,7 +362,7 @@ def hpoint(m: int, hstot: float, hs: np.ndarray, hs1: np.ndarray, hs2: np.ndarra
             r0[j] = oldrot_mod.r0x[j]
 
     # The energy generation at the start of the step (MHP 6/00) (Fortran
-    # lines 752–758).
+    # lines 764–770).
     # Suspected bug (see the page): HS already holds the new points here
     # (loop 1000), while SESUM and SEG are on the old ones.
     if nmlpar_mod.lrot or (nmlpar_mod.lexcom and nmlpar_mod.lovste):
@@ -362,12 +373,12 @@ def hpoint(m: int, hstot: float, hs: np.ndarray, hs1: np.ndarray, hs2: np.ndarra
                         + scrtch_mod.seg[7, im])
         osplin(oldmod_mod.hss, oldphy_mod.epso, hs, ytab, ntab, ntot)
 
-    # Fortran lines 759–761.
+    # Fortran lines 771–773.
     iounits_mod.write(iounits_mod.ishort, f" POINTS  OLD{m:5d}   NEW{mnew:5d}")
     m = mnew
 
     # Masses: HS1 = m at each point, HS2 = the mass of each shell (Fortran
-    # lines 763–773).
+    # lines 775–785).
     if accel.USE_NUMBA:
         _masses_nb(m, hs, hs1, hs2, constants_mod.clndp, constants_mod.cln,
                    hstot)
@@ -384,31 +395,31 @@ def hpoint(m: int, hstot: float, hs: np.ndarray, hs1: np.ndarray, hs2: np.ndarra
         hs1[m] = ds3
         hs2[m] = math.exp(constants_mod.cln * hstot) - 0.5 * (ds2 + ds3)
     if nmlpar_mod.lrot:
-        # First guess of the moment of inertia (Fortran lines 776–778).
+        # First guess of the moment of inertia (Fortran lines 788–790).
         # gfortran -O3 vectorizes the loop: its EXP goes through libmvec
         # (README, Conventions, Values; not run in the solar case).
         (_inertia_nb if accel.USE_NUMBA else _inertia)(m, hs2, hr, hi, constants_mod.cc23, constants_mod.cln)
 
-        # Overshoot (Fortran lines 780–781).
+        # Overshoot (Fortran lines 792–793).
         nrzone, nzone = ovrot(hcomp, hd, hp, hr, hs, ht, lc, m, lcz, mrzone,
                               mxzone, 0, 0)
 
         # The moment of inertia again, on the new points, before the
-        # rotation (JNT 2025/09/03) (Fortran line 786).
+        # rotation (JNT 2025/09/03) (Fortran line 798).
         # Question (see the page): is this extra call still needed?
         momi(eta2, hr, hs, hs2, 1, m, omega, r0, hi, qiw)
 
-        # Omega from the specific angular momentum HJM (Fortran line 791).
+        # Omega from the specific angular momentum HJM (Fortran line 803).
         getrot(hd, hjm, hr, hs, hs2, lcz, m, eta2, hi, omega, qiw, r0)
 
-        # fp, ft, r0 and eta2 from omega (Fortran line 793).
+        # fp, ft, r0 and eta2 from omega (Fortran line 805).
         fpft(hd, hr, hs, m, omega, eta2, fp, ft, hg, r0)
 
-        # The moment of inertia (Fortran line 796).
+        # The moment of inertia (Fortran line 808).
         momi(eta2, hr, hs, hs2, 1, m, omega, r0, hi, qiw)
 
         # The new total angular momentum and rotational kinetic energy
-        # (Fortran lines 798–811).
+        # (Fortran lines 810–823).
         sumj = 0.0
         sumke = 0.0
         for i in range(1, m + 1):  # loop 1110
@@ -424,7 +435,7 @@ def hpoint(m: int, hstot: float, hs: np.ndarray, hs1: np.ndarray, hs2: np.ndarra
         skerot = sumke
 
         # Store the old model structure for use in diffusion (Fortran lines
-        # 813–823).
+        # 825–835).
         for i in range(1, m + 1):
             oldrot_mod.wold[i] = omega[i]
             oldrot_mod.hgo[i] = hg[i]
@@ -437,12 +448,12 @@ def hpoint(m: int, hstot: float, hs: np.ndarray, hs1: np.ndarray, hs2: np.ndarra
 
     # The physics at the new points: for rotation, or for light elements
     # with envelope overshoot (to locate the base of the overshoot region)
-    # (Fortran lines 828–834).
+    # (Fortran lines 840–846).
     if nmlpar_mod.lrot or (nmlpar_mod.lexcom and nmlpar_mod.lovste):
         physic(fp, ft, hcomp, hd, hg, hl, hp, hr, hs, ht, lc, m, teffl, cmixl)
 
         # Store what diffusion needs at the start of the step (Fortran lines
-        # 839–856).
+        # 851–868).
         for im in range(1, m + 1):
             oldphy_mod.delro[im] = scrtch_mod.sdel[1, im]
             oldphy_mod.delo[im] = scrtch_mod.sdel[2, im]
@@ -457,7 +468,7 @@ def hpoint(m: int, hstot: float, hs: np.ndarray, hs1: np.ndarray, hs2: np.ndarra
             dwmax_mod.qwrmx0[im] = dwmax_mod.qwrmax[im]
 
         # The time evolution of the angular velocity (MHP 06/02) (Fortran
-        # lines 859–867).
+        # lines 871–879).
         # gfortran -O3 vectorizes the loop: its three EXPs go through
         # libmvec (README, Conventions, Values; with no rotation, OMEGA is
         # zero and the results do not depend on them).
@@ -465,7 +476,7 @@ def hpoint(m: int, hstot: float, hs: np.ndarray, hs1: np.ndarray, hs2: np.ndarra
         (_omega_rates_nb if accel.USE_NUMBA else _omega_rates)(m, hr, hs, omega, oldrot2_mod.tho,
                                                                oldrot2_mod.qwrst, cln, constants_mod.cgl)
 
-    # A new surface opacity table, if needed (Fortran lines 870–875).
+    # A new surface opacity table, if needed (Fortran lines 882–887).
     if abs(comp_mod.xnew - hcomp[1, m]) > 1.0e-8:
         comp_mod.xnew = hcomp[1, m]
         comp_mod.znew = hcomp[3, m]
@@ -477,9 +488,9 @@ def hpoint(m: int, hstot: float, hs: np.ndarray, hs1: np.ndarray, hs2: np.ndarra
 
 def _rezone_plain(m: int, hs: np.ndarray, hp: np.ndarray, ht: np.ndarray, hr: np.ndarray, hl: np.ndarray,
                   hd: np.ndarray, hcomp: np.ndarray, lc: np.ndarray, omega: np.ndarray, jcore: int, jenv: int,
-                  jxbeg: int, lshell: bool, iend: int, teffl: float) -> tuple[int, int, int]:
+                  jxbeg: int, lshell: bool, iend: int, teffl: float, ros: float) -> tuple[int, int, int]:
     """hpoint's plain code from the flags to the variables on the new points
-    (Fortran lines 190–692), the reference for _rezone_nb and the path
+    (Fortran lines 194–704), the reference for _rezone_nb and the path
     that writes the messages and stops. Returns (mnew, jcore, jenv)."""
     # Outputs of SPLINTD2, set before its first call.
     y = 0.0
@@ -487,7 +498,7 @@ def _rezone_plain(m: int, hs: np.ndarray, hp: np.ndarray, ht: np.ndarray, hr: np
 
     # Flagged points, which the program does not rezone across: the edges of
     # the central and surface convection zones and of the H shell (Fortran
-    # lines 190–204).
+    # lines 194–208).
     iflag = 1
     if jcore > 1:
         nflag[iflag] = jcore
@@ -501,7 +512,7 @@ def _rezone_plain(m: int, hs: np.ndarray, hp: np.ndarray, ht: np.ndarray, hr: np
         iflag = iflag + 1
 
     # Flags from the gradients in X, Z and log Omega, at most 100 (Fortran
-    # lines 205–228).
+    # lines 209–232).
     too_many = False
     for i in range(2, m + 1):  # loop 120
         if abs(hcomp[1, i] - hcomp[1, i - 1]) > nmlpar_mod.hpttol[3]:
@@ -528,7 +539,7 @@ def _rezone_plain(m: int, hs: np.ndarray, hp: np.ndarray, ht: np.ndarray, hr: np
             break  # GOTO 130
 
     # The bases of the overshoot region and of the finely zoned region
-    # (Fortran lines 237–293); PMAX1..PMAX5, the largest steps in log P by
+    # (Fortran lines 241–305); PMAX1..PMAX5, the largest steps in log P by
     # region, are computed but read nowhere.
     if not too_many:
         pmax1 = nmlpar_mod.hpttol[11]  # noqa: F841  (unused in the Fortran too)
@@ -546,11 +557,10 @@ def _rezone_plain(m: int, hs: np.ndarray, hp: np.ndarray, ht: np.ndarray, hr: np
                 i = jenv
                 jos = jenv
             else:
-                # Suspected bug (see the page): ALPHAE used as a depth in
-                # log P, not in pressure scale heights.
+                # The first point below the radius ROS (hpoint, above; YREC's fix of hpoint.f bug 3).
                 jos = jenv - 1
                 while jos >= 1:  # loop 191
-                    if hp[jos] - hp[jenv] > nmlpar_mod.alphae:
+                    if math.exp(constants_mod.cln * hr[jos]) < ros:
                         break  # GOTO 193
                     jos -= 1
                 jos = jos + 1  # label 193
@@ -591,7 +601,7 @@ def _rezone_plain(m: int, hs: np.ndarray, hp: np.ndarray, ht: np.ndarray, hr: np
                 # label 198
 
     # Label 130: the last flag is the surface; sort the flags in ascending
-    # order (Fortran lines 294–307).
+    # order (Fortran lines 306–319).
     nflag[iflag] = m
     if iflag != 1:
         # label 140
@@ -603,7 +613,7 @@ def _rezone_plain(m: int, hs: np.ndarray, hp: np.ndarray, ht: np.ndarray, hr: np
                     nflag[i], nflag[i + 1] = nflag[i + 1], nflag[i]
                     ldone = False
 
-        # Remove duplicates (label 160) (Fortran lines 309–320).
+        # Remove duplicates (label 160) (Fortran lines 321–332).
         # Suspected bug (see the page): after a removal i still advances,
         # so a third equal flag in a row is kept.
         i = 2
@@ -618,14 +628,14 @@ def _rezone_plain(m: int, hs: np.ndarray, hp: np.ndarray, ht: np.ndarray, hr: np
                 break
 
     # Label 180: FORMAT 185 writes 20 flags per record (Fortran lines
-    # 321–323).
+    # 333–335).
     flags = [nflag[j] for j in range(1, iflag + 1)]
     for k in range(0, max(len(flags), 1), 20):
         iounits_mod.write(iounits_mod.ishort, " FLAG-POINTS"
                           + "".join(f"{n:4d}" for n in flags[k:k + 20]))
 
     # Refloat the points: log Omega into OMEGAL, read nowhere (Fortran lines
-    # 325–333).
+    # 337–345).
     if nmlpar_mod.lrot:
         for i in range(1, m + 1):  # loop 190
             if omega[i] > 0.0:
@@ -634,7 +644,7 @@ def _rezone_plain(m: int, hs: np.ndarray, hp: np.ndarray, ht: np.ndarray, hr: np
                 omegal[i] = 0.0
 
     # The first new point, the saved Teff and surface L, the largest L, and
-    # the tolerances HPMAX (Fortran lines 334–356).
+    # the tolerances HPMAX (Fortran lines 346–368).
     oldmod_mod.hss[1] = hs[1]
     oldmod_mod.hpo[1] = hp[1]
     oldmod_mod.hlo[1] = hl[1]
@@ -652,14 +662,14 @@ def _rezone_plain(m: int, hs: np.ndarray, hp: np.ndarray, ht: np.ndarray, hr: np
     hpmax[3] = nmlpar_mod.hpttol[5]
     hpmax[4] = nmlpar_mod.hpttol[6]
 
-    # Fortran lines 359–361 (IIFLG and I0 are read nowhere).
+    # Fortran lines 371–373 (IIFLG and I0 are read nowhere).
     iiflg = 1  # noqa: F841  (unused in the Fortran too)
     j = 2
     i0 = 2  # noqa: F841  (unused in the Fortran too)
 
     # CHI: the running total of normalized differences in m, L, P
     # (dCHI = dHS/DM + dHL/DL - dHP/DP, the L term only where L increases)
-    # (Fortran lines 364–388).
+    # (Fortran lines 376–400).
     dm = nmlpar_mod.hpttol[2]
     dl = hpmax[2]
     chi[1] = 1.0
@@ -678,14 +688,14 @@ def _rezone_plain(m: int, hs: np.ndarray, hp: np.ndarray, ht: np.ndarray, hr: np
             dchi = (hs[j] - hs[j - 1]) / dm - (hp[j] - hp[j - 1]) / dp
         chi[j] = chi[j - 1] + dchi
 
-    # Spline of log m against CHI (Fortran lines 389–394).
+    # Spline of log m against CHI (Fortran lines 401–406).
     for j in range(1, m + 1):
         xtab[j] = chi[j]
         ytab[j] = hs[j]
     splinc(xtab, ytab, y2, m)
 
     # The new points, evenly in CHI between the flags (Fortran lines
-    # 395–421).
+    # 407–433).
     chiprev = chi[1]
     jprev = 1
     mnew = 1
@@ -708,7 +718,7 @@ def _rezone_plain(m: int, hs: np.ndarray, hp: np.ndarray, ht: np.ndarray, hr: np
         jprev = mnew
 
     # Points from the gradient in X: X at the new points, into HKO (Fortran
-    # lines 430–441).
+    # lines 442–453).
     for j in range(1, m + 1):
         xtab[j] = hs[j]
         ytab[j] = hcomp[1, j]
@@ -719,7 +729,7 @@ def _rezone_plain(m: int, hs: np.ndarray, hp: np.ndarray, ht: np.ndarray, hr: np
         hko[i] = y
 
     # Test on the change in X (only where X increases outward); skipped if
-    # HPMAX(3) is zeroed out (Fortran lines 447–483).
+    # HPMAX(3) is zeroed out (Fortran lines 459–495).
     if hpmax[3] > 1.0e-15:
         ixx = 0
         for j in range(mnew, 1, -1):
@@ -745,7 +755,7 @@ def _rezone_plain(m: int, hs: np.ndarray, hp: np.ndarray, ht: np.ndarray, hr: np
     # label 102
 
     # Points from the gradient in Z: Z at the new points, into HFO (Fortran
-    # lines 487–499).
+    # lines 499–511).
     for j in range(1, m + 1):
         xtab[j] = hs[j]
         ytab[j] = hcomp[3, j]
@@ -756,7 +766,7 @@ def _rezone_plain(m: int, hs: np.ndarray, hp: np.ndarray, ht: np.ndarray, hr: np
         hfo[i] = y
 
     # Test on the change in Z (only where Z decreases outward); skipped if
-    # HPMAX(4) is zeroed out (Fortran lines 504–539).
+    # HPMAX(4) is zeroed out (Fortran lines 516–551).
     if hpmax[4] > 1.0e-15:
         ixx = 0
         for j in range(mnew, 1, -1):
@@ -782,7 +792,7 @@ def _rezone_plain(m: int, hs: np.ndarray, hp: np.ndarray, ht: np.ndarray, hr: np
     # label 103
 
     # Delete new points that are too close together (HDO as scratch)
-    # (Fortran lines 542–556).
+    # (Fortran lines 554–568).
     j = 1
     oldmod_mod.hdo[j] = oldmod_mod.hss[j]
     for jj in range(2, mnew):  # loop 810
@@ -796,7 +806,7 @@ def _rezone_plain(m: int, hs: np.ndarray, hp: np.ndarray, ht: np.ndarray, hr: np
         oldmod_mod.hss[j] = oldmod_mod.hdo[j]
 
     # Outer edge of the convective core and inner edge of the convective
-    # envelope on the new points (Fortran lines 561–576).
+    # envelope on the new points (Fortran lines 573–588).
     if jcore > 1:
         j = 2
         while j <= mnew:  # loop 823
@@ -816,7 +826,7 @@ def _rezone_plain(m: int, hs: np.ndarray, hp: np.ndarray, ht: np.ndarray, hr: np
     else:
         jenv = mnew
 
-    # The convection flags LC on the new points (Fortran lines 577–597).
+    # The convection flags LC on the new points (Fortran lines 589–609).
     if jcore > 1:
         for i in range(1, jcore + 1):
             lc[i] = True
@@ -837,7 +847,7 @@ def _rezone_plain(m: int, hs: np.ndarray, hp: np.ndarray, ht: np.ndarray, hr: np
     # Oscillatory spline of the old run of each variable (on HS, NTAB = M
     # points) at the new points (HSS, NTOT = MNEW): osplin(xval, yval,
     # xtab, ytab, ntab, ntot). HPO and HTO serve as scratch (Fortran lines
-    # 602–603).
+    # 614–615).
     ntab = m
     ntot = mnew
 
@@ -849,7 +859,7 @@ def _rezone_plain(m: int, hs: np.ndarray, hp: np.ndarray, ht: np.ndarray, hr: np
         for j in range(1, mnew + 1):
             arr[j] = oldmod_mod.hto[j]
 
-    # The entropy terms (7/91) (Fortran lines 614–645).
+    # The entropy terms (7/91) (Fortran lines 626–657).
     interpolate(entrop_mod.htt0)
     interpolate(entrop_mod.hpp0)
     interpolate(entrop_mod.hll0)
@@ -857,17 +867,17 @@ def _rezone_plain(m: int, hs: np.ndarray, hp: np.ndarray, ht: np.ndarray, hr: np
 
     # The composition, and HCOMPP, the composition at the start of the step
     # (needed for composition diffusion in rotating models) (Fortran lines
-    # 648–665).
+    # 660–677).
     # Question (see the page): is rezoning conservative?
     for i in range(1, iend + 1):
         interpolate(hcomp[i])
         interpolate(oldmod_mod.hcompp[i])
 
     # The deuterium burning rates, always moved onto the new mesh (Fortran
-    # lines 679–685).
+    # lines 691–697).
     interpolate(deuter_mod.drate0)
 
-    # P, R, L, T and rho at the new points (Fortran lines 688–692).
+    # P, R, L, T and rho at the new points (Fortran lines 700–704).
     osplin(oldmod_mod.hss, oldmod_mod.hpo, hs, hp, ntab, ntot)
     osplin(oldmod_mod.hss, oldmod_mod.hro, hs, hr, ntab, ntot)
     osplin(oldmod_mod.hss, oldmod_mod.hlo, hs, hl, ntab, ntot)
@@ -893,7 +903,8 @@ def _interp_nb(arr: np.ndarray, m: int, mnew: int, hss: np.ndarray, hpo: np.ndar
 @accel.njit(_nrt=False)
 def _rezone_nb(m: int, hs: np.ndarray, hp: np.ndarray, ht: np.ndarray, hr: np.ndarray, hl: np.ndarray, hd: np.ndarray,
                hcomp: np.ndarray, lc: np.ndarray, omega: np.ndarray, jcore: int, jenv: int, jxbeg: int, lshell: bool,
-               iend: int, lrot: bool, lovste: bool, alphae: float, hpttol: np.ndarray, json: int, nflag: np.ndarray,
+               iend: int, lrot: bool, lovste: bool, ros: float, cln: float, hpttol: np.ndarray, json: int,
+               nflag: np.ndarray,
                chi: np.ndarray, xtab: np.ndarray, ytab: np.ndarray, y2: np.ndarray, u: np.ndarray, hko: np.ndarray,
                hfo: np.ndarray, hpmax: np.ndarray, ixflag: np.ndarray, hss: np.ndarray, hpo: np.ndarray,
                hlo: np.ndarray, hto: np.ndarray, hro: np.ndarray, hdo: np.ndarray, hcompp: np.ndarray, htt0: np.ndarray,
@@ -906,7 +917,7 @@ def _rezone_nb(m: int, hs: np.ndarray, hp: np.ndarray, ht: np.ndarray, hr: np.nd
     jcore, jenv): status 0, or where the plain code stops, 1 (more points
     than JSON), 2 and 3 (the X and Z insertions past JSON), 4 (two
     abscissas coincide in SPLINTD2)."""
-    # The flagged points (Fortran lines 190–204).
+    # The flagged points (Fortran lines 194–208).
     iflag = 1
     if jcore > 1:
         nflag[iflag] = jcore
@@ -919,7 +930,7 @@ def _rezone_nb(m: int, hs: np.ndarray, hp: np.ndarray, ht: np.ndarray, hr: np.nd
         iflag = iflag + 1
 
     # Flags from the gradients in X, Z and log Omega (Fortran lines
-    # 205–228).
+    # 209–232).
     too_many = False
     for i in range(2, m + 1):  # loop 120
         if abs(hcomp[1, i] - hcomp[1, i - 1]) > hpttol[3]:
@@ -939,14 +950,14 @@ def _rezone_nb(m: int, hs: np.ndarray, hp: np.ndarray, ht: np.ndarray, hr: np.nd
             break
 
     # The bases of the overshoot region and of the finely zoned region
-    # (Fortran lines 237–293).
+    # (Fortran lines 241–305).
     if not too_many and lc[m] and jenv != 1:
         if not lovste:
             jos = jenv
         else:
             jos = jenv - 1
             while jos >= 1:  # loop 191
-                if hp[jos] - hp[jenv] > alphae:
+                if math.exp(cln * hr[jos]) < ros:  # YREC's fix of hpoint.f bug 3
                     break
                 jos -= 1
             jos = jos + 1
@@ -965,7 +976,7 @@ def _rezone_nb(m: int, hs: np.ndarray, hp: np.ndarray, ht: np.ndarray, hr: np.nd
                 iflag = iflag + 1
 
     # The surface, the sort, and the duplicates removed (Fortran lines
-    # 294–320).
+    # 306–332).
     nflag[iflag] = m
     if iflag != 1:
         ldone = False
@@ -989,7 +1000,7 @@ def _rezone_nb(m: int, hs: np.ndarray, hp: np.ndarray, ht: np.ndarray, hr: np.nd
                 break
 
     # The first new point, the largest L, and HPMAX (Fortran lines
-    # 334–356).
+    # 346–368).
     hss[1] = hs[1]
     hpo[1] = hp[1]
     hlo[1] = hl[1]
@@ -1004,7 +1015,7 @@ def _rezone_nb(m: int, hs: np.ndarray, hp: np.ndarray, ht: np.ndarray, hr: np.nd
     hpmax[3] = hpttol[5]
     hpmax[4] = hpttol[6]
 
-    # CHI (Fortran lines 364–388).
+    # CHI (Fortran lines 376–400).
     dm = hpttol[2]
     dl = hpmax[2]
     chi[1] = 1.0
@@ -1024,7 +1035,7 @@ def _rezone_nb(m: int, hs: np.ndarray, hp: np.ndarray, ht: np.ndarray, hr: np.nd
         chi[j] = chi[j - 1] + dchi
 
     # The new points, evenly in CHI between the flags (Fortran lines
-    # 389–421).
+    # 401–433).
     for j in range(1, m + 1):
         xtab[j] = chi[j]
         ytab[j] = hs[j]
@@ -1049,7 +1060,7 @@ def _rezone_nb(m: int, hs: np.ndarray, hp: np.ndarray, ht: np.ndarray, hr: np.nd
         jprev = mnew
 
     # X at the new points, and the points added for its gradient (Fortran
-    # lines 430–483).
+    # lines 442–495).
     for j in range(1, m + 1):
         xtab[j] = hs[j]
         ytab[j] = hcomp[1, j]
@@ -1081,7 +1092,7 @@ def _rezone_nb(m: int, hs: np.ndarray, hp: np.ndarray, ht: np.ndarray, hr: np.nd
                 mm = mm + nn
             mnew = mm
 
-    # Z likewise (Fortran lines 487–539).
+    # Z likewise (Fortran lines 499–551).
     for j in range(1, m + 1):
         xtab[j] = hs[j]
         ytab[j] = hcomp[3, j]
@@ -1113,7 +1124,7 @@ def _rezone_nb(m: int, hs: np.ndarray, hp: np.ndarray, ht: np.ndarray, hr: np.nd
                 mm = mm + nn
             mnew = mm
 
-    # New points too close together deleted (Fortran lines 542–556).
+    # New points too close together deleted (Fortran lines 554–568).
     j = 1
     hdo[j] = hss[j]
     for jj in range(2, mnew):  # loop 810
@@ -1127,7 +1138,7 @@ def _rezone_nb(m: int, hs: np.ndarray, hp: np.ndarray, ht: np.ndarray, hr: np.nd
         hss[j] = hdo[j]
 
     # The convection zones' edges and LC on the new points (Fortran lines
-    # 561–597).
+    # 573–609).
     if jcore > 1:
         j = 2
         while j <= mnew:  # loop 823
@@ -1162,7 +1173,7 @@ def _rezone_nb(m: int, hs: np.ndarray, hp: np.ndarray, ht: np.ndarray, hr: np.nd
         for j in range(jbeg, jend + 1):  # loop 829
             lc[j] = False
 
-    # Every variable on the new points (Fortran lines 602–692).
+    # Every variable on the new points (Fortran lines 614–704).
     _interp_nb(htt0, m, mnew, hss, hpo, hto, hs, mw)
     _interp_nb(hpp0, m, mnew, hss, hpo, hto, hs, mw)
     _interp_nb(hll0, m, mnew, hss, hpo, hto, hs, mw)
@@ -1183,7 +1194,7 @@ def _rezone_nb(m: int, hs: np.ndarray, hp: np.ndarray, ht: np.ndarray, hr: np.nd
 def _transfer_nb(mnew: int, hs: np.ndarray, hp: np.ndarray, ht: np.ndarray, hr: np.ndarray, hl: np.ndarray,
                  hd: np.ndarray, hss: np.ndarray, hpo: np.ndarray, hto: np.ndarray, hro: np.ndarray, hlo: np.ndarray,
                  hdo: np.ndarray) -> None:
-    """The transfer of the new points (Fortran lines 733–750), compiled."""
+    """The transfer of the new points (Fortran lines 745–762), compiled."""
     for j in range(1, mnew + 1):
         hs[j] = hss[j]
         hp[j] = hpo[j]
@@ -1196,7 +1207,7 @@ def _transfer_nb(mnew: int, hs: np.ndarray, hp: np.ndarray, ht: np.ndarray, hr: 
 @accel.njit(_nrt=False)
 def _masses_nb(m: int, hs: np.ndarray, hs1: np.ndarray, hs2: np.ndarray, clndp: float, cln: float,
                hstot: float) -> None:
-    """The masses HS1 and HS2 (Fortran lines 763–773), compiled."""
+    """The masses HS1 and HS2 (Fortran lines 775–785), compiled."""
     ds3 = math.exp(clndp * hs[1])
     ds2 = -ds3
     for i in range(2, m + 1):  # loop 1030
@@ -1210,7 +1221,7 @@ def _masses_nb(m: int, hs: np.ndarray, hs1: np.ndarray, hs2: np.ndarray, clndp: 
 
 
 def _inertia(m: int, hs2: np.ndarray, hr: np.ndarray, hi: np.ndarray, cc23: float, cln: float) -> None:
-    """The first guess of the shells' moments of inertia (Fortran lines 776–778), with libmvec's EXP where the
+    """The first guess of the shells' moments of inertia (Fortran lines 788–790), with libmvec's EXP where the
     Fortran's loop is vectorized; compiled as `_inertia_nb`."""
     for i in range(1, m + 1):
         if _vector_loop(1, m, i):
@@ -1221,7 +1232,7 @@ def _inertia(m: int, hs2: np.ndarray, hr: np.ndarray, hi: np.ndarray, cc23: floa
 
 def _omega_rates(m: int, hr: np.ndarray, hs: np.ndarray, omega: np.ndarray, tho: np.ndarray, qwrst: np.ndarray,
                  cln: float, cgl: float) -> None:
-    """The quantities for the time evolution of the angular velocity (Fortran lines 859–867), with libmvec's EXP
+    """The quantities for the time evolution of the angular velocity (Fortran lines 871–879), with libmvec's EXP
     where the Fortran's loop is vectorized; compiled as `_omega_rates_nb`."""
     for i in range(2, m + 1):
         dw = omega[i] - omega[i - 1]

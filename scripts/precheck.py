@@ -114,7 +114,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]  # the project folder: yrec/, pyrec/, build/
-SRC = ROOT / "yrec" / "src"
+SRC = Path(os.environ.get("YREC", ROOT / "yrec")) / "src"
 PYREC = ROOT / "pyrec" / "pyrec"
 QUEUE = ROOT / "build" / "solar" / "queue.csv"  # the groups: a working file of the runs, not in the repository
 FFLAGS = ["-ffixed-line-length-132", "-cpp", "-DGIT_HASH='precheck'", "-O3"]  # the Makefile's, less -Wall

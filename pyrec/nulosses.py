@@ -1,4 +1,4 @@
-"""Python version of nulosses.f (YREC 7be4133): the neutrino energy-loss
+"""Python version of nulosses.f (YREC 7be4133 with its pull requests' fixes): the neutrino energy-loss
 rate of a mixture, from Timmes' code (Grant Newsham 9/06)."""
 
 import numpy as np
@@ -14,7 +14,7 @@ def nulosses(temp: float, den: float, snu: float, xmass: np.ndarray, ymass: np.n
     """The mean nucleon number and charge of the mixture (azbar), then the
     neutrino loss rate and its derivatives in T and rho (sneut).
 
-    Translates: nulosses.f#NULOSSES (7be4133)
+    Translates: nulosses.f#NULOSSES (7be4133 with its pull requests' fixes)
 
     Arguments: temp (K) and den (g/cm^3), unlogged; the mass fractions
     xmass, atomic masses aion and charges zion of the IONMAX species
@@ -43,7 +43,7 @@ def azbar(xmass: np.ndarray, aion: np.ndarray, zion: np.ndarray, ionmax: int, ym
     """The mean nucleon number abar = 1/sum(X_i/A_i) and mean charge
     zbar = abar*sum(Z_i X_i/A_i) of the mixture.
 
-    Translates: nulosses.f#AZBAR (7be4133)
+    Translates: nulosses.f#AZBAR (7be4133 with its pull requests' fixes)
 
     Arguments: xmass, aion, zion (index 0 unused); ionmax, the number of
     species; ymass, set in place to X_i/A_i; abar and zbar are passed in
@@ -53,13 +53,17 @@ def azbar(xmass: np.ndarray, aion: np.ndarray, zion: np.ndarray, ionmax: int, ym
 
     """
 
-    # Fortran lines 87–95.
+    # Fortran lines 87–102.
+    # Divided by the sum of the mass fractions given, so that abar and zbar are the means over those species even
+    # if it is not one (with YREC's fix of neutrino.f bug 1: abar was 1/ytot1).
     zbarxx = 0.0
     ytot1 = 0.0
+    xtot = 0.0
     for i in range(1, ionmax + 1):
         ymass[i] = xmass[i] / aion[i]
         ytot1 = ytot1 + ymass[i]
         zbarxx = zbarxx + zion[i] * ymass[i]
-    abar = 1.0 / ytot1
-    zbar = zbarxx * abar
+        xtot = xtot + xmass[i]
+    abar = xtot / ytot1
+    zbar = zbarxx / ytot1
     return abar, zbar

@@ -1,4 +1,4 @@
-"""Python version of neutrino.f (YREC 7be4133): the neutrino energy-loss
+"""Python version of neutrino.f (YREC 7be4133 with its pull requests' fixes): the neutrino energy-loss
 rate for a four-species composition (Grant Newsham 9/06)."""
 
 import numpy as np
@@ -20,7 +20,7 @@ def neutrino(temp: float, den: float, x: float, y: float, zc: float, zo: float, 
     neutrino energy-loss rate with its derivatives in temperature and
     density, from NULOSSES.
 
-    Translates: neutrino.f#NEUTRINO (7be4133)
+    Translates: neutrino.f#NEUTRINO (7be4133 with its pull requests' fixes)
 
     Arguments: temp (K) and den (g/cm^3), unlogged; the mass fractions x,
     y, zc, zo; snu, dsnudt and dsnudd are passed in with any value.
@@ -29,7 +29,7 @@ def neutrino(temp: float, den: float, x: float, y: float, zc: float, zo: float, 
 
     """
 
-    # The four species: H, He, C12, O16 (Fortran lines 20–55).
+    # The four species: H, He, C12, O16 (Fortran lines 20–59).
     # Question (see the page): the other metals are left out, and the four
     # fractions are not renormalized.
     xmass = np.zeros(IONMAX + 1)
@@ -39,9 +39,11 @@ def neutrino(temp: float, den: float, x: float, y: float, zc: float, zo: float, 
     xmass[1] = x
     xmass[2] = y
     xmass[3] = zc
-    xmass[4] = zo
+    # The metals other than C and O in the oxygen slot, so that the mass fractions sum to one, as AZBAR assumes
+    # (YREC's fix of neutrino.f bug 1: ZO, oxygen alone, was put there; zo is no longer read).
+    xmass[4] = 1.0 - x - y - zc
 
-    # The losses (Fortran line 58).
+    # The losses (Fortran line 62).
     snu, dsnudt, dsnudd = nulosses(temp, den, snu, xmass, ymass, aion, zion,
                                    dsnudt, dsnudd)
     return snu, dsnudt, dsnudd
@@ -53,12 +55,14 @@ def _neutrino_nb(temp: float, den: float, x: float, y: float, zc: float, zo: flo
     its order) on scalars instead of the work arrays, then sneut's kernel. Returns (snu, dsnudt, dsnudd)."""
     zbarxx = 0.0
     ytot1 = 0.0
+    xtot = 0.0
     for i in range(1, IONMAX + 1):
-        xm = x if i == 1 else (y if i == 2 else (zc if i == 3 else zo))
+        xm = x if i == 1 else (y if i == 2 else (zc if i == 3 else 1.0 - x - y - zc))  # YREC's fix of neutrino.f bug 1
         ym = xm / AION[i]
         ytot1 = ytot1 + ym
         zbarxx = zbarxx + ZION[i] * ym
-    abar = 1.0 / ytot1
-    zbar = zbarxx * abar
+        xtot = xtot + xm
+    abar = xtot / ytot1  # as nulosses' azbar
+    zbar = zbarxx / ytot1
     r = _sneut_nb(temp, den, abar, zbar, 0.0, 0.0, 0.0, 0.0, 0.0)
     return r[0], r[1], r[2]

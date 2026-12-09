@@ -1,10 +1,10 @@
-"""Python version of tpgrad.f (YREC 7be4133): the Schwarzschild test, the
+"""Python version of tpgrad.f (YREC 7be4133 with its pull requests' fixes): the Schwarzschild test, the
 temperature gradient and the convective velocity at a point.
 
 Functions
 ---------
-tpgrad_cubic : The mixing-length cubic solved by Newton's method (Fortran lines 160–171).
-tpgrad_derivs : The convective gradient's logarithmic derivatives (Fortran lines 197–222).
+tpgrad_cubic : The mixing-length cubic solved by Newton's method (Fortran lines 169–180).
+tpgrad_derivs : The convective gradient's logarithmic derivatives (Fortran lines 206–235).
 tpgrad : The routine (its Numba kernel when accel.USE_NUMBA).
 _tpgrad_nb : The kernel; the structure's and the envelope's kernels call it directly.
 ConvectionData, data_in, _tpgrad_point : The kernel's settings as one named tuple (Nov 18, 2026), and the kernel on
@@ -26,21 +26,21 @@ from pyrec import pualpha_mod
 
 VTOL = 1.0e-10  # DATA VTOL: the cubic's tolerance
 DELDEL_MIN = 1.0e-6  # The Schwarzschild test's margin: radiative up to this excess (1.0D-6, line 83; Question).
-VEL_ADIABATIC = 1.0e-11  # The velocity set where the MLT is skipped (cm/s; 1.0D-11, lines 99 and 177).
-A3_BIG = 1.0e3  # Above this A3, the cubic's first guess is A3**(-1/3) (1.0D+3, line 163).
-N_NEWTON = 25  # The cubic's Newton iterations at most (DO 10 ITER = 1,25, line 164).
+VEL_ADIABATIC = 1.0e-11  # The velocity set where the MLT is skipped (cm/s; 1.0D-11, lines 99 and 186).
+A3_BIG = 1.0e3  # Above this A3, the cubic's first guess is A3**(-1/3) (1.0D+3, line 172).
+N_NEWTON = 25  # The cubic's Newton iterations at most (DO 10 ITER = 1,25, line 173).
 
 
 # --- Utilities (each routine its own copies) --------------------------------------------------------------------
 
 
 def tpgrad_cubic(a1: float, phi2: float, phiphi: float, cc13: float) -> tuple[float, float, float, bool]:
-    """Solve the cubic A3 V^3 + V^2 + A1 V - 1 = 0 by Newton's method (Fortran lines 160–171).
+    """Solve the cubic A3 V^3 + V^2 + A1 V - 1 = 0 by Newton's method (Fortran lines 169–180).
 
     Parameters
     ----------
     a1 : float
-        The cubic's A1 (line 147).
+        The cubic's A1 (line 156).
     phi2, phiphi : float
         PHI^2 and 1/(1 + CMIXL2 PHI^2), PHI the element's optical thickness.
     cc13 : float
@@ -80,8 +80,8 @@ def tpgrad_cubic(a1: float, phi2: float, phiphi: float, cc13: float) -> tuple[fl
 def tpgrad_derivs(qat: float, qap: float, dela: float, qod: float, qdt: float, qot: float, qdp: float, delr: float,
                   deldel: float, cmixl2: float, phi2: float, phiphi: float, qcpt: float, qcpp: float, qdtt: float,
                   qdtp: float, a1: float, a3: float, v: float, vp: float, ddel: float,
-                  dele: float) -> tuple[float, float, float]:
-    """The convective gradient's logarithmic derivatives in T, P, and r (Fortran lines 197–222).
+                  dele: float, spfac: float, dspft: float) -> tuple[float, float, float]:
+    """The convective gradient's logarithmic derivatives in T, P, and r (Fortran lines 206–235).
 
     Parameters
     ----------
@@ -97,6 +97,8 @@ def tpgrad_derivs(qat: float, qap: float, dela: float, qod: float, qdt: float, q
         The cubic's A1, A3, root, and last denominator (tpgrad_cubic).
     ddel, dele : float
         The superadiabatic excess V (V + A1) DELDEL and the gradient DELA + DDEL.
+    spfac, dspft : float
+        The spot factor S that divides DELR in DELDEL, and d ln S/d ln T (1 and 0 without spots).
 
     Returns
     -------
@@ -108,8 +110,9 @@ def tpgrad_derivs(qat: float, qap: float, dela: float, qod: float, qdt: float, q
     qdelap = qap * dela
     tempot = qod * qdt + qot
     tempop = qod * qdp
-    qddelt = ((-4.0 + tempot) * delr - qdelat) / deldel
-    qddelp = ((+1.0 + tempop) * delr - qdelap) / deldel
+    # The derivatives of the spotted DELR/S that DELDEL holds (YREC's fix of tpgrad.f bug 2: of DELR).
+    qddelt = ((-4.0 + tempot - dspft) * delr / spfac - qdelat) / deldel
+    qddelp = ((+1.0 + tempop) * delr / spfac - qdelap) / deldel
     temp1 = 2.0 * cmixl2 * phi2 * phiphi
     qa1t = (tempot * (1.0 - temp1) - qcpt
             - 0.5 * (qdt + qddelt + qdtt / qdt) + 3.0)
@@ -149,7 +152,7 @@ def tpgrad(tl: float, t: float, pl: float, p: float, d: float, rl: float, sl: fl
     the actual gradient and the convective velocity; with lderiv, the
     gradient's logarithmic derivatives for the Henyey solution.
 
-    Translates: tpgrad.f#TPGRAD (7be4133)
+    Translates: tpgrad.f#TPGRAD (7be4133 with its pull requests' fixes)
 
     Parameters
     ----------
@@ -244,7 +247,7 @@ def tpgrad(tl: float, t: float, pl: float, p: float, d: float, rl: float, sl: fl
         return dele, delr, qact, qacp, qacr, vel, lconv
 
     # Spots reduce the radiative flux in convective regions (G Somers 9/14)
-    # (Fortran lines 108–136).
+    # (Fortran lines 108–145).
     # Question (see the page): delr itself and its derivatives are left
     # uncorrected.
     # Suspected bug (see the page): the radiative/convective test is made
@@ -258,9 +261,17 @@ def tpgrad(tl: float, t: float, pl: float, p: float, d: float, rl: float, sl: fl
         else:
             deepx = nml.spotx
         deldel = delr / (nml.spotf * deepx**4.0 + 1.0 - nml.spotf) - dela
+    # The spot factor S and d ln S/d ln T (with LSDEPTH, X depends on T), for the derivatives of DELDEL (YREC's fix of
+    # tpgrad.f bug 2).
+    spfac = 1.0
+    dspft = 0.0
+    if nml.spotf != 0.00:
+        spfac = nml.spotf * deepx**4.0 + 1.0 - nml.spotf
+        if nml.lsdepth:
+            dspft = 4.0 * nml.spotf * (deepx * deepx * deepx) * (1.0 - deepx) / spfac
 
     # Gravity, the scale height and the element's optical thickness (Fortran
-    # lines 137–141).
+    # lines 146–150).
     # Question (see the page): which variant of the theory.
     g = math.exp(c.cln * (c.cgl + sl - rl - rl))
     presht = p / (d * g)
@@ -269,7 +280,7 @@ def tpgrad(tl: float, t: float, pl: float, p: float, d: float, rl: float, sl: fl
     phiphi = 1.0 / (1.0 + c.cmixl2 * phi2)
 
     # Solve the cubic a3 v^3 + v^2 + a1 v - 1 = 0: a1, or a stop on a
-    # negative square root (Fortran lines 142–159).
+    # negative square root (Fortran lines 151–168).
     test = deldel * g * (-qdt) / presht
     if test > 0.0:
         a1 = c.cmixl3 * phiphi * ((t * t) * t) * o / (qcp * math.sqrt(test))   # T**3 as gfortran: (T*T)*T
@@ -281,10 +292,10 @@ def tpgrad(tl: float, t: float, pl: float, p: float, d: float, rl: float, sl: fl
                       (o, b, pl, sl, tl, ftl, fpl, delr, dela, rl)))
         raise SystemExit(912)
 
-    # The Newton iteration (Fortran lines 160–171).
+    # The Newton iteration (Fortran lines 169–180).
     v, a3, vp, converged = tpgrad_cubic(a1, phi2, phiphi, c.cc13)
 
-    # No convergence: assume adiabatic convection (Fortran lines 172–184).
+    # No convergence: assume adiabatic convection (Fortran lines 181–193).
     if not converged:
         iounits_mod.write(iounits_mod.ishort,
                           f" -----CUBIC NON-CONVERGENCE(PL,TL,CAPPA,CP,QDT)="
@@ -298,21 +309,21 @@ def tpgrad(tl: float, t: float, pl: float, p: float, d: float, rl: float, sl: fl
             qacr = 0.0
         return dele, delr, qact, qacp, qacr, vel, lconv
 
-    # label 30: the gradient (Fortran lines 185–186).
+    # label 30: the gradient (Fortran lines 194–195).
     ddel = deldel * v * (v + a1)
     dele = dela + ddel
 
     # The convective velocity; its radicand is positive, since a
     # non-positive test above stopped (MHP 10/30/26) (Fortran lines
-    # 187–194).
+    # 196–203).
     vel = v * math.sqrt(g * (-qdt) * (cmixl * cmixl) * presht * deldel / 8.0)
     delpm = dele - v * v * deldel  # noqa: F841  (unused in the Fortran too)
     rrr = 10.0**rl  # noqa: F841  (unused in the Fortran too)
 
-    # Derivatives of the convective gradient (Fortran lines 195–223).
+    # Derivatives of the convective gradient (Fortran lines 204–236).
     if lderiv:
         qact, qacp, qacr = tpgrad_derivs(qat, qap, dela, qod, qdt, qot, qdp, delr, deldel, c.cmixl2, phi2, phiphi,
-                                         qcpt, qcpp, qdtt, qdtp, a1, a3, v, vp, ddel, dele)
+                                         qcpt, qcpp, qdtt, qdtp, a1, a3, v, vp, ddel, dele, spfac, dspft)
 
     return dele, delr, qact, qacp, qacr, vel, lconv  # label 200
 
@@ -324,7 +335,7 @@ def _tpgrad_nb(tl: float, t: float, pl: float, p: float, d: float, rl: float, sl
                fpl: float, ftl: float, cmixl: float, cln: float, clsunl: float, cgl: float, cdelrl: float,
                cmixl2: float, cmixl3: float, cc13: float, ladov: bool, iovim: int, iov1: int, iov2: int,
                tgcut: float, teffl: float, spotf: float, spotx: float, lsdepth: bool) -> tuple:
-    """tpgrad's kernel (Fortran lines 80–222), the spots' correction included (lines 108–136; teffl and nmlpar_mod's
+    """tpgrad's kernel (Fortran lines 80–235), the spots' correction included (lines 108–145; teffl and nmlpar_mod's
     SPOTF, SPOTX, LSDEPTH passed in, Nov 20, 2026), its module scalars passed in (README, Numba), callable from other
     kernels. Returns (dele, delr, qact, qacp, qacr, vel, lconv, status): status 1 where the plain code must run
     instead (the negative square root's stop, the cubic's non-convergence)."""
@@ -349,6 +360,12 @@ def _tpgrad_nb(tl: float, t: float, pl: float, p: float, d: float, rl: float, sl
         else:
             deepx = spotx
         deldel = delr / (spotf * deepx**4.0 + 1.0 - spotf) - dela
+    spfac = 1.0  # the spot factor and d ln S/d ln T (YREC's fix of tpgrad.f bug 2, as the plain code)
+    dspft = 0.0
+    if spotf != 0.0:
+        spfac = spotf * deepx**4.0 + 1.0 - spotf
+        if lsdepth:
+            dspft = 4.0 * spotf * (deepx * deepx * deepx) * (1.0 - deepx) / spfac
     g = math.exp(cln * (cgl + sl - rl - rl))
     presht = p / (d * g)
     phi = cmixl * d * o * presht
@@ -366,7 +383,7 @@ def _tpgrad_nb(tl: float, t: float, pl: float, p: float, d: float, rl: float, sl
     vel = v * math.sqrt(g * (-qdt) * (cmixl * cmixl) * presht * deldel / 8.0)
     if lderiv:
         qact, qacp, qacr = _tpgrad_derivs_nb(qat, qap, dela, qod, qdt, qot, qdp, delr, deldel, cmixl2, phi2, phiphi,
-                                             qcpt, qcpp, qdtt, qdtp, a1, a3, v, vp, ddel, dele)
+                                             qcpt, qcpp, qdtt, qdtp, a1, a3, v, vp, ddel, dele, spfac, dspft)
     return dele, delr, qact, qacp, qacr, vel, True, 0
 
 

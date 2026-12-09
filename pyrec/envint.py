@@ -1,4 +1,4 @@
-"""Python version of envint.f (YREC development, 7be4133): the atmosphere
+"""Python version of envint.f (YREC 7be4133 with its pull requests' fixes): the atmosphere
 and envelope integrations, from the surface down to the fitting point.
 
 Functions
@@ -79,7 +79,7 @@ edel2 = np.zeros(JSON + 1)
 # passes them to EQSTAT at the atmosphere's first point, which with LATMO
 # leaves them as they are except where SCV's table, the relativistic blend,
 # or OPAL sets some, so the first point's print (without LSTCH) can show an
-# earlier call's (Fortran lines 286–308).
+# earlier call's (Fortran lines 286–314).
 eqsv = np.zeros(10)
 
 
@@ -236,7 +236,7 @@ def envint(b: float, fpl: float, ftl: float, gl: float, hstot: float, ie: int, l
     point's P, T, r, store the envelope profile in envstruct_mod, and find
     the base of the convection zone and its overturn time.
 
-    Translates: envint.f#ENVINT (7be4133)
+    Translates: envint.f#ENVINT (7be4133 with its pull requests' fixes)
 
     Arguments: b (L), fpl, ftl (rotational corrections), gl (log g),
     hstot (log M), ie (the point of the envelope triangle), lprt, lsbc
@@ -336,7 +336,7 @@ def envint(b: float, fpl: float, ftl: float, gl: float, hstot: float, ie: int, l
 
         # Very occasionally the start (x0) lies past the end (xlim): the
         # starting density is then divided by 10 and the start retried
-        # (Fortran lines 269–372). Suspected bug (see the page): no limit on
+        # (Fortran lines 269–378). Suspected bug (see the page): no limit on
         # retries.
         atmdx = nml.atmd0
         while True:                                # label 1998
@@ -375,18 +375,18 @@ def envint(b: float, fpl: float, ftl: float, gl: float, hstot: float, ie: int, l
                 with np.errstate(divide="ignore", invalid="ignore"):
                     chrh = float(np.float64(1.0) / np.float64(qdp))
                 cht = -chrh * qdt
-                # Suspected bug (see the page): qcpp where qcp is meant.
-                cv = qcpp - math.exp(c.cln * (pl - dl - tl)) * (cht * cht) / chrh
-                gam1 = chrh * qcpp / cv
+                # c_P (qcp), not its derivative qcpp, as the later points use (YREC's fix of envint.f bug 2).
+                cv = qcp - math.exp(c.cln * (pl - dl - tl)) * (cht * cht) / chrh
+                gam1 = chrh * qcp / cv
                 if not nml.lstch:
                     io.write(io.istor,
                              f" {x0:11.7f}{pl:11.7f}{tl:11.7f}{dl:11.7f}"
                              f"{o:14.7E}{fxion[1]:6.3f}{fxion[2]:6.3f}"
                              f"{fxion[3]:6.3f}{ksaha:7d}{katm:7d}"
                              f"{gam1:12.8f}{qdp:12.8f}{qdt:12.8f}"
-                             f"{beta:12.8f}{qcpp:12.5E}{cv:12.5E}")  # 20
+                             f"{beta:12.8f}{qcp:12.5E}{cv:12.5E}")  # 20
             # Pulsation output: the initial point (DBG) (Fortran lines
-            # 314–354).
+            # 320–360).
             if lpulpt and lprt:
                 q.qqed = 0.0
                 qesum = 0.0
@@ -414,7 +414,7 @@ def envint(b: float, fpl: float, ftl: float, gl: float, hstot: float, ie: int, l
                                   q.qqed, q.qqet, qod, qot, del_, dela, qcp,
                                   rmu, qdt, pelpf], 5)        # format 6001
             # Integrate dP/dtau from this tau to tau = 2/3 (Fortran lines
-            # 355–372).
+            # 361–378).
             nv = 1
             eps = nml.atmerr
             if nml.kttau == 1:
@@ -424,7 +424,7 @@ def envint(b: float, fpl: float, ftl: float, gl: float, hstot: float, ie: int, l
                 # tau = 2/3 at Teff.
                 xlim = -0.176091259
             if x0 > xlim:
-                # List-directed output (Fortran line 369): each REAL*8 in gfortran's G25.17E3 form, after a blank.
+                # List-directed output (Fortran line 375): each REAL*8 in gfortran's G25.17E3 form, after a blank.
                 from pyrec.parmin import _nml_real
                 io.write(io.ishort, f" ENVINT: X0>XLIM, X0,XLIM: {_nml_real(x0)} {_nml_real(xlim)}")
                 io.write(io.ishort,
@@ -433,7 +433,7 @@ def envint(b: float, fpl: float, ftl: float, gl: float, hstot: float, ie: int, l
                 continue                           # go to 1998
             break
 
-        # Fortran lines 375–380.
+        # Fortran lines 381–386.
         hmax = nml.atmmax
         hmin = nml.atmmin
         h = nml.atmbeg
@@ -441,7 +441,7 @@ def envint(b: float, fpl: float, ftl: float, gl: float, hstot: float, ie: int, l
         nok = 0
         nbad = 0
 
-        # The integration loop (Fortran lines 382–497). With Numba, each step
+        # The integration loop (Fortran lines 388–503). With Numba, each step
         # (bsstep and the derivative after it) runs as one kernel (bsstep.Chain).
         if _loop_ok(lprt and nml.lstatm and not nml.lstch):
             # With Numba, the whole loop runs as one kernel (_atm_loop_k), the pulsation output's points kept by the
@@ -507,7 +507,7 @@ def envint(b: float, fpl: float, ftl: float, gl: float, hstot: float, ie: int, l
                 else:
                     nbad = nbad + 1
                 # Pulsation output: atmosphere values (also for the acoustic depth,
-                # LCLCD, JVS 02/11) (DBG) (Fortran lines 431–476).
+                # LCLCD, JVS 02/11) (DBG) (Fortran lines 437–482).
                 # Suspected bug (see the page): taup, op, dp are set only with
                 # pulsation output; otherwise they are left from an earlier call.
                 if (lpulpt and lprt) or acd.lclcd or nml.lstch:
@@ -549,7 +549,7 @@ def envint(b: float, fpl: float, ftl: float, gl: float, hstot: float, ie: int, l
                     atm.numatm = nstep
                     taup = taun
                     dp = dn
-                # Is the integration complete? (Fortran lines 479–488.)
+                # Is the integration complete? (Fortran lines 485–494.)
                 if abs(x0 - xlim) <= stoler:
                     if chain is not None:
                         chain.close()
@@ -572,20 +572,20 @@ def envint(b: float, fpl: float, ftl: float, gl: float, hstot: float, ie: int, l
                 raise SystemExit(1)    # STOP 1, the run-time error code
 
     # label 200 (tables come here directly). If only the photospheric pressure
-    # is wanted, stop here (G Somers 3/17) (Fortran lines 504–508).
+    # is wanted, stop here (G Somers 3/17) (Fortran lines 510–514).
     ovrtrn_mod.pphot = apr.ap
     if not nml.lcalcenv:
         return rl, istore, katm, kenv, ksaha           # go to 555
 
     # The envelope: P is the independent variable, m, T and r the
     # dependent ones; integrate from tau = 2/3 to the model's last point
-    # (Fortran lines 509–514).
+    # (Fortran lines 515–520).
     if lprt and nml.lstenv:
         if not nml.lstch:
             io.write(io.istor, "\n******** ENVELOPE BEGIN ********")  # 61
 
     # Pulsation output: end-of-data marker for the atmosphere file (DBG)
-    # (Fortran lines 515–525).
+    # (Fortran lines 521–531).
     if lpulpt and lprt:
         if nml.ipver == 1:
             _pulse_lines(io.iopatm, list(XYZ[1:20]), 0)
@@ -593,7 +593,7 @@ def envint(b: float, fpl: float, ftl: float, gl: float, hstot: float, ie: int, l
             _pulse_lines(io.iopatm, list(XYZ[1:20]), 5)
 
     # The envelope mass is negligible: the photosphere is the fitting point
-    # (Fortran lines 527–540).
+    # (Fortran lines 533–546).
     comp = comp_mod
     if comp.senv > -1.0e-12:
         if lsbc:
@@ -606,7 +606,7 @@ def envint(b: float, fpl: float, ftl: float, gl: float, hstot: float, ie: int, l
                              f"    {ps[ie]:16.12f}{ts[ie]:16.12f}"
                              f"{rs[ie]:16.12f}        {comp.senv:16.12f}")
     else:
-        # Initialize; set the numerical parameters (Fortran lines 542–567).
+        # Initialize; set the numerical parameters (Fortran lines 548–573).
         latmo = False
         for i in range(1, 4):
             errsum[i] = 0.0
@@ -629,13 +629,13 @@ def envint(b: float, fpl: float, ftl: float, gl: float, hstot: float, ie: int, l
         llstore = False
         ltest = not lsbc
 
-        # dy/dx at the start of the step (Fortran lines 568–570).
+        # dy/dx at the start of the step (Fortran lines 574–576).
         rl, kenv, ksaha = qenv(x0, y, dydx, b, fpl, ftl, gl, latmo,
                                lderiv, locond, lprt, rl, teffl, x, z, kenv,
                                ksaha)
 
         # Pulsation output: the first point of the envelope (DBG), and the
-        # .store table's header and first line (Fortran lines 571–623).
+        # .store table's header and first line (Fortran lines 577–629).
         pal = pualpha_mod
         if lpulpt and lprt:
             _envelope_pulse_point(rl, b, pal)
@@ -658,7 +658,7 @@ def envint(b: float, fpl: float, ftl: float, gl: float, hstot: float, ie: int, l
                 io.write(io.istor, _fmt260(eg, de))
 
         # Store the starting values (one stored envelope point) (07/02)
-        # (Fortran lines 624–660). TAUCZENV is summed but never kept
+        # (Fortran lines 630–666). TAUCZENV is summed but never kept
         # (unused?, as in the Fortran).
         lsurcz = False
         tauczenv = 0.0
@@ -670,7 +670,7 @@ def envint(b: float, fpl: float, ftl: float, gl: float, hstot: float, ie: int, l
             lsurcz = True
         env.numenv = 1
 
-        # The integration loop (Fortran lines 661–826). With Numba, each step
+        # The integration loop (Fortran lines 667–832). With Numba, each step
         # (bsstep and the derivative after it) runs as one kernel (bsstep.Chain).
         if _loop_ok(lprt and nml.lstenv and not nml.lstch):
             # With Numba, the whole loop runs as one kernel (_env_loop_k), the pulsation output's points kept by the
@@ -782,7 +782,7 @@ def envint(b: float, fpl: float, ftl: float, gl: float, hstot: float, ie: int, l
                 raise SystemExit(1)    # STOP 1, the run-time error code
 
     # label 300: reverse the envelope profile, centre outward (07/02)
-    # (Fortran lines 827–914).
+    # (Fortran lines 833–920).
     if comp.senv <= -1.0e-12:
         n = env.numenv
         for i in range(1, n + 1):
@@ -806,26 +806,26 @@ def envint(b: float, fpl: float, ftl: float, gl: float, hstot: float, ie: int, l
                     env.efxions[k, i2], env.efxions[k, i1]
 
     # Pulsation output: end-of-data marker for the envelope file (DBG)
-    # (Fortran lines 915–923).
+    # (Fortran lines 921–929).
     if lpulpt and lprt:
         if nml.ipver == 1:
             _pulse_lines(io.iopenv, list(XYZ[1:20]), 0)
         elif nml.ipver in (2, 3):
             _pulse_lines(io.iopenv, list(XYZ[1:23]), 6)
 
-    # Suspected bug (see the page): when the envelope is skipped,
-    # nok, nbad, sdif and y are from the atmosphere or an earlier call
-    # (Fortran lines 925–930).
-    io.write(io.ishort,
-             f" ENVELOPE INTEGRATION COMPLETE NUMBER OF STEPS ACCEPTED"
-             f"{nok:5d} REJECTED{nbad:5d}\n"
-             f"     SENV-LAST M={sdif:22.13E}  LAST M={y[1]:22.13E}\n"
-             f"     MAX RELATIVE ERRORS:M {errsum[1]:14.5E}  T "
-             f"{errsum[2]:14.5E}  R {errsum[3]:14.5E}")   # format 215
+    # The summary, written only when the envelope was integrated (Fortran lines 931–941; YREC's fix of envint.f
+    # bug 4: when the envelope is skipped, nok, nbad, sdif and y are from the atmosphere or an earlier call).
+    if comp.senv <= -1.0e-12:
+        io.write(io.ishort,
+                 f" ENVELOPE INTEGRATION COMPLETE NUMBER OF STEPS ACCEPTED"
+                 f"{nok:5d} REJECTED{nbad:5d}\n"
+                 f"     SENV-LAST M={sdif:22.13E}  LAST M={y[1]:22.13E}\n"
+                 f"     MAX RELATIVE ERRORS:M {errsum[1]:14.5E}  T "
+                 f"{errsum[2]:14.5E}  R {errsum[3]:14.5E}")   # format 215
 
     # If the convection zone's base lies in the envelope, find it, and the
     # overturn time (not with LNEWTCZ, which computes it elsewhere) (JVS 08/13)
-    # (G Somers 3/17) (Fortran lines 932–973).
+    # (G Somers 3/17) (Fortran lines 943–984).
     if nml.lnewtcz:
         return rl, istore, katm, kenv, ksaha           # go to 555
     jenv = 0
@@ -861,7 +861,7 @@ def _store_envelope_point(n, x, z, b):
     """Copy the point just integrated (envprt_mod, pulse2_mod) into entry n
     of envstruct_mod: the Fortran writes this block out twice."""
 
-    # Fortran lines 628–655 (and 755–781).
+    # Fortran lines 634–661 (and 761–787).
     env = envstruct_mod
     e = envprt_mod
     q = pulse2_mod
@@ -896,7 +896,7 @@ def _envelope_pulse_point(rl, b, pal):
     6001, or 6003 with the mixing-length values appended to the first
     three lines); the Fortran writes this block out twice."""
 
-    # Fortran lines 572–595 (and 703–725).
+    # Fortran lines 578–601 (and 709–731).
     q = pulse2_mod
     io = iounits_mod
     q.qqed = 0.0
@@ -1036,7 +1036,7 @@ def _atm_loop(y: np.ndarray, dydx: np.ndarray, yscal: np.ndarray, err: np.ndarra
               stoler: float, hmax: float, hmin: float, eps: float, b: float, fpl: float, ftl: float, gl: float,
               latmo: bool, lderiv: bool, lsave: bool, rl: float, teffl: float, x: float, z: float, katm: int,
               ksaha: int, hstot: float, save: bool, track: bool, pulse: bool = False) -> tuple[float, float, int, int]:
-    """The atmosphere's loop (Fortran lines 382–497) as one kernel, where no step writes output but the pulsation
+    """The atmosphere's loop (Fortran lines 388–503) as one kernel, where no step writes output but the pulsation
     file.
 
     NOK, NBAD, ERRSUM, TAUP, OP, DP, and atmstruct_mod are set as the loop leaves them, and the loop's messages
@@ -1107,7 +1107,7 @@ def _env_loop(y: np.ndarray, dydx: np.ndarray, ystart: np.ndarray, yscal: np.nda
               fpl: float, ftl: float, gl: float, latmo: bool, lderiv: bool, lsave: bool, rl: float, teffl: float,
               x: float, z: float, kenv: int, ksaha: int, pulse: bool = False) -> tuple[float, float, int, int, int,
                                                                                    bool]:
-    """The envelope's loop (Fortran lines 661–826) as one kernel, where no step writes output but the pulsation
+    """The envelope's loop (Fortran lines 667–832) as one kernel, where no step writes output but the pulsation
     file (pulse: LPULPT and LPRT, each step's point written as _envelope_pulse_point writes it).
 
     NOK, NBAD, SDIF, ERRSUM, and envstruct_mod are set as the loop leaves them, and the loop's messages written.
@@ -1171,7 +1171,7 @@ def _atm_loop_k(resume: int, y: np.ndarray, dydx: np.ndarray, yscal: np.ndarray,
                 ci: np.ndarray, ctx: tuple, bf: np.ndarray, bi: np.ndarray, ysav: np.ndarray, dysav: np.ndarray,
                 yseq: np.ndarray, yerr: np.ndarray, ym: np.ndarray, yn: np.ndarray, sx: np.ndarray, rx: np.ndarray,
                 rd: np.ndarray, rfx: np.ndarray, imax: int, nuse: int) -> tuple[int, int]:
-    """The atmosphere's loop (Fortran lines 382–497, without the output) from step li[0].
+    """The atmosphere's loop (Fortran lines 388–503, without the output) from step li[0].
 
     Parameters
     ----------
@@ -1216,14 +1216,14 @@ def _atm_loop_k(resume: int, y: np.ndarray, dydx: np.ndarray, yscal: np.ndarray,
     where = 0
     while nstep <= MAXSTP:
         if resume == 0:
-            # The scale, and the step kept inside the range and below HMAX (Fortran lines 383–390).
+            # The scale, and the step kept inside the range and below HMAX (Fortran lines 389–396).
             yscal[1] = abs(y[1]) + abs(h * dydx[1]) + TINY
             if (x0 - xlim) * (x0 + h - xlim) < 0.0:
                 h = xlim - x0
             if h > hmax:
                 h = hmax
         if resume != 2:
-            # bsstep and the derivative at the step's end (Fortran lines 391–397).
+            # bsstep and the derivative at the step's end (Fortran lines 397–403).
             stage, where = _step_k(resume, y, dydx, 1, x0, h, eps, yscal, err, 0, b, fpl, ftl, gl, latmo, lderiv,
                                    lsave, teffl, x, z, cf, ci, ctx, bf, bi, ysav, dysav, yseq, yerr, ym, yn, sx, rx,
                                    rd, rfx, imax, nuse)
@@ -1235,7 +1235,7 @@ def _atm_loop_k(resume: int, y: np.ndarray, dydx: np.ndarray, yscal: np.ndarray,
         hnext = bf[4]
         errsum[1] = errsum[1] + err[1]
         if save:
-            # The structure, for the stitched output (Fortran lines 400–425, without the output; qatm.OUT).
+            # The structure, for the stitched output (Fortran lines 406–431, without the output; qatm.OUT).
             beta = 1.0 - ca3 * math.exp(cln * (4.0 * out[2] - out[1]))
             chrh = 1.0 / out[16]
             cht = -chrh * out[19]
@@ -1252,13 +1252,13 @@ def _atm_loop_k(resume: int, y: np.ndarray, dydx: np.ndarray, yscal: np.ndarray,
             afxions[3, nstep] = out[7]
             atmoo[nstep] = out[4]
             atmocp[nstep] = out[21]
-        # The counts (Fortran lines 426–430).
+        # The counts (Fortran lines 432–436).
         if hdid == h:
             nok = nok + 1
         else:
             nbad = nbad + 1
         if track:
-            # The optical depth's steps, for the acoustic depth (Fortran lines 431–476, without the output).
+            # The optical depth's steps, for the acoustic depth (Fortran lines 437–482, without the output).
             on = out[14]
             dn = math.exp(cln * out[12])
             taun = math.exp(cln * out[0])
@@ -1267,7 +1267,7 @@ def _atm_loop_k(resume: int, y: np.ndarray, dydx: np.ndarray, yscal: np.ndarray,
             delr = out[14] * b * math.exp(cln * (out[10] - hstot - 4.0 * out[8] + clsunl - cgl + cdelrl)) * ftl / fpl
             del_ = delr if delr - out[20] <= 1.0e-6 else out[20]
             if pulse:
-                # The pulsation file's point (Fortran lines 445–466; QQED, QESUM, QQET zero, QFS one), kept for
+                # The pulsation file's point (Fortran lines 451–472; QQED, QESUM, QQET zero, QFS one), kept for
                 # _pulse_rows: FORMAT 5001's or 6001's list, TAUN in column 6 (QESUM's place in 5001).
                 k = pn[0]
                 pv[k, 0] = deltr
@@ -1297,7 +1297,7 @@ def _atm_loop_k(resume: int, y: np.ndarray, dydx: np.ndarray, yscal: np.ndarray,
             numatm = nstep
             taup = taun
             dp = dn
-        # The end of the integration (Fortran lines 479–488).
+        # The end of the integration (Fortran lines 485–494).
         if abs(x0 - xlim) <= stoler:
             stage = STAGE_DONE
             where = 0
@@ -1327,7 +1327,7 @@ def _env_loop_k(resume: int, y: np.ndarray, dydx: np.ndarray, ystart: np.ndarray
                 ctx: tuple, bf: np.ndarray, bi: np.ndarray, ysav: np.ndarray, dysav: np.ndarray, yseq: np.ndarray,
                 yerr: np.ndarray, ym: np.ndarray, yn: np.ndarray, sx: np.ndarray, rx: np.ndarray, rd: np.ndarray,
                 rfx: np.ndarray, imax: int, nuse: int) -> tuple[int, int]:
-    """The envelope's loop (Fortran lines 661–826, without the output) from step li[0], as _atm_loop_k.
+    """The envelope's loop (Fortran lines 667–832, without the output) from step li[0], as _atm_loop_k.
 
     lf holds X0, H, XSTART, SDIF; li NSTEP, NUMENV, (unused), LTEST, LLSTORE, ISTORE, NOK, NBAD. The points are
     stored in envstruct_mod's arrays (est) from qenv's slots (ctx's out, qenv.OUT); ps, rs, ts (the fitting point)
@@ -1355,7 +1355,7 @@ def _env_loop_k(resume: int, y: np.ndarray, dydx: np.ndarray, ystart: np.ndarray
     while nstep <= MAXSTP:
         if resume == 0:
             # The scales; the step kept short of the fitting mass, below HMAX, and short of PLIM the first time
-            # (Fortran lines 662–688).
+            # (Fortran lines 668–694).
             xstart = x0
             for i in range(1, 4):
                 ystart[i] = y[i]
@@ -1374,7 +1374,7 @@ def _env_loop_k(resume: int, y: np.ndarray, dydx: np.ndarray, ystart: np.ndarray
                     h = plim - x0
                     ltest = False
         if resume != 2:
-            # bsstep and the derivative at the step's end (Fortran lines 689–698).
+            # bsstep and the derivative at the step's end (Fortran lines 695–704).
             stage, where = _step_k(resume, y, dydx, 3, x0, h, eps, yscal, err, 1, b, fpl, ftl, gl, latmo, lderiv,
                                    lsave, teffl, x, z, cf, ci, ctx, bf, bi, ysav, dysav, yseq, yerr, ym, yn, sx, rx,
                                    rd, rfx, imax, nuse)
@@ -1387,7 +1387,7 @@ def _env_loop_k(resume: int, y: np.ndarray, dydx: np.ndarray, ystart: np.ndarray
         for k in range(1, 4):
             errsum[k] = errsum[k] + err[k]
         if pulse:
-            # The pulsation file's point (Fortran lines 703–725; _envelope_pulse_point's list), kept for
+            # The pulsation file's point (Fortran lines 709–731; _envelope_pulse_point's list), kept for
             # _pulse_rows; RL as the step's derivative left it (cf[0]).
             k = pn[0]
             pv[k, 0] = cf[0]
@@ -1414,7 +1414,7 @@ def _env_loop_k(resume: int, y: np.ndarray, dydx: np.ndarray, ystart: np.ndarray
             nok = nok + 1
         else:
             nbad = nbad + 1
-        # Store the point if it has not overshot the fitting point (Fortran lines 748–788; _store_envelope_point).
+        # Store the point if it has not overshot the fitting point (Fortran lines 754–794; _store_envelope_point).
         sdif = senv - y[1]
         if sdif <= stoler:
             numenv = numenv + 1
@@ -1441,7 +1441,7 @@ def _env_loop_k(resume: int, y: np.ndarray, dydx: np.ndarray, ystart: np.ndarray
             envo[n] = out[16]
             envl[n] = b
             eqdt[n] = out[14]
-        # The fitting point: interpolate to the fitting mass (Fortran lines 789–806).
+        # The fitting point: interpolate to the fitting mass (Fortran lines 795–812).
         if abs(sdif) <= stoler:
             if lsbc:
                 wt0 = sdif / (ystart[1] - y[1])
@@ -1452,7 +1452,7 @@ def _env_loop_k(resume: int, y: np.ndarray, dydx: np.ndarray, ystart: np.ndarray
             where = 0
             break
         elif not llstore:
-            # The state where T first reaches TENV (Fortran lines 807–819).
+            # The state where T first reaches TENV (Fortran lines 813–825).
             if y[2] >= tenv and lsbc:
                 llstore = True
                 istore = ie

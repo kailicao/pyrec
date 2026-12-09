@@ -1,4 +1,4 @@
-"""Python version of chkcal.f (YREC 7be4133): the solar calibration's
+"""Python version of chkcal.f (YREC 7be4133 with its pull requests' fixes): the solar calibration's
 check and Newton step."""
 
 import math
@@ -24,7 +24,7 @@ def chkcal(bl: float, rl: float, n: int, solzx: float, dldx: float, drdx: float,
     is not calibrated, set new X, alpha (and Z) for kind cards n+1 to n+3
     by a Newton step with fixed derivatives.
 
-    Translates: chkcal.f#CHKCAL (7be4133)
+    Translates: chkcal.f#CHKCAL (7be4133 with its pull requests' fixes)
 
     Arguments: bl, log L/L_sun; rl, log R/R_sun; n, the current kind card;
     solzx, the model's surface Z/X; the derivatives dldx, drdx, dlda, drda
@@ -124,12 +124,13 @@ def chkcal(bl: float, rl: float, n: int, solzx: float, dldx: float, drdx: float,
     nml.xenv0a[n + 2] = rescal[2, n + 1]
     nml.xenv0a[n + 3] = rescal[2, n + 1]
 
-    # The report to IOWR (Fortran lines 167–178).
-    # Suspected bug (see the page): blp and rlp are not yet set on the first call.
-    iounits_mod.write(iowr, f" New BL, Old BL, Delta BL:  {bl} {blp} "
-                      f"{bl - blp}")
-    iounits_mod.write(iowr, f" New RL, Old RL, Delta RL:  {rl} {rlp} "
-                      f"{rl - rlp}")
+    # The report to IOWR (Fortran lines 167–187). The previous model's L and R are printed only once there is one
+    # (YREC's fix of chkcal.f bug 1: blp and rlp are not yet set on the first call).
+    if n > 3:
+        iounits_mod.write(iowr, f" New BL, Old BL, Delta BL:  {bl} {blp} "
+                          f"{bl - blp}")
+        iounits_mod.write(iowr, f" New RL, Old RL, Delta RL:  {rl} {rlp} "
+                          f"{rl - rlp}")
     iounits_mod.write(iowr, f" New X, Old X, DX:  {rescal[2, n + 1]} "
                       f"{rescal[2, n - 2]} {dx}")
     iounits_mod.write(iowr, f" New A, Old A, DA:  {nml.cmixla[n + 1]} "
@@ -138,7 +139,7 @@ def chkcal(bl: float, rl: float, n: int, solzx: float, dldx: float, drdx: float,
         iounits_mod.write(iowr, f" New Z, Old Z, DZ:  {rescal[3, n + 1]} "
                           f"{rescal[3, n - 2]} {dz}")
 
-    # Kept for the next call (Fortran lines 179–181).
+    # Kept for the next call (Fortran lines 188–190).
     blp = bl
     rlp = rl
     zlp = zl

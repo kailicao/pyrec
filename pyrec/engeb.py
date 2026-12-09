@@ -1,4 +1,4 @@
-"""Python version of engeb.f (YREC 7be4133): nuclear energy generation at
+"""Python version of engeb.f (YREC 7be4133 with its pull requests' fixes): nuclear energy generation at
 one point, its derivatives, the reaction rates, the solar neutrino fluxes
 and the neutrino losses.
 
@@ -309,7 +309,7 @@ def engeb(epp1: float, epp2: float, epp3: float, ecn: float, e3al: float, pep: f
     PET, the per-reaction rates HR1-HR13, the solar neutrino fluxes and
     the neutrino losses.
 
-    Translates: engeb.f#ENGEB (7be4133)
+    Translates: engeb.f#ENGEB (7be4133 with its pull requests' fixes)
 
     Also sets fluxes_mod.flux.
 
@@ -530,7 +530,7 @@ def engeb(epp1: float, epp2: float, epp3: float, ecn: float, e3al: float, pep: f
         # Alpha captures, above TCUT(4) (Fortran line 884).
         # Suspected bug (see the page): the derivatives DRATT(8, 10, 11).
         if tl >= nml.tcut[4]:
-            # C13(alpha,n)O16 (Fortran lines 886–898).
+            # C13(alpha,n)O16 (Fortran lines 886–906).
             r1 = t9m23 + 0.0129 * t9m13 + 2.04 + 0.184 * t9p13
             tq = t9 / 1.284
             a1 = 6.77e15 * math.exp(-32.329 * t9m13 - tq * tq)
@@ -543,12 +543,15 @@ def engeb(epp1: float, epp2: float, epp3: float, ecn: float, e3al: float, pep: f
             dratro[8] = 1.0 + dscr[8]
             dr1 = c.cc13 * (-2.0 * t9m23 - 0.0129 * t9m13 + 0.184 * t9p13)
             da1 = a1 * (c.cc13 * 32.329 * t9m13 - 2.0 * (tq * tq))
-            dratt[8] = dsct[8] + rho / rate[8] * (
-                dr1 * a1 + r1 * da1
-                + a2 * (9.373 * t9m1 - 1.5) + a3 * (11.873 * t9m1 - 1.5)
-                + a4 * (20.409 * t9m1 - 1.5) + a5 * (29.283 * t9m1 - 1.5))
+            # Each bracket's derivative divided by the bracket, not by the rate, with the factors T9M32 (reaction 8)
+            # and T9M23 (reaction 10) that the rates' terms carry (YREC's fix of engeb.f bug 3).
+            dratt[8] = dsct[8] + (
+                dr1 * a1 + r1 * da1 + t9m32 * (
+                    a2 * (9.373 * t9m1 - 1.5) + a3 * (11.873 * t9m1 - 1.5)
+                    + a4 * (20.409 * t9m1 - 1.5) + a5 * (29.283 * t9m1 - 1.5))
+            ) / (a1 * r1 + t9m32 * (a2 + a3 + a4 + a5))
 
-            # C12(alpha,gamma)O16 (Fortran lines 900–912).
+            # C12(alpha,gamma)O16 (Fortran lines 908–925).
             r1 = 1.0 / (1.0 + 0.0489 * t9m23)
             r2 = 1.0 / (1.0 + 0.2654 * t9m23)
             a1 = t9m2 * math.exp(-32.120 * t9m13)
@@ -561,14 +564,14 @@ def engeb(epp1: float, epp2: float, epp3: float, ecn: float, e3al: float, pep: f
             rate[10] = (1.25388e22 * rho * math.exp(utot[10])
                         * (a1 * (a2 + a3) + a4 + a5))
             dratro[10] = 1.0 + dscr[10]
-            dratt[10] = dsct[10] + rho / rate[10] * (
+            dratt[10] = dsct[10] + (
                 a1 * ((c.cc13 * 32.120 * t9m13 - 2.0) * (a2 + a3)
-                      + a2 * (r1 * c.cc13 * 0.1956 - 2.0 * (tq * tq))
-                      + a3 * (c.cc13 * 1.0616 * r2))
-                + a4 * (27.499 * t9m1 - 1.5) + a5 * (5.0 + 15.541 * t9m1))
+                      + a2 * (r1 * c.cc13 * 0.1956 * t9m23 - 2.0 * (tq * tq))
+                      + a3 * (c.cc13 * 1.0616 * r2 * t9m23))
+                + a4 * (27.499 * t9m1 - 1.5) + a5 * (5.0 + 15.541 * t9m1)) / (a1 * (a2 + a3) + a4 + a5)
 
             # N14(alpha,gamma)F18, F18 -> O18 + e+ + nu (Fortran lines
-            # 914–927).
+            # 927–943).
             r1 = (t9m23 + 0.012 * t9m13 + 1.45 + 0.177 * t9p13
                   + 1.97 * t9p23 + 0.406 * t9)
             tq = t9 / 0.881
@@ -582,17 +585,17 @@ def engeb(epp1: float, epp2: float, epp3: float, ecn: float, e3al: float, pep: f
             dr1 = (c.cc13 * (-2.0 * t9m23 - 0.012 * t9m13 + 0.177 * t9p13
                              + 3.94 * t9p23) + 0.406 * t9)
             da1 = a1 * (c.cc13 * 36.031 * t9m13 - 2.0 * (tq * tq))
-            dratt[11] = dsct[11] + rho / rate[11] * (
+            dratt[11] = dsct[11] + (
                 dr1 * a1 + r1 * da1 + a2 * (2.798 * t9m1 - 1.5)
-                + a3 * (5.054 * t9m1 - 1.5) + a4 * (12.310 * t9m1 - c.cc23))
+                + a3 * (5.054 * t9m1 - 1.5) + a4 * (12.310 * t9m1 - c.cc23)) / (a1 * r1 + a2 + a3 + a4)
 
-            # Triple alpha (Fortran lines 929–932).
+            # Triple alpha (Fortran lines 945–948).
             rate[12] = (1.565315e21 * (rho * rho) * t9m1 * t9m2 * 2.79e-8
                         * math.exp(-4.4027 * t9m1 + utot[12]))
             dratro[12] = 2.0 + dscr[12]
             dratt[12] = -3.0 + dsct[12] + 4.4027 * t9m1
 
-        # Label 100: rates times abundances (Fortran lines 938–955).
+        # Label 100: rates times abundances (Fortran lines 954–971).
         eg[1] = rate[1] * x * x
         if xh2 > 1.0e-11:
             egdeut = rdeut * x * xh2
@@ -610,7 +613,7 @@ def engeb(epp1: float, epp2: float, epp3: float, ecn: float, e3al: float, pep: f
         eg[12] = rate[12] * ((y * y) * y)
 
         # Energies, MeV net of neutrinos, converted to erg (Fortran lines
-        # 971–1003).
+        # 987–1019).
         convert = 1.602177e-6
         dg[1] = eg[1] * 6.664 * convert
         if xh2 > 1.0e-11:
@@ -629,7 +632,7 @@ def engeb(epp1: float, epp2: float, epp3: float, ecn: float, e3al: float, pep: f
         dg[11] = eg[11] * 5.646 * convert
         dg[12] = eg[12] * 7.275 * convert
 
-        # Reactions 9 and 13 are zeroed (Fortran lines 1012–1017).
+        # Reactions 9 and 13 are zeroed (Fortran lines 1028–1033).
         dratro[9] = 0.0
         dratt[9] = 0.0
         dg[9] = 0.0
@@ -638,7 +641,7 @@ def engeb(epp1: float, epp2: float, epp3: float, ecn: float, e3al: float, pep: f
         dg[13] = 0.0
 
         # Total, and its absolute derivatives d eps/d ln rho, d eps/d ln T
-        # (Fortran lines 1019–1042).
+        # (Fortran lines 1035–1058).
         sum1 = 0.0
         sum2 = 0.0
         sum3 = 0.0
@@ -651,7 +654,7 @@ def engeb(epp1: float, epp2: float, epp3: float, ecn: float, e3al: float, pep: f
         sum3 = sum3 + dgdeut * qrtdeut
 
         # Question (see the page): the comment says relative derivatives;
-        # the hard-coded thresholds (Fortran lines 1043–1071).
+        # the hard-coded thresholds (Fortran lines 1059–1087).
         if sum1 <= SP_1EM12:
             en = -20.0  # noqa: F841  (unused in the Fortran too)
             pep = 0.0
@@ -666,7 +669,7 @@ def engeb(epp1: float, epp2: float, epp3: float, ecn: float, e3al: float, pep: f
                 rate[i] = 0.0
 
     # Label 200: rates per Gyr per amu, for the abundance routines
-    # (Fortran lines 1081–1095).
+    # (Fortran lines 1097–1111).
     hr1[iu] = rate[1] * C21
     hr2[iu] = rate[2] * C21
     hr3[iu] = rate[3] * C21
@@ -684,7 +687,7 @@ def engeb(epp1: float, epp2: float, epp3: float, ecn: float, e3al: float, pep: f
     hf2[iu] = f1
 
     # Energy by branch: pp I (with deuterium), pp II, pp III; CNO (Fortran
-    # lines 1113–1131).
+    # lines 1129–1147).
     epp1 = dg[1] + dg[2] + dgdeut
     epp3 = eg[3] * f2 * (1.586 + 11.499) * convert
     epp2 = dg[3] - epp3
@@ -693,7 +696,7 @@ def engeb(epp1: float, epp2: float, epp3: float, ecn: float, e3al: float, pep: f
     ealpca = dg[8] + dg[10] + dg[11]
 
     # Solar neutrino fluxes per gram at 1 AU, in 1e10 cm^-2 s^-1 (Fortran
-    # lines 1132–1219).
+    # lines 1148–1235).
     flux = fluxes_mod.flux
     if nml.lsnu:
         if x <= 1.0e-6:
@@ -727,13 +730,13 @@ def engeb(epp1: float, epp2: float, epp3: float, ecn: float, e3al: float, pep: f
                 if temp <= 0.0:
                     flux[k] = 0.0
 
-    # Neutrino losses, above TCUT(5) (Fortran line 1228).
+    # Neutrino losses, above TCUT(5) (Fortran line 1244).
     if tl <= nml.tcut[5]:
         state_in()   # _ssv follows the plain code's SAVE'd scalars
         return (epp1, epp2, epp3, ecn, e3al, pep, pet, sum1,
                 be7massfraction, ealpca, enu)
 
-    # Fortran lines 1231–1234.
+    # Fortran lines 1247–1250.
     zc = xc12 + xc13
     zo = xo16 + xo18
     t = 10.0**tl
@@ -741,19 +744,19 @@ def engeb(epp1: float, epp2: float, epp3: float, ecn: float, e3al: float, pep: f
 
     if nml.lnulos1:
         # Itoh et al. 1996, through NEUTRINO (Grant Newsham 9/06) (Fortran
-        # lines 1240–1256).
+        # lines 1256–1281).
         snu, dsnudt, dsnudd = neutrino(t, d, x, y, zc, zo, 0.0, 0.0, 0.0)
         enu = -snu
-        # Suspected bug (see the page): relative derivatives added to
-        # absolute ones.
-        dsnudt = -dsnudt * t / enu
-        dsnudd = -dsnudd * d / enu
+        # The derivatives kept absolute, d ENU/d ln T and d ENU/d ln rho, as PEP and PET are (YREC's fix of engeb.f
+        # bug 2: they were divided by ENU and added to absolute ones).
+        dsnudt = -dsnudt * t
+        dsnudd = -dsnudd * d
         sum1 = sum1 + enu
         pep = pep + dsnudd
-        pet = pep + dsnudt  # Suspected bug (see the page): PEP, not PET.
+        pet = pet + dsnudt  # YREC's fix of engeb.f bug 1: added to PEP, not to PET
     else:
         # The old fits: pair, photo- and plasma neutrinos (Fortran lines
-        # 1262–1292).
+        # 1287–1317).
         el = t9 / 5.9302
         eli = 1.0 / el
         ez = math.exp(c.cc13 * c.cln * (dl - 9.0)) * eli * (0.7937 + 0.2063 * x)
@@ -779,7 +782,7 @@ def engeb(epp1: float, epp2: float, epp3: float, ecn: float, e3al: float, pep: f
         enu = -(ex1 + ex2 + ex3)
         sum1 = sum1 + enu
 
-        # Derivatives of the losses (Fortran lines 1293–1315).
+        # Derivatives of the losses (Fortran lines 1318–1340).
         qetnx = 0.0
         qednx = 0.0
         if t9 >= SP_0P2:
@@ -1073,9 +1076,9 @@ def _engeb_nb(sum1: float, dl: float, tl: float, x: float, y: float, xhe3: float
             rate[i] = 0.0
             dratro[i] = 0.0
             dratt[i] = 0.0
-        # Alpha captures, above TCUT(4) (Fortran lines 884–932).
+        # Alpha captures, above TCUT(4) (Fortran lines 884–948).
         if tl >= tcut[4]:
-            # C13(alpha,n)O16 (Fortran lines 886–898).
+            # C13(alpha,n)O16 (Fortran lines 886–906).
             r1 = t9m23 + 0.0129 * t9m13 + 2.04 + 0.184 * t9p13
             tq = t9 / 1.284
             a1 = 6.77e15 * math.exp(-32.329 * t9m13 - tq * tq)
@@ -1088,11 +1091,13 @@ def _engeb_nb(sum1: float, dl: float, tl: float, x: float, y: float, xhe3: float
             dratro[8] = 1.0 + dscr[8]
             dr1 = cc13 * (-2.0 * t9m23 - 0.0129 * t9m13 + 0.184 * t9p13)
             da1 = a1 * (cc13 * 32.329 * t9m13 - 2.0 * (tq * tq))
-            dratt[8] = dsct[8] + rho / rate[8] * (
-                dr1 * a1 + r1 * da1
-                + a2 * (9.373 * t9m1 - 1.5) + a3 * (11.873 * t9m1 - 1.5)
-                + a4 * (20.409 * t9m1 - 1.5) + a5 * (29.283 * t9m1 - 1.5))
-            # C12(alpha,gamma)O16 (Fortran lines 900–912).
+            # YREC's fix of engeb.f bug 3, as above.
+            dratt[8] = dsct[8] + (
+                dr1 * a1 + r1 * da1 + t9m32 * (
+                    a2 * (9.373 * t9m1 - 1.5) + a3 * (11.873 * t9m1 - 1.5)
+                    + a4 * (20.409 * t9m1 - 1.5) + a5 * (29.283 * t9m1 - 1.5))
+            ) / (a1 * r1 + t9m32 * (a2 + a3 + a4 + a5))
+            # C12(alpha,gamma)O16 (Fortran lines 908–925).
             r1 = 1.0 / (1.0 + 0.0489 * t9m23)
             r2 = 1.0 / (1.0 + 0.2654 * t9m23)
             a1 = t9m2 * math.exp(-32.120 * t9m13)
@@ -1105,12 +1110,12 @@ def _engeb_nb(sum1: float, dl: float, tl: float, x: float, y: float, xhe3: float
             rate[10] = (1.25388e22 * rho * math.exp(utot[10])
                         * (a1 * (a2 + a3) + a4 + a5))
             dratro[10] = 1.0 + dscr[10]
-            dratt[10] = dsct[10] + rho / rate[10] * (
+            dratt[10] = dsct[10] + (
                 a1 * ((cc13 * 32.120 * t9m13 - 2.0) * (a2 + a3)
-                      + a2 * (r1 * cc13 * 0.1956 - 2.0 * (tq * tq))
-                      + a3 * (cc13 * 1.0616 * r2))
-                + a4 * (27.499 * t9m1 - 1.5) + a5 * (5.0 + 15.541 * t9m1))
-            # N14(alpha,gamma)F18, F18 -> O18 + e+ + nu (Fortran lines 914–927).
+                      + a2 * (r1 * cc13 * 0.1956 * t9m23 - 2.0 * (tq * tq))
+                      + a3 * (cc13 * 1.0616 * r2 * t9m23))
+                + a4 * (27.499 * t9m1 - 1.5) + a5 * (5.0 + 15.541 * t9m1)) / (a1 * (a2 + a3) + a4 + a5)
+            # N14(alpha,gamma)F18, F18 -> O18 + e+ + nu (Fortran lines 927–943).
             r1 = (t9m23 + 0.012 * t9m13 + 1.45 + 0.177 * t9p13
                   + 1.97 * t9p23 + 0.406 * t9)
             tq = t9 / 0.881
@@ -1124,15 +1129,15 @@ def _engeb_nb(sum1: float, dl: float, tl: float, x: float, y: float, xhe3: float
             dr1 = (cc13 * (-2.0 * t9m23 - 0.012 * t9m13 + 0.177 * t9p13
                            + 3.94 * t9p23) + 0.406 * t9)
             da1 = a1 * (cc13 * 36.031 * t9m13 - 2.0 * (tq * tq))
-            dratt[11] = dsct[11] + rho / rate[11] * (
+            dratt[11] = dsct[11] + (
                 dr1 * a1 + r1 * da1 + a2 * (2.798 * t9m1 - 1.5)
-                + a3 * (5.054 * t9m1 - 1.5) + a4 * (12.310 * t9m1 - cc23))
-            # Triple alpha (Fortran lines 929–932).
+                + a3 * (5.054 * t9m1 - 1.5) + a4 * (12.310 * t9m1 - cc23)) / (a1 * r1 + a2 + a3 + a4)
+            # Triple alpha (Fortran lines 945–948).
             rate[12] = (1.565315e21 * (rho * rho) * t9m1 * t9m2 * 2.79e-8
                         * math.exp(-4.4027 * t9m1 + utot[12]))
             dratro[12] = 2.0 + dscr[12]
             dratt[12] = -3.0 + dsct[12] + 4.4027 * t9m1
-        # Label 100: rates times abundances (Fortran lines 938–955).
+        # Label 100: rates times abundances (Fortran lines 954–971).
         eg[1] = rate[1] * x * x
         if xh2 > 1.0e-11:
             egdeut = rdeut * x * xh2
@@ -1148,7 +1153,7 @@ def _engeb_nb(sum1: float, dl: float, tl: float, x: float, y: float, xhe3: float
         eg[10] = rate[10] * y * xc12
         eg[11] = rate[11] * y * xn14
         eg[12] = rate[12] * ((y * y) * y)
-        # Energies, MeV net of neutrinos, converted to erg (Fortran lines 971–1003).
+        # Energies, MeV net of neutrinos, converted to erg (Fortran lines 987–1019).
         convert = 1.602177e-6
         dg[1] = eg[1] * 6.664 * convert
         if xh2 > 1.0e-11:
@@ -1165,14 +1170,14 @@ def _engeb_nb(sum1: float, dl: float, tl: float, x: float, y: float, xhe3: float
         dg[10] = eg[10] * 7.162 * convert
         dg[11] = eg[11] * 5.646 * convert
         dg[12] = eg[12] * 7.275 * convert
-        # Reactions 9 and 13 are zeroed (Fortran lines 1012–1017).
+        # Reactions 9 and 13 are zeroed (Fortran lines 1028–1033).
         dratro[9] = 0.0
         dratt[9] = 0.0
         dg[9] = 0.0
         dratro[13] = 0.0
         dratt[13] = 0.0
         dg[13] = 0.0
-        # Total, and its absolute derivatives (Fortran lines 1019–1042).
+        # Total, and its absolute derivatives (Fortran lines 1035–1058).
         sum1 = 0.0
         sum2 = 0.0
         sum3 = 0.0
@@ -1183,7 +1188,7 @@ def _engeb_nb(sum1: float, dl: float, tl: float, x: float, y: float, xhe3: float
         sum1 = sum1 + dgdeut
         sum2 = sum2 + dgdeut
         sum3 = sum3 + dgdeut * qrtdeut
-        # The relative derivatives, with the hard-coded thresholds (Fortran lines 1043–1071).
+        # The relative derivatives, with the hard-coded thresholds (Fortran lines 1059–1087).
         if sum1 <= SP_1EM12:
             pep = 0.0
             pet = 0.0
@@ -1195,7 +1200,7 @@ def _engeb_nb(sum1: float, dl: float, tl: float, x: float, y: float, xhe3: float
         for i in range(1, NRXNS + 1):
             if rate[i] <= SP_1EM5:
                 rate[i] = 0.0
-    # Label 200: rates per Gyr per amu (Fortran lines 1081–1095).
+    # Label 200: rates per Gyr per amu (Fortran lines 1097–1111).
     hr1[iu] = rate[1] * C21
     hr2[iu] = rate[2] * C21
     hr3[iu] = rate[3] * C21
@@ -1211,14 +1216,14 @@ def _engeb_nb(sum1: float, dl: float, tl: float, x: float, y: float, xhe3: float
     hr13[iu] = rate[13] * C21
     hf1[iu] = f3
     hf2[iu] = f1
-    # Energy by branch (Fortran lines 1113–1131).
+    # Energy by branch (Fortran lines 1129–1147).
     epp1 = dg[1] + dg[2] + dgdeut
     epp3 = eg[3] * f2 * (1.586 + 11.499) * convert
     epp2 = dg[3] - epp3
     ecn = dg[4] + dg[5] + dg[6] + dg[7]
     e3al = dg[12]
     ealpca = dg[8] + dg[10] + dg[11]
-    # Solar neutrino fluxes (Fortran lines 1132–1219).
+    # Solar neutrino fluxes (Fortran lines 1148–1235).
     if lsnu:
         if x <= 1.0e-6:
             for i in range(1, 11):
@@ -1251,7 +1256,7 @@ def _engeb_nb(sum1: float, dl: float, tl: float, x: float, y: float, xhe3: float
                 flux[k] = 1.0e-10 * flux[k]
                 if flux[k] <= 0.0:
                     flux[k] = 0.0
-    # Neutrino losses, above TCUT(5) (Fortran lines 1228–1315), as the plain code.
+    # Neutrino losses, above TCUT(5) (Fortran lines 1244–1340), as the plain code.
     if tl > tcut[5]:
         zc = xc12 + xc13
         zo = xo16 + xo18
@@ -1260,11 +1265,11 @@ def _engeb_nb(sum1: float, dl: float, tl: float, x: float, y: float, xhe3: float
         if lnulos1:
             snu, dsnudt, dsnudd = _neutrino_nb(t, d, x, y, zc, zo)
             enu = -snu
-            dsnudt = -dsnudt * t / enu
-            dsnudd = -dsnudd * d / enu
+            dsnudt = -dsnudt * t  # YREC's fix of engeb.f bug 2, as above
+            dsnudd = -dsnudd * d
             sum1 = sum1 + enu
             pep = pep + dsnudd
-            pet = pep + dsnudt  # Suspected bug (see the page): PEP, not PET.
+            pet = pet + dsnudt  # YREC's fix of engeb.f bug 1, as above
         else:
             el = t9 / 5.9302
             eli = 1.0 / el

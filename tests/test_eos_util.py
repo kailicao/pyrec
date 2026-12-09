@@ -47,7 +47,7 @@ import pytest
 HERE = os.path.dirname(os.path.abspath(__file__))
 PYREC = os.path.dirname(HERE)
 PROJ = os.path.dirname(PYREC)
-YREC_SRC = os.path.join(PROJ, "yrec", "src")
+YREC_SRC = os.path.join(os.environ.get("YREC", os.path.join(PROJ, "yrec")), "src")
 BUILD = os.environ.get("BUILD", os.path.join(PROJ, "build"))
 UNIT = os.path.join(BUILD, "test-cwd", "unit-eos")  # Compiled snippets, keyed by their source's hash.
 sys.path.insert(0, PYREC)

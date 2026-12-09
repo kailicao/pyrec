@@ -1,4 +1,4 @@
-"""Python version of massloss.f (YREC 7be4133): the driver for mass loss or
+"""Python version of massloss.f (YREC 7be4133 with its pull requests' fixes): the driver for mass loss or
 accretion in a step."""
 
 import math
@@ -36,7 +36,7 @@ def massloss(bl: float, dage: float, delts: float, hcomp: np.ndarray, hd: np.nda
     change the model's mass. dmdt > 0 is accretion, < 0 a loss.
     Experimental, and valid for Allard atmospheres only (llp 06/15/2009).
 
-    Translates: massloss.f#MASSLOSS (7be4133)
+    Translates: massloss.f#MASSLOSS (7be4133 with its pull requests' fixes)
 
     Arguments: bl (log L/Lsun), dage (Gyr), delts (s); the model hcomp,
     hd, hjm, hp, hr, hs, hs1, hs2, ht, omega (arrays, index 0 unused,
@@ -71,14 +71,14 @@ def massloss(bl: float, dage: float, delts: float, hcomp: np.ndarray, hd: np.nda
     agetot = dage * 1.0e9 * c.csecyr  # noqa: F841  (unused in the Fortran too)
 
     # Reimers formula, MDOT = K*L/g/R (overwrites the constant rate)
-    # (Fortran lines 100–103).
+    # (Fortran lines 100–107).
     if ldomdot and nml.lreimer:
-        gsurf = 10.0**c.cgl * stot / (rtot * rtot)
-        # Suspected bug (see the page): cgs, but MDOT reads Msun/yr.
-        dmdt = nml.creim * 10.0**(bl + c.clsunl) / gsurf / rtot
+        # With L, R, and M in solar units, for which CREIM is defined, so that DMDT is in Msun/yr (YREC's fix of
+        # massloss.f bug 1: the rate was in g/s).
+        dmdt = nml.creim * 10.0**bl * (rtot / c.crsun) / smass
 
     # Convective overturn time (computed earlier, in MIXCZ's call) (Fortran
-    # lines 106–122).
+    # lines 110–126).
     if jenv < m:
         # Question (see the page): a debug line.
         print(f' MASSLOSS: TAUCZ (YR), R/RSUN {ovrtrn_mod.taucz / c.csecyr:12.4E}'
@@ -89,12 +89,12 @@ def massloss(bl: float, dage: float, delts: float, hcomp: np.ndarray, hd: np.nda
         deuter_mod.jcz = m
 
     # The mass of the convective envelope (MHP 8/10) (Fortran lines
-    # 126–129).
+    # 130–133).
     sumdm = 0.0
     for j in range(jenv, m + 1):
         sumdm = sumdm + hs2[j]
 
-    # Accretion (Fortran lines 131–228).
+    # Accretion (Fortran lines 135–232).
     if dmdt > 0.0:
         lnewfit = True
         t = 10.0**ht[jenv]
@@ -104,12 +104,12 @@ def massloss(bl: float, dage: float, delts: float, hcomp: np.ndarray, hd: np.nda
         RMU = p * beta / (d * t)
 
         # Kinetic energy per gram of accreted matter (virial theorem)
-        # (Fortran lines 145–146).
+        # (Fortran lines 149–150).
         EACC = FACC * stot * (10.0**c.cgl) / rtot
         eacc0 = EACC
 
         # Mass-weighted means over the convective envelope (Fortran lines
-        # 149–177).
+        # 153–181).
         sumeth = 0.0
         ethaccbar = 0.0
         masschg2_mod.scen = 0.0
@@ -132,7 +132,7 @@ def massloss(bl: float, dage: float, delts: float, hcomp: np.ndarray, hd: np.nda
         masschg2_mod.scen = masschg2_mod.scen / sumdm
 
         # The photosphere from the Allard tables, and its entropy (Fortran
-        # lines 178–205).
+        # lines 182–209).
         lprt = False
         gl = c.cgl + hstot - 2.0 * rl
         # Experimental: valid for Allard atmospheres only.
@@ -169,7 +169,7 @@ def massloss(bl: float, dage: float, delts: float, hcomp: np.ndarray, hd: np.nda
             qcpt = qcpp = 0.0
 
         # Alternate surface pressure and temperature, from Stahler 1988
-        # (Fortran lines 209–227).
+        # (Fortran lines 213–231).
         if FACC > 0.0:
             dmdt2 = dmdt * c.cmsun / c.csecyr
             p = dmdt2 / c.c4pi * math.sqrt(2.0 * FACC * 10.0**gl / ((rtot * rtot) * rtot))
@@ -191,7 +191,7 @@ def massloss(bl: float, dage: float, delts: float, hcomp: np.ndarray, hd: np.nda
             masschg2_mod.scen = 0.0
 
     # Mass loss or accretion (MDOT, with its 23 arguments) (Fortran line
-    # 240).
+    # 244).
     if ldomdot:
         (delts, hstot, lnew, RMU, smass, dmdt, senvold) = mdot(
             delts, hcomp, hd, hjm, hp, hr, hs, hs1, hs2, hstot, ht, jenv,

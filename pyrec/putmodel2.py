@@ -1,10 +1,10 @@
-"""Python version of putmodel2.f (YREC 7be4133): write a model in the
+"""Python version of putmodel2.f (YREC 7be4133 with its pull requests' fixes): write a model in the
 MODEL2 text format.
 
 Functions
 ---------
 putmodel2 : Write the model (on the NPY path, record the call; npyio).
-putmodel2_luminosities : TLUMX converted to erg/s in place if given in solar units (Fortran lines 86–98).
+putmodel2_luminosities : A copy of TLUMX, converted to erg/s if given in solar units (Fortran lines 90–107).
 _l1, _e1, _e0, _e0_column : Fortran's L1, 1PEw.d, and 0PEw.d fields.
 _e0_block : The shell table's twelve 0PE16.8 columns at once, as text per shell (NumPy on the bytes).
 _format60, _format60_nb : The shell table's lines from a kernel, every field's digits by exact integer arithmetic
@@ -334,7 +334,7 @@ def _e_field(out: np.ndarray, r: int, c: int, w: int, nd: int, lead: bool, x: fl
 def _format60_nb(start: int, m: int, hs: np.ndarray, hr: np.ndarray, hl: np.ndarray, hp: np.ndarray, ht: np.ndarray,
                  hd: np.ndarray, omega: np.ndarray, lc: np.ndarray, hcomp: np.ndarray, out: np.ndarray,
                  t: np.ndarray) -> int:
-    """Format 60's lines of shells start to m (Fortran lines 120–128) as bytes, a row of out per shell, each ended by
+    """Format 60's lines of shells start to m (Fortran lines 129–137) as bytes, a row of out per shell, each ended by
     a newline. Returns 0, or the first shell with a field the kernel declines (the %-formats then write that shell's
     line, and the kernel resumes at the next: Dec 3, 2026)."""
     for i in range(start, m + 1):
@@ -406,7 +406,7 @@ def _format60(m: int, hs: np.ndarray, hr: np.ndarray, hl: np.ndarray, hp: np.nda
     return rows[:m].tobytes()[:-1].decode("ascii")
 
 
-# Format 60 (Fortran lines 127–128) as a %-format: I6, 0P2F18.14, 1PE24.16, 0P3F18.14, 1PE24.16, 1X, L1, 3(0PF12.9),
+# Format 60 (Fortran lines 136–137) as a %-format: I6, 0P2F18.14, 1PE24.16, 0P3F18.14, 1PE24.16, 1X, L1, 3(0PF12.9),
 # then the twelve 0PE16.8 fields (passed in as text, from _e0_column). A %-format gives the same text as the format
 # spec of the same letters.
 FORMAT_60 = ("%6d%18.14f%18.14f%24.16E%18.14f%18.14f%18.14f%24.16E %s" + "%12.9f" * 3 + "%s" * 12)
@@ -425,7 +425,7 @@ def putmodel2(bl: float, cfenv: np.ndarray, cmixl: float, dage: float, ddage: fl
     the luminosities TLUMX(1..7) in erg/s, three ENV lines, column titles
     and one line per shell.
 
-    Translates: putmodel2.f#PUTMODEL2 (7be4133)
+    Translates: putmodel2.f#PUTMODEL2 (7be4133 with its pull requests' fixes)
 
     Arguments: as in the Fortran (arrays with index 0 unused; trit, tril,
     ps, ts, rs [1..3], cfenv [1..9], tlumx [1..8]). tlumx is changed in
@@ -445,7 +445,6 @@ def putmodel2(bl: float, cfenv: np.ndarray, cmixl: float, dage: float, ddage: fl
             ldify=ldify, ldifz=ldifz, ldisk=ldisk, linstb=linstb, ljdot0=ljdot0, alok=alok, lovstc=lovstc,
             lovste=lovste, lovstm=lovstm, lpurez=lpurez, lsemic=lsemic, compmix=compmix, pdisk=pdisk, tdisk=tdisk,
             wmax=wmax), {"constants_mod.clsun": constants_mod.clsun})
-        putmodel2_luminosities(tlumx)
         return
 
     w = iounits_mod.write
@@ -456,13 +455,13 @@ def putmodel2(bl: float, cfenv: np.ndarray, cmixl: float, dage: float, ddage: fl
     lines = []
     put = lines.append
 
-    # Never true: WRTLST never passes ' ? ' (Fortran lines 54–58).
+    # Never true: WRTLST never passes ' ? ' (Fortran lines 58–62).
     if atm == ' ? ':
         w(ishort, "*** YREC7 input file, flags, etc., have been "
                   "defaulted.  ***")
 
     # The header line; DAGE's format by its size (formats 10-13) (Fortran
-    # lines 60–77).
+    # lines 64–81).
     if dage < 1e3:
         fages = [f"{smass:16.11f}", f"{teffl:16.11f}", f"{bl:16.11f}",
                  f"{hstot:16.11f}", f"{dage:16.11f}"]
@@ -478,7 +477,7 @@ def putmodel2(bl: float, cfenv: np.ndarray, cmixl: float, dage: float, ddage: fl
     put("MOD2 " + f"{model:8d}{m:8d}" + "".join(fages)
       + _e1(ddage, 18, 10) + f"{hs[1]:16.12f}{hs[m]:16.12f}")
 
-    # Format 30: the physics flags (Fortran lines 79–84).
+    # Format 30: the physics flags (Fortran lines 83–88).
     put(f"{jcore:8d}{jenv:8d}{cmixl:16.10f} {eos:6.6s} "
       f"{atm:4.4s} {alok:4.4s} {hik:4.4s} {_l1(lpurez)} {compmix:4.4s} "
       + "".join(_l1(f) + " " for f in (lexcom, ldify, ldifz, lsemic,
@@ -486,15 +485,14 @@ def putmodel2(bl: float, cfenv: np.ndarray, cmixl: float, dage: float, ddage: fl
                                        linstb, ljdot0, ldisk))
       + _e1(tdisk, 18, 10) + _e1(pdisk, 18, 10) + _e1(wmax, 18, 10))
 
-    # Luminosities taken to be solar if all are at most 1e20, converted in
-    # place (Fortran lines 86–98). Suspected bug (see the page): the
-    # caller's TLUMX is left in erg/s. Question (see the page): TLUMX(8) is
-    # not written.
-    putmodel2_luminosities(tlumx)
+    # Luminosities taken to be solar if all are at most 1e20, a copy converted (Fortran lines 90–107; YREC's fix of
+    # putmodel2.f bug 1: the caller's TLUMX was converted in place and left in erg/s). Question (see the page):
+    # TLUMX(8) is not written.
+    tlumxo = putmodel2_luminosities(tlumx)
     put("TLUMX" + " " * 5
-      + "".join(_e1(tlumx[j], 17, 9) for j in range(1, 8)))
+      + "".join(_e1(tlumxo[j], 17, 9) for j in range(1, 8)))
 
-    # The envelope triangle (Fortran lines 100–107).
+    # The envelope triangle (Fortran lines 109–116).
     for i in range(1, 4):
         i0 = i
         if ftri < 0.0:
@@ -503,7 +501,7 @@ def putmodel2(bl: float, cfenv: np.ndarray, cmixl: float, dage: float, ddage: fl
           f"{ps[i]:16.12f}{ts[i]:16.12f}{rs[i]:16.12f}"
           + "".join(_e1(cfenv[3 * i - 3 + j], 20, 12) for j in range(1, 4)))
 
-    # Format 55: A6,2A18,A24,3A18,A24,A2,3A12,12A16 (Fortran lines 109–118).
+    # Format 55: A6,2A18,A24,3A18,A24,A2,3A12,12A16 (Fortran lines 118–127).
     put("")
     titles = [' SHELL', 'MASS       ', 'RADIUS      ', 'LUMINOSITY       ',
               'PRESSURE     ', 'TEMPERATURE   ', 'DENSITY     ',
@@ -516,7 +514,7 @@ def putmodel2(bl: float, cfenv: np.ndarray, cmixl: float, dage: float, ddage: fl
     put("".join(f"{t:>{n}}" for t, n in zip(titles, widths)))
     put("")
 
-    # Format 60: one line per shell (Fortran lines 120–128), from the kernel (_format60) where it serves; else the
+    # Format 60: one line per shell (Fortran lines 129–137), from the kernel (_format60) where it serves; else the
     # table is formatted column by column (the 0P fields by _e0_block or _e0_column) and joined by a %-format with
     # format 60's fields. Either way it is written in one call: the same records as one WRITE per shell.
     text = _format60(m, hs, hr, hl, hp, ht, hd, omega, lc, hcomp) if m >= 1 else None
@@ -537,18 +535,25 @@ def putmodel2(bl: float, cfenv: np.ndarray, cmixl: float, dage: float, ddage: fl
     w(iwrite, "\n".join(lines))
 
 
-def putmodel2_luminosities(tlumx: np.ndarray) -> None:
-    """The luminosities taken to be solar if all are at most 1e20, and then converted to erg/s in place (Fortran
-    lines 86–98).
+def putmodel2_luminosities(tlumx: np.ndarray) -> np.ndarray:
+    """A copy of the luminosities, taken to be solar if all are at most 1e20 and then converted to erg/s (Fortran
+    lines 90–107, TLUMXO).
 
     Parameters
     ----------
     tlumx : np.ndarray, shape: `(9,)`, dtype: ``float64``
-        The luminosities TLUMX(1..8), index 0 unused (1..7 read and converted).
+        The luminosities TLUMX(1..8), index 0 unused (1..7 read); not changed.
+
+    Returns
+    -------
+    np.ndarray
+        The copy, converted where they were solar.
 
     """
+    tlumxo = tlumx.copy()
     cccmax = max(tlumx[1], tlumx[2], tlumx[3], tlumx[4], tlumx[5],
                  abs(tlumx[6]), tlumx[7])
     if cccmax <= 1.0e20:
         for j in range(1, 8):
-            tlumx[j] = tlumx[j] * constants_mod.clsun
+            tlumxo[j] = tlumx[j] * constants_mod.clsun
+    return tlumxo

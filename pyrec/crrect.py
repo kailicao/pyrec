@@ -1,10 +1,10 @@
-"""Python version of crrect.f (YREC 7be4133): the Henyey iterations that
+"""Python version of crrect.f (YREC 7be4133 with its pull requests' fixes): the Henyey iterations that
 correct the interior model at one level of the time step.
 
 Functions
 ---------
-crrect_largest : The largest corrections, and where (Fortran lines 213–241).
-crrect_apply : The corrections applied, damped (Fortran lines 281–291).
+crrect_largest : The largest corrections, and where (Fortran lines 225–253).
+crrect_apply : The corrections applied, damped (Fortran lines 293–303).
 crrect : The Henyey iterations of one level (plain Python: it writes text; its two loops over the points run as
     the utilities' kernels when accel.USE_NUMBA).
 _l : Fortran's L format of a logical.
@@ -45,16 +45,16 @@ from pyrec.surfbc import surfbc
 # MXZON0 are set only by MIX (at ITLVL > 2), but JENV is passed to COEFFT at
 # every level; at levels 1 and 2 it keeps its value from an earlier call
 # (unset at the first call; 0 here). Suspected bug (see the page).
-# Fortran lines 52–60, 98–109.
+# Fortran lines 52–61, 99–110.
 jcore = 0
 jenv = 0
 mxzon0 = np.zeros((13, 3), dtype=int)  # MXZON0(12,2), index 0 unused
 ddage = 0.0
 lflp = False
 
-NSPEC = 11  # The species reset by MIX's call, ... (Fortran line 151)
-NSPEC_EXCOM = 15  # ... or with LEXCOM (Fortran line 152).
-HLMAX_KUTHE = (5.0e-1, 5.0e-3)  # The helium flash: L corrections at most these ... (Fortran lines 257–258)
+NSPEC = 11  # The species reset by MIX's call, ... (Fortran line 152)
+NSPEC_EXCOM = 15  # ... or with LEXCOM (Fortran line 153).
+HLMAX_KUTHE = (5.0e-1, 5.0e-3)  # The helium flash: L corrections at most these ... (Fortran lines 269–270)
 FACT_KUTHE = (8.0e-1, 1.0)  # ... give these damping factors.
 
 
@@ -78,7 +78,7 @@ def crrect(delts: float, m: int, niter: int, lfini: bool, large: bool, lnew: boo
     (COEFFT), their solution (HSOLVE), damped corrections and the
     convergence tests against HTOLER.
 
-    Translates: crrect.f#CRRECT (7be4133)
+    Translates: crrect.f#CRRECT (7be4133 with its pull requests' fixes)
 
     Arrays have index 0 unused and are changed in place. A big hurdle for a full NumPy listing: 62 arguments, most
     of them passed through to SURFBC, MIX, and COEFFT, so they are listed by group, with their shapes where the
@@ -139,23 +139,23 @@ def crrect(delts: float, m: int, niter: int, lfini: bool, large: bool, lnew: boo
     nml = nmlpar_mod
     io = iounits_mod
 
-    # Fortran line 111.
+    # Fortran line 112.
     if niter <= 0:
         return (lfini, large, lnew, lreset, lsbc, ftri, istore, bl, teffl,
                 latmo, lderiv, lmix, locond, itdone)
 
-    # The luminosity, and zero counters (Fortran lines 112–117).
+    # The luminosity, and zero counters (Fortran lines 113–118).
     bl = math.log10(hl[m])
     kenv = 0
     katm = 0
     ksaha = 0
     comp_mod.senv = hs[m] - hstot
 
-    # A new triangle for a new run or a reset (Fortran lines 118–121).
+    # A new triangle for a new run or a reset (Fortran lines 119–122).
     if lnew or (lreset and itlvl == 2):
         lsbc = True
 
-    # Find new FP and FT if the model is rotating (Fortran lines 122–129).
+    # Find new FP and FT if the model is rotating (Fortran lines 123–130).
     if nml.lrot and lsbc:
         fpl = fp[m]
         ftl = ft[m]
@@ -164,7 +164,7 @@ def crrect(delts: float, m: int, niter: int, lfini: bool, large: bool, lnew: boo
         ftl = 1.0
 
     # Surface boundary condition: envelope composition, then SURFBC
-    # (Fortran lines 130–148).
+    # (Fortran lines 131–149).
     if lsbc:
         x = comp_mod.xnew
         z = comp_mod.znew
@@ -183,7 +183,7 @@ def crrect(delts: float, m: int, niter: int, lfini: bool, large: bool, lnew: boo
                         teffl, x, z, fpl, ftl, lflp, plim, lc, m, cmixl)
 
     # Reset the composition to the start of the step, then MIX (7/91)
-    # (Fortran lines 149–161).
+    # (Fortran lines 150–162).
     if itlvl > 2 and delts > 0.0:
         nspec = NSPEC
         if nml.lexcom:
@@ -194,15 +194,15 @@ def crrect(delts: float, m: int, niter: int, lfini: bool, large: bool, lnew: boo
                                  mxzone, mxzon0, teffl, cmixl)
 
     # Converged at the previous level and the triangle not flipped: done
-    # (Fortran lines 162–168; the call to OVROT is commented out).
+    # (Fortran lines 163–169; the call to OVROT is commented out).
     if lsbc and not lflp and lfini:
         return (lfini, large, lnew, lreset, lsbc, ftri, istore, bl, teffl,
                 latmo, lderiv, lmix, locond, itdone)
 
-    # The iterations (Fortran lines 169–310).
+    # The iterations (Fortran lines 170–322).
     lfini = False
     for iter_ in range(1, niter + 1):  # loop 100
-        # Henyey reduction (Fortran lines 171–179).
+        # Henyey reduction (Fortran lines 172–180).
         hmax[1] = 0.0
         hmax[2] = 0.0
         hmax[3] = 0.0
@@ -210,13 +210,21 @@ def crrect(delts: float, m: int, niter: int, lfini: bool, large: bool, lnew: boo
         # Suspected bug (see the page): jenv is unset or stale at levels 1
         # and 2.
         (latmo, lderiv, lmix, locond,
-         ksaha) = coefft(delts, m, hd, hha, hhb, hhc, hl, hmax, hp, hpp, hr,
-                         hs, hs1, hs2, ht, htt, hcomp, lc, tlumx, latmo,
-                         lderiv, lmix, locond, ksaha, fp, ft,
-                         hkerot, hkerot0, jenv, teffl, cmixl)
+         ksaha, ieosnan) = coefft(delts, m, hd, hha, hhb, hhc, hl, hmax, hp, hpp, hr,
+                                  hs, hs1, hs2, ht, htt, hcomp, lc, tlumx, latmo,
+                                  lderiv, lmix, locond, ksaha, fp, ft,
+                                  hkerot, hkerot0, jenv, teffl, cmixl, 0)
+        # The equation of state gave a NaN at shell IEOSNAN (COEFFT): the iteration ends as failed, so that MAIN
+        # retries the step (the step retry).
+        if ieosnan > 0:
+            io.write(io.ishort, f" -----EQUATION OF STATE GAVE NaN AT SHELL{io.iw(ieosnan, 6)}  LOG P"
+                                f"{hp[ieosnan]:10.5f}  LOG T{ht[ieosnan]:10.5f}")  # format 96
+            large = True
+            return (lfini, large, lnew, lreset, lsbc, ftri, istore, bl, teffl,
+                    latmo, lderiv, lmix, locond, itdone)
 
         # Renormalize TLUMX (not during the helium flash) (Fortran lines
-        # 180–189).
+        # 192–201).
         thl = (tlumx[1] + tlumx[2] + tlumx[3] + tlumx[4] + tlumx[5]
                + tlumx[6] + tlumx[7] + tlumx[8])
         if not nml.lkuthe and thl > 0.0:
@@ -225,7 +233,7 @@ def crrect(delts: float, m: int, niter: int, lfini: bool, large: bool, lnew: boo
                 tlumx[j] = tlumx[j] * temp
 
         # Residuals of the P and T equations (not the boundary equations)
-        # (Fortran lines 190–202).
+        # (Fortran lines 202–214).
         # Question (see the page): converged without solving.
         if iter_ > 1:
             if (hmax[1] <= nml.htoler[5, 1] and hmax[2] <= nml.htoler[5, 2]
@@ -241,7 +249,7 @@ def crrect(delts: float, m: int, niter: int, lfini: bool, large: bool, lnew: boo
                         teffl, latmo, lderiv, lmix, locond, itdone)
 
         # Henyey coefficients for the surface, from the envelope fit
-        # (Fortran lines 203–210).
+        # (Fortran lines 215–222).
         hsrf[1] = -cfenv[1]
         hsrf[2] = -cfenv[2]
         hsrf[3] = cfenv[1] * hp[m] + cfenv[2] * ht[m] + cfenv[3] - hr[m]
@@ -250,10 +258,10 @@ def crrect(delts: float, m: int, niter: int, lfini: bool, large: bool, lnew: boo
         hsrf[5] = -temp * cfenv[5]
         hsrf[6] = temp * (cfenv[4] * hp[m] + cfenv[5] * ht[m] + cfenv[6] - bl)
 
-        # Back solution for the corrections (Fortran lines 211–212).
+        # Back solution for the corrections (Fortran lines 223–224).
         hsolve(m, hha, hhb, hsrf)
 
-        # Largest corrections, and where (Fortran lines 213–241).
+        # Largest corrections, and where (Fortran lines 225–253).
         if accel.USE_NUMBA:
             _crrect_largest_nb(m, hhb, hl, hmax, nhmax)
         else:
@@ -261,7 +269,7 @@ def crrect(delts: float, m: int, niter: int, lfini: bool, large: bool, lnew: boo
         hlmax = hmax[4]
 
         # Converged below HTOLER(.,1); too large above HTOLER(.,2) (Fortran
-        # lines 242–252).
+        # lines 254–264).
         lfini = (hmax[1] < nml.htoler[1, 1] and hmax[2] < nml.htoler[2, 1]
                  and hmax[3] < nml.htoler[3, 1]
                  and hmax[4] < nml.htoler[4, 1])
@@ -272,7 +280,7 @@ def crrect(delts: float, m: int, niter: int, lfini: bool, large: bool, lnew: boo
             hmax[j] = hhb[j, ij]
 
         # The damping, raised each iteration; in the helium flash, by the
-        # size of the L correction (Fortran lines 253–259).
+        # size of the L correction (Fortran lines 265–271).
         if nml.fcorr0 > 0.0:
             ctol_mod.fcorr = min(1.0, ctol_mod.fcorr + nml.fcorri)
         fact = ctol_mod.fcorr
@@ -283,7 +291,7 @@ def crrect(delts: float, m: int, niter: int, lfini: bool, large: bool, lnew: boo
                 fact = FACT_KUTHE[1]
 
         # The corrections printed; stop if too large (Fortran lines
-        # 260–280).
+        # 272–292).
         tlumh = tlumx[1] + tlumx[2] + tlumx[3] + tlumx[4]
         tlumhe = tlumx[5] + tlumx[8]
         if nml.lcorr:
@@ -303,14 +311,14 @@ def crrect(delts: float, m: int, niter: int, lfini: bool, large: bool, lnew: boo
             return (lfini, large, lnew, lreset, lsbc, ftri, istore, bl,
                     teffl, latmo, lderiv, lmix, locond, itdone)
 
-        # Apply the corrections, damped by fact (Fortran lines 281–291).
+        # Apply the corrections, damped by fact (Fortran lines 293–303).
         if accel.USE_NUMBA:
             _crrect_apply_nb(m, fact, hhb, hp, hpp, ht, htt, hr, hl)
         else:
             crrect_apply(m, fact, hhb, hp, hpp, ht, htt, hr, hl)
 
         # The new log L and log Teff, and the rotation (Fortran lines
-        # 292–307).
+        # 304–319).
         bl = math.log10(hl[m])
         teffl = cfenv[7] * hp[m] + cfenv[8] * ht[m] + cfenv[9]
         if nml.lrot:
@@ -321,7 +329,7 @@ def crrect(delts: float, m: int, niter: int, lfini: bool, large: bool, lnew: boo
             fpft(hd, hr, hs, m, omega, eta2, fp, ft, hg, r0)
             hkerot[1:m + 1] = 0.5 * omega[1:m + 1] * (hjm[1:m + 1] * hs2[1:m + 1])
 
-        # Fortran lines 308–310.
+        # Fortran lines 320–322.
         itdone = itdone + 1
         if lfini:
             break
@@ -333,7 +341,7 @@ def crrect(delts: float, m: int, niter: int, lfini: bool, large: bool, lnew: boo
 
 
 def crrect_largest(m: int, hhb: np.ndarray, hl: np.ndarray, hmax: np.ndarray, nhmax: np.ndarray) -> None:
-    """The largest corrections, and where (Fortran lines 213–241; loops 30 and 40).
+    """The largest corrections, and where (Fortran lines 225–253; loops 30 and 40).
 
     Parameters
     ----------
@@ -376,7 +384,7 @@ def crrect_largest(m: int, hhb: np.ndarray, hl: np.ndarray, hmax: np.ndarray, nh
 
 def crrect_apply(m: int, fact: float, hhb: np.ndarray, hp: np.ndarray, hpp: np.ndarray, ht: np.ndarray,
                  htt: np.ndarray, hr: np.ndarray, hl: np.ndarray) -> None:
-    """The corrections applied, damped by fact (Fortran lines 281–291; loop 90).
+    """The corrections applied, damped by fact (Fortran lines 293–303; loop 90).
 
     Parameters
     ----------

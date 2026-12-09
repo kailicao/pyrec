@@ -1,4 +1,4 @@
-"""Python version of parmin.f (YREC development, 7be4133): a run's
+"""Python version of parmin.f (YREC 7be4133 with its pull requests' fixes): a run's
 parameters, its input and output files, and its run cards."""
 
 import math
@@ -549,7 +549,7 @@ def _nml_key(v) -> tuple:
 
 def _write_namelist(unit, group, members, owners):
     """WRITE(UNIT, NML=group): every member with its value, laid out as
-    gfortran 13 writes a namelist (Fortran lines 1271–1273)."""
+    gfortran 13 writes a namelist (Fortran lines 1278–1280)."""
 
     out = [f"&{group}"]
     for where, name in members:
@@ -604,7 +604,7 @@ def parmin(falex06: str, fallard: str, fatm: str, ffermi: str, fliv95: str, fpat
     mixtures, settling switches), write the settings to the .short file,
     and interpret the run cards.
 
-    Translates: parmin.f#PARMIN (7be4133)
+    Translates: parmin.f#PARMIN (7be4133 with its pull requests' fixes)
 
     Arguments: the 12 table file names (set from the CONTROL namelist; any
     value), and yrecver, githash, the code's version and git hash.
@@ -922,13 +922,15 @@ def parmin(falex06: str, fallard: str, fatm: str, ffermi: str, fliv95: str, fpat
 
     # The CNO mixture (ISETMIX) and the isotope ratios and light-element
     # abundances (ISETISO) of the starting model (MHP 10/24) (Fortran lines
-    # 1139–1191).
-    # Suspected bug (see the page): ISETMIX = 2 and ISETISO = 2, the
-    # documentation's custom mixtures, do nothing.
+    # 1139–1196).
+    # ISETMIX = 2 and ISETISO = 2 are the custom mixtures, as the documentation describes them (YREC's fix of
+    # parmin.f bug 2: they did nothing).
     nml.lmixture = False
     nml.lisotope = False
     to_606 = True        # False where the Fortran jumps to label 602
-    if byp.isetmix == 1:
+    if byp.isetmix == 2:
+        me.amix = 'CUS'
+    if byp.isetmix == 1 or byp.isetmix == 2:
         if me.amix.rstrip() == 'CUS':
             # A custom mixture: no negative fraction, sum below one.
             if nml.frac_c < 0.0 or nml.frac_n < 0.0 or nml.frac_o < 0.0:
@@ -964,9 +966,11 @@ def parmin(falex06: str, fallard: str, fatm: str, ffermi: str, fliv95: str, fpat
               f"{_e0(nml.frac_n, 12, 4)} O {_e0(nml.frac_o, 12, 4)} APPLIED TO "
               "STARTING MODEL.")                                 # 604
 
-    # label 602: the isotope ratios (Fortran lines 1192–1237).
+    # label 602: the isotope ratios (Fortran lines 1197–1244).
     to_605 = True        # False where the Fortran jumps to label 603
-    if byp.isetiso == 1:
+    if byp.isetiso == 2:
+        me.aiso = 'CUS'
+    if byp.isetiso == 1 or byp.isetiso == 2:
         if me.aiso.rstrip() == 'CUS':
             ratios = (nml.r12_13, byp.r14_15, byp.r16_17, nml.r16_18)
             light = (nml.xh2_ini, nml.xhe3_ini, nml.xli6_ini, nml.xli7_ini,
@@ -999,7 +1003,7 @@ def parmin(falex06: str, fallard: str, fatm: str, ffermi: str, fliv95: str, fpat
               f"{_e0(nml.xbe9_ini, 12, 4)} APPLIED TO STARTING MODEL.")  # 605
 
     # label 603: the settling switches. Z diffusion needs Y diffusion and
-    # Thoul's coefficients (DBG 12/95) (Fortran lines 1238–1252).
+    # Thoul's coefficients (DBG 12/95) (Fortran lines 1245–1259).
     if nml.ldifz:
         nml.ldify = True
         nml.lthoul = True
@@ -1013,7 +1017,7 @@ def parmin(falex06: str, fallard: str, fatm: str, ffermi: str, fliv95: str, fpat
         nml.ilambda = 4
 
     # The run's parameters: the namelists as read, and the derived values
-    # (Fortran lines 1254–1273).
+    # (Fortran lines 1261–1280).
     if nml.npoint <= 0:
         nml.npoint = 9999
     if byp.npenv <= 0:
@@ -1028,7 +1032,7 @@ def parmin(falex06: str, fallard: str, fatm: str, ffermi: str, fliv95: str, fpat
 
     # Every mixing length the run uses must be positive (10/15/26). Under
     # solar calibration only CMIXLA(1) comes from the namelist (Fortran lines
-    # 1274–1321).
+    # 1281–1328).
     if nml.lcals:
         ncmxck = 1
     else:
@@ -1054,7 +1058,7 @@ def parmin(falex06: str, fallard: str, fatm: str, ffermi: str, fliv95: str, fpat
         raise SystemExit(3)
 
     # A non-positive envelope triangle size stops the run (Fortran lines
-    # 1322–1333).
+    # 1329–1340).
     if nml.tridt <= 0.0 or nml.tridl <= 0.0:
         text = (f" ERROR IN SUBROUTINE PARMIN\nENVELOPE TRIANGLE SIZE TRIDT"
                 f"{nml.tridt:11.3E} TRIDL{nml.tridl:11.3E} MUST BE POSITIVE"
@@ -1064,7 +1068,7 @@ def parmin(falex06: str, fallard: str, fatm: str, ffermi: str, fliv95: str, fpat
         raise SystemExit(3)
 
     # The atmosphere, the pulsation output and the pure C and N tables
-    # (Fortran lines 1334–1362).
+    # (Fortran lines 1341–1369).
     if nml.kttau in _KTTAU_TEXT:
         io.write(io.ishort, _KTTAU_TEXT[nml.kttau])
     if nml.lpulse:
@@ -1073,7 +1077,7 @@ def parmin(falex06: str, fallard: str, fatm: str, ffermi: str, fliv95: str, fpat
         io.write(io.ishort, '  USING PURE C AND N OPACITY TABLES')
 
     # The run's description (formats 310, 314, 320) (Fortran lines
-    # 1364–1383).
+    # 1371–1390).
     rule = '#' + '=' * 100
     description = (f"# DESCRIPTION OF RUN:{descrip[1]:<80.80}\n#"
                    + ' ' * 9 + '  ' + ' ' * 8
@@ -1089,7 +1093,7 @@ def parmin(falex06: str, fallard: str, fatm: str, ffermi: str, fliv95: str, fpat
     io.write(io.ishort, " USING OSCILATORY SPLINE INTERPOLATION IN HPOINT")
 
     # Interpret the run from the sequence of "kind" cards (Fortran lines
-    # 1385–1488).
+    # 1392–1499).
     io.write(io.ishort, "\n" + ' ' * 35 + "RUN CARDS\n")
     nml.lfirst[1] = True
     rl = runloop_mod
@@ -1149,10 +1153,9 @@ def parmin(falex06: str, fallard: str, fatm: str, ffermi: str, fliv95: str, fpat
                 _screen_and_short(f"\n RUN #{nkind:3d}   RESCALE & EVOLVE "
                                   'THE INPUT MODEL: "FIRST MODEL".')  # 550
             else:
-                # Suspected bug (see the page): format 451, its own 551 is
-                # commented out.
-                _screen_and_short(f"\n RUN #{nkind:3d}   RESCALE THE "
-                                  "PREVIOUS RUN'S LAST MODEL.")
+                # The rescale-and-evolve message, format 551 (YREC's fix of parmin.f bug 1: format 451 was written).
+                _screen_and_short(f"\n RUN #{nkind:3d}   RESCALE & EVOLVE "
+                                  "THE PREVIOUS RUN'S LAST MODEL.")  # 551
             _screen_and_short(_relax_text(nml.nmodls[nkind], nkind))
         # Suspected bug (see the page): runs for every card, evolve cards
         # too.
@@ -1185,7 +1188,7 @@ def expand_value(nml_var: str) -> str:
     {YREC_START} or {YREC_OUTPUT}, by the environment variable of that
     name, or by its default if it is not set.
 
-    Translates: parmin.f#EXPAND_VALUE (7be4133)
+    Translates: parmin.f#EXPAND_VALUE (7be4133 with its pull requests' fixes)
 
     Arguments: nml_var, the file name.
 
@@ -1193,14 +1196,21 @@ def expand_value(nml_var: str) -> str:
 
     """
 
-    # Fortran lines 1512–1540.
+    # Fortran lines 1523–1564.
     # Suspected bug (see the page): in the Fortran's default branch the
     # tail of TEMP after the name is left undefined; here it is empty.
     for i in range(len(_PHOLDERS)):
         pholder = _PHOLDERS[i]
         ph_len = len(pholder)
         if nml_var[:ph_len] == pholder:
-            temp = os.environ.get(pholder[1:ph_len - 1], '').rstrip()
+            temp = os.environ.get(pholder[1:ph_len - 1], '')[:256].rstrip()
+            # The run stops when the expanded name does not fit in its 256 characters, or the variable itself fills
+            # them (YREC's fix of parmin.f bug 6: the name was cut short silently).
+            stlen2 = len(nml_var.rstrip())
+            newlen = (len(temp) if len(temp) != 0 else len(_DEFAULTS[i].rstrip())) + stlen2 - ph_len
+            if newlen > 256 or len(temp) == 256:
+                print(f" EXPAND_VALUE: the path {nml_var[:stlen2]} expands to more than          256  characters")
+                raise SystemExit(3)
             if len(temp) != 0:
                 # The environment variable is set.
                 temp = temp + nml_var.rstrip()[ph_len:]

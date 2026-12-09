@@ -1,4 +1,4 @@
-"""Python version of wrtmod.f (YREC 7be4133): extra profiles of one model
+"""Python version of wrtmod.f (YREC 7be4133 with its pull requests' fixes): extra profiles of one model
 (the sound-speed table, an envelope integrated again for printing, and the
 model for pulsation codes)."""
 
@@ -14,28 +14,20 @@ from pyrec import iounits_mod
 from pyrec import label_mod
 from pyrec import nmlpar_mod
 from pyrec import pulse1_mod
+from pyrec import runloop_mod
 from pyrec import scrtch_mod
 from pyrec import sound_mod
 from pyrec.envint import envint
 
 JSON = dimensions_mod.json
 
-# Locals kept between calls (SAVE).
-# Suspected bug (see the page): IDM and ID are never assigned, so the
-# pulsation model's shell list is undefined in the Fortran; here it starts
-# empty.
+# Locals kept between calls (SAVE). ID(1..IDM) is the pulsation model's shell list, set at each call.
 id_ = np.zeros(JSON + 1, dtype=int)
 _saved = {'idm': 0,
           # Suspected bug (see the page): LPRT is set only if LSTORE;
           # otherwise ENVINT gets its saved (or, on the first call,
           # undefined) value.
           'lprt': False}
-
-
-def _l1(flag: bool) -> str:
-    """Fortran's L1."""
-
-    return "T" if flag else "F"
 
 
 def _e0(x: float, w: int, d: int) -> str:
@@ -76,7 +68,7 @@ def wrtmod(m: int, jenv: int, hcomp: np.ndarray, hs1: np.ndarray, hd: np.ndarray
     LPULSE, an envelope integrated again by ENVINT for printing; with
     LPULSE, a model for pulsation codes on IOPMOD (version IPVER).
 
-    Translates: wrtmod.f#WRTMOD (7be4133)
+    Translates: wrtmod.f#WRTMOD (7be4133 with its pull requests' fixes)
 
     Arguments: the number of shells m, the envelope's base jenv, the model
     (hcomp, hs1, hd, hl, hp, hr, ht, fp, ft, hs, all logarithmic as in the
@@ -95,21 +87,17 @@ def wrtmod(m: int, jenv: int, hcomp: np.ndarray, hs1: np.ndarray, hd: np.ndarray
     pqdt = pulse1_mod.pqdt
     sdel = scrtch_mod.sdel
 
-    # Suspected bug (see the page): debugging prints at every call
-    # (Fortran line 127).
-    print(' wrtmod LSOUND 1: ', _l1(sound_mod.lsound))
-
-    # The sound-speed and structure table (Fortran lines 129–175).
+    # The sound-speed and structure table (Fortran lines 133–181). (YREC's fix of wrtmod.f bug 3 comments out the
+    # two debugging prints of LSOUND, Fortran lines 132 and 135.)
     if sound_mod.lsound:
-        print(' wrtmod LSOUND 2: ', _l1(sound_mod.lsound))
 
         # The sound-speed profile's header, on ISOUND (opened in PARMIN)
-        # (CFD 10/09) (Fortran line 138). Question (see the page): the
+        # (CFD 10/09) (Fortran line 141). Question (see the page): the
         # header is written at every call.
         io.write(io.isound, " Shell#     R/Rsun       M/Msun       Cs"
                             "               Rho")  # FORMAT 9124
 
-        # One line per shell on IMODPT and ISOUND (Fortran lines 142–156).
+        # One line per shell on IMODPT and ISOUND (Fortran lines 145–159).
         for i in range(1, m + 1):
             fr = math.exp(cln * hr[i]) / c.crsun
             fm = math.exp(cln * hs[i]) / c.cmsun
@@ -127,7 +115,7 @@ def wrtmod(m: int, jenv: int, hcomp: np.ndarray, hs1: np.ndarray, hd: np.ndarray
                      f" {i:6d} {fr:12.8f}{fm:12.8f}{sv:16.8E}{hd[i]:16.8E}"
                      f"{ht[i]:16.8E}")
 
-            # Derivatives of dP/dr, drho/dr (Fortran lines 158–173).
+            # Derivatives of dP/dr, drho/dr (Fortran lines 161–179).
             if i < m:
                 rmid = 0.5 * (math.exp(cln * hr[i]) + math.exp(cln * hr[i + 1]))
                 dr = math.exp(cln * hr[i + 1]) - math.exp(cln * hr[i])
@@ -139,9 +127,9 @@ def wrtmod(m: int, jenv: int, hcomp: np.ndarray, hs1: np.ndarray, hd: np.ndarray
                 qdr1 = math.exp(cln * (hd[i] - hp[i])) * pqdp[i] * qpr1
                 qpr2 = math.exp(cln * (c.cgl + hs[i + 1] + hd[i + 1]
                                        - 2.0 * hr[i + 1]))
-                # Suspected bug (see the page): QPR1 where QPR2 is expected.
+                # QPR2, the term at shell I+1 (YREC's fix of wrtmod.f bug 1: QPR1 was used).
                 qdr2 = math.exp(cln * (hd[i + 1] - hp[i + 1])) * pqdp[i + 1] \
-                    * qpr1
+                    * qpr2
                 qqpr = (qpr1 - qpr2) / divp
                 qqdr = (qdr1 - qdr2) / divr
                 io.write(io.imodpt,  # FORMAT 124
@@ -149,10 +137,10 @@ def wrtmod(m: int, jenv: int, hcomp: np.ndarray, hs1: np.ndarray, hd: np.ndarray
                          f"{qqpr:16.8E}{qqdr:16.8E}")
 
     # Integrate an envelope from the surface to the converged model,
-    # printing the results (ENVINT prints them) (Fortran lines 181–243).
+    # printing the results (ENVINT prints them) (Fortran lines 187–249).
     if n.lstatm or n.lstenv or n.lpulse:
 
-        # Flags and counters (Fortran lines 185–189).
+        # Flags and counters (Fortran lines 191–195).
         lsbc0 = False
         if n.lstore:
             _saved['lprt'] = True
@@ -162,7 +150,7 @@ def wrtmod(m: int, jenv: int, hcomp: np.ndarray, hs1: np.ndarray, hd: np.ndarray
         ksaha = 0
 
         # Save the integration step parameters and enforce the spacing
-        # requested for printout (Fortran lines 192–203).
+        # requested for printout (Fortran lines 198–209).
         abeg0 = n.atmbeg
         amin0 = n.atmmin
         amax0 = n.atmmax
@@ -176,7 +164,7 @@ def wrtmod(m: int, jenv: int, hcomp: np.ndarray, hs1: np.ndarray, hd: np.ndarray
         n.envmin = n.envstp
         n.envmax = n.envstp
 
-        # The surface quantities for ENVINT (Fortran lines 204–215).
+        # The surface quantities for ENVINT (Fortran lines 210–221).
         b = math.exp(cln * bl)
         rl = 0.5 * (bl + c.clsunl - 4.0 * teffl - c.c4pil - c.csigl)
         gl = c.cgl + comp_mod.stotal - rl - rl
@@ -189,7 +177,7 @@ def wrtmod(m: int, jenv: int, hcomp: np.ndarray, hs1: np.ndarray, hd: np.ndarray
         plim = hp[m]
         lpulpt = n.lpulse
 
-        # The Debye-Hueckel composition (Fortran lines 216–223).
+        # The Debye-Hueckel composition (Fortran lines 222–229).
         if n.ldh:
             debhu_mod.xxdh = hcomp[1, m]
             debhu_mod.yydh = hcomp[2, m] + hcomp[4, m]
@@ -200,14 +188,14 @@ def wrtmod(m: int, jenv: int, hcomp: np.ndarray, hs1: np.ndarray, hd: np.ndarray
         idum = 0
 
         # For a spotted star, the ambient temperature (G. Somers 10/14)
-        # (Fortran lines 225–232).
+        # (Fortran lines 231–238).
         if jenv == m and n.spotf != 0.0 and n.spotx != 1.0:
             ateffl = teffl - 0.25 * math.log10(
                 n.spotf * n.spotx**4.0 + 1.0 - n.spotf)
         else:
             ateffl = teffl
 
-        # The envelope, integrated and printed (Fortran lines 233–235).
+        # The envelope, integrated and printed (Fortran lines 239–241).
         dum1 = np.zeros(5)
         dum2 = np.zeros(4)
         dum3 = np.zeros(4)
@@ -217,7 +205,7 @@ def wrtmod(m: int, jenv: int, hcomp: np.ndarray, hs1: np.ndarray, hd: np.ndarray
             z, dum1, idum, katm, kenv, ksaha, dum2, dum3, dum4, lpulpt,
             cmixl)
 
-        # The integration steps restored (Fortran lines 237–242).
+        # The integration steps restored (Fortran lines 243–248).
         n.atmbeg = abeg0
         n.atmmin = amin0
         n.atmmax = amax0
@@ -225,12 +213,19 @@ def wrtmod(m: int, jenv: int, hcomp: np.ndarray, hs1: np.ndarray, hd: np.ndarray
         n.envmin = emin0
         n.envmax = emax0
 
-    # Fortran line 249.
+    # Fortran line 255.
     fsi = math.exp(-cln * comp_mod.stotal)
-    idm = _saved['idm']
+    # The pulsation model is written once, for the last model of the last run (LPLAST), with every shell (YREC's
+    # fix of wrtmod.f bug 2: IDM and ID were never set, so each model's header gave 0 shells and none followed).
+    idm = 0
+    if n.lpulse and runloop_mod.lplast:
+        idm = m
+        for j in range(1, m + 1):
+            id_[j] = j
+    _saved['idm'] = idm
 
-    # The pulsation model's header (Fortran lines 251–264).
-    if n.lpulse:
+    # The pulsation model's header (Fortran lines 268–283).
+    if n.lpulse and runloop_mod.lplast:
         rsurfl = 0.5 * (bl - c.c4pil - c.csigl - 4.0 * teffl + c.clsunl)
         tempr = rsurfl - c.crsunl
         qsmass = xmsol
@@ -245,7 +240,7 @@ def wrtmod(m: int, jenv: int, hcomp: np.ndarray, hs1: np.ndarray, hd: np.ndarray
                  f"{label_mod.zenv0:18.10f}")
 
     # The pulsation model, shell by shell, on the list ID(1..IDM) (Fortran
-    # lines 265–305).
+    # lines 284–324).
     p = pulse1_mod
     s = scrtch_mod
     for j in range(1, idm + 1):  # loop 220

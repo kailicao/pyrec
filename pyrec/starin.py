@@ -1,4 +1,4 @@
-"""Python version of starin.f (YREC 7be4133): the starting model of a run,
+"""Python version of starin.f (YREC 7be4133 with its pull requests' fixes): the starting model of a run,
 read from file or kept, and prepared for evolution.
 
 Functions
@@ -100,7 +100,7 @@ def starin(bl: float, cfenv: np.ndarray, dage: float, ddage: float, delts: float
     the rotation quantities, the surface composition, and the first
     physics, convection zones and overturn time.
 
-    Translates: starin.f#STARIN (7be4133)
+    Translates: starin.f#STARIN (7be4133 with its pull requests' fixes)
 
     Parameters
     ----------
@@ -213,32 +213,27 @@ def starin(bl: float, cfenv: np.ndarray, dage: float, ddage: float, delts: float
 
         # An evolved model: warn if its mixing length or composition switch
         # differs from the run's (the run is no longer stopped) (Fortran
-        # lines 316–337).
+        # lines 316–344).
         # Question (see the page): should a mismatch still stop the run?
         if model > 0:
             lmixl = True
             if cmixl0 > 0.0:
                 lmixl = abs(cmixl - cmixl0) < 2.0e-3
-            # Fortran's .NEQV. binds less tightly than .OR.: the test is (.NOT.LMIXL .OR. LEXCOM0) .NEQV. LEXCOM,
-            # so a wrong mixing length is reported only when the composition switches agree in a way that makes
-            # the left side differ from LEXCOM (in the solar run, both are true and nothing is written).
-            # Suspected bug: the intended test is probably .NOT.LMIXL .OR. (LEXCOM0 .NEQV. LEXCOM).
-            if ((not lmixl) or lexcom0) != nml.lexcom:
-                # Suspected bug (see the page): LEXCP0 is never set; the
-                # model's value is LEXCOM0. False stands for the undefined
-                # value.
-                lexcp0 = False
+            # A wrong mixing length, or a model whose composition switch differs from the run's, is reported, with
+            # the model's switch LEXCOM0 (YREC's fix of starin.f bug 5: the test was (.NOT.LMIXL .OR. LEXCOM0)
+            # .NEQV. LEXCOM, since .NEQV. binds less tightly than .OR., and it printed the unset LEXCP0).
+            if (not lmixl) or (lexcom0 != nml.lexcom):
                 text = (" ERROR IN SUBROUTINE STARIN\n USER PARAMETERS"
                         " OF WRONG TYPE FOR INITIAL MODEL\n MIXING LENGTH -"
                         f" USER DESIRES{cmixl:7.3f} MODEL MIX LENGTH"
                         f"{cmixl0:7.3f}\n EXTENDED COMP-USER DESIRES "
                         f"{'T' if nml.lexcom else 'F'} MODEL USED "
-                        f"{'T' if lexcp0 else 'F'}")  # format 1040
+                        f"{'T' if lexcom0 else 'F'}")  # format 1040
                 iounits_mod.write(ishort, text)
                 iounits_mod.write(iounits_mod.iowr, text)
 
         # A new envelope, the surface X and Z, and rotation (Fortran lines
-        # 339–380).
+        # 346–387).
         istore = 0
         ftri = 1.0
         lnew = True  # the envelope is always recomputed
@@ -256,7 +251,7 @@ def starin(bl: float, cfenv: np.ndarray, dage: float, ddage: float, delts: float
         iounits_mod.rewind(iread)
 
         # Change the mixture, only of a homogeneous model (MHP 10/24)
-        # (Fortran lines 383–461).
+        # (Fortran lines 390–468).
         testmix = np.zeros(16)
         homogeneous = True
         if nml.lmixture or nml.lisotope:
@@ -334,7 +329,7 @@ def starin(bl: float, cfenv: np.ndarray, dage: float, ddage: float, delts: float
 
     # label 3000
     # Extend the model inward by MCORE points (MHP 9/98, 9/14) (Fortran
-    # lines 462–565).
+    # lines 469–576).
     if nml.lcore and nml.lfirst[nk]:
         nml.mcore = int(math.log10(nml.fcore) / nml.hpttol[2]) + 1
         nml.fcore = float(nml.mcore) * nml.hpttol[2]  # now a log offset
@@ -362,8 +357,9 @@ def starin(bl: float, cfenv: np.ndarray, dage: float, ddage: float, delts: float
             omega[i + mcore] = omega[i]
         mp1 = mcore + 1
         rhoc = hd[1]
-        # Suspected bug (see the page): with mcore = 1 this is 0/0.
-        dele = (ht[2] - ht[1]) / (hp[2] - hp[1])
+        # DEL from the first two shifted points, so that it is not 0/0 when MCORE = 1 (YREC's fix of starin.f bug 4:
+        # points 1 and 2 were used).
+        dele = (ht[mp1 + 1] - ht[mp1]) / (hp[mp1 + 1] - hp[mp1])
         hlc = hl[1]
         facd = hp[mp1] - hd[mp1] - ht[mp1]
         # Inward at constant density, energy generation and gradient.
@@ -386,18 +382,18 @@ def starin(bl: float, cfenv: np.ndarray, dage: float, ddage: float, delts: float
             hd[i] = hp[i] - ht[i] - facd
         m = mn
 
-    # Rescale (Fortran lines 567–569).
+    # Rescale (Fortran lines 578–580).
     if runloop_mod.iresca[nk] != 1:
         hstot, smass = rscale(hl, hcomp, hs, hstot, m, nk, smass, lc)
 
-    # Move the envelope's fitting point to SENV0 (Fortran lines 571–864).
+    # Move the envelope's fitting point to SENV0 (Fortran lines 582–875).
     if cenv_mod.lsenv0:
         # (In one branch EQSTAT and TPGRAD set STARIN's qdt, qdp and vel.)
         m, lnew, qdt, qdp, vel = _new_fitting_point(
             hcomp, hd, hjm, hl, hp, hr, hs, ht, lc, omega, m, bl, teffl,
             hstot, jenv, lnew, qdt, qdp, vel, cmixl)
 
-    # Shell masses (Fortran lines 866–876).
+    # Shell masses (Fortran lines 877–887).
     ds3 = math.exp(c.cln * hs[1])
     ds2 = -ds3
     for i in range(2, m + 1):  # loop 120
@@ -410,7 +406,7 @@ def starin(bl: float, cfenv: np.ndarray, dage: float, ddage: float, delts: float
     hs2[m] = math.exp(c.cln * hstot) - 0.5 * (ds2 + ds3)
 
     # Rotation: distortion, moments of inertia, J and kinetic energy
-    # (Fortran lines 878–902).
+    # (Fortran lines 889–913).
     if nml.lrot:
         fpft(hd, hr, hs, m, omega, eta2, fp, ft, hg, r0)
         momi(eta2, hr, hs, hs2, 1, m, omega, r0, hi, qiw)
@@ -430,7 +426,7 @@ def starin(bl: float, cfenv: np.ndarray, dage: float, ddage: float, delts: float
         skerot = sumke
 
     # The surface composition, for the first run only (Fortran lines
-    # 904–943).
+    # 915–954).
     # Question (see the page): skipped for later runs.
     if nk <= 1:
         if not newopac_mod.llaol:
@@ -458,12 +454,12 @@ def starin(bl: float, cfenv: np.ndarray, dage: float, ddage: float, delts: float
             comp_mod.fxenv[i] = v[i] * fv
 
     # label 630: the surface opacities and the SCV EOS (Fortran lines
-    # 944–951).
+    # 955–962).
     surfopac(comp_mod.xenv)
     if nml.lscv:
         setscv()
 
-    # Save the old model (Fortran lines 953–974).
+    # Save the old model (Fortran lines 964–985).
     om = oldmod_mod
     for i in range(1, m + 1):  # loop 710
         om.hpo[i] = hp[i]
@@ -477,17 +473,17 @@ def starin(bl: float, cfenv: np.ndarray, dage: float, ddage: float, delts: float
         for i in range(1, m + 1):  # loop 720
             oldrot_mod.wold[i] = omega[i]
 
-    # The first physics and convection zones (Fortran lines 976–1033).
+    # The first physics and convection zones (Fortran lines 987–1044).
     physic(fp, ft, hcomp, hd, hg, hl, hp, hr, hs, ht, lc, m, teffl, cmixl)
     nrzone, nzone = ovrot(hcomp, hd, hp, hr, hs, ht, lc, m, lcz, mrzone,
                           mxzone, 0, 0)
 
     # Keep the starting model's rotation convective flags for CRRECT's
-    # GETROT (Fortran lines 1034–1039).
+    # GETROT (Fortran lines 1045–1050).
     for i in range(1, m + 1):
         om.lczo[i] = lcz[i]
 
-    # The overturn time and photospheric pressure (Fortran lines 1040–1046).
+    # The overturn time and photospheric pressure (Fortran lines 1051–1057).
     # The module array ENVR is passed as GETTAU's scalar RBCZ, so ENVR(1)
     # receives the base's radius (KNOWN_ISSUES.md lists it).
     es.envr[1] = gettau(hcomp, hr, hp, hd, hs1, ht, fp, ft, teffl, hstot,
@@ -509,7 +505,7 @@ def _new_fitting_point(hcomp: np.ndarray, hd: np.ndarray, hjm: np.ndarray, hl: n
     one) or shallower (integrate an envelope and take its points down to
     the new fitting mass as interior shells). Returns (m, lnew, qdt, qdp,
     vel): STARIN's arguments, which the physics of one branch sets
-    (Fortran lines 586–864)."""
+    (Fortran lines 597–875)."""
 
     c = constants_mod
     nml = nmlpar_mod
@@ -517,7 +513,7 @@ def _new_fitting_point(hcomp: np.ndarray, hd: np.ndarray, hjm: np.ndarray, hl: n
     es = envstruct_mod
     ishort = iounits_mod.ishort
 
-    # The sign and the minimum of SENV0 (Fortran lines 587–591).
+    # The sign and the minimum of SENV0 (Fortran lines 598–602).
     # Question (see the page): the smallest envelope.
     if ce.senv0 > 0.0:
         ce.senv0 = -ce.senv0
@@ -529,7 +525,7 @@ def _new_fitting_point(hcomp: np.ndarray, hd: np.ndarray, hjm: np.ndarray, hl: n
     # Leave the fitting point alone when the request matches the current
     # one to within roundoff (SENV is a difference of two log masses near
     # 33): 100 ulps of HSTOT, Fortran's EPSILON for REAL*8 (Fortran lines
-    # 594–607).
+    # 605–618).
     senvtol = 1.0e2 * np.finfo(np.float64).eps * abs(hstot)
     if abs(comp_mod.senv - ce.senv0) <= senvtol:
         return m, lnew, qdt, qdp, vel  # GOTO 599
@@ -539,7 +535,7 @@ def _new_fitting_point(hcomp: np.ndarray, hd: np.ndarray, hjm: np.ndarray, hl: n
 
     if ce.senv0 < comp_mod.senv:
         # A deeper fitting point: drop the shells beyond it (Fortran lines
-        # 608–685).
+        # 619–696).
         hsend = hstot + ce.senv0
         i = 0
         for ii in range(m - 1, 0, -1):  # loop 575
@@ -608,7 +604,7 @@ def _new_fitting_point(hcomp: np.ndarray, hd: np.ndarray, hjm: np.ndarray, hl: n
     else:
         # A shallower fitting point: integrate an envelope from the surface
         # at fixed steps HPTTOL(8), and take its points down to SENV0
-        # (Fortran lines 686–736).
+        # (Fortran lines 697–747).
         mm = m
         emax0 = nml.envmax
         emin0 = nml.envmin
@@ -655,7 +651,7 @@ def _new_fitting_point(hcomp: np.ndarray, hd: np.ndarray, hjm: np.ndarray, hl: n
             raise SystemExit(9999)
 
         # Shift the envelope to match the last interior point, dropping its
-        # first point (Fortran lines 737–756).
+        # first point (Fortran lines 748–767).
         dp = hp[m] - es.envp[1]
         dd = hd[m] - es.envd[1]
         dt = ht[m] - es.envt[1]
@@ -672,7 +668,7 @@ def _new_fitting_point(hcomp: np.ndarray, hd: np.ndarray, hjm: np.ndarray, hl: n
         es.numenv = es.numenv - 1
 
         # The envelope's points down to the fitting mass become shells
-        # (Fortran lines 757–830).
+        # (Fortran lines 768–841).
         senv = comp_mod.senv
         stotal = comp_mod.stotal
         reached = False
@@ -747,7 +743,7 @@ def _new_fitting_point(hcomp: np.ndarray, hd: np.ndarray, hjm: np.ndarray, hl: n
             m = m + es.numenv
 
         # label 587: the new shells rotate at the old surface rate (Fortran
-        # lines 831–843).
+        # lines 842–854).
         if nml.lrot:
             for j in range(mm + 1, m + 1):
                 omega[j] = omega[mm]
@@ -762,7 +758,7 @@ def _new_fitting_point(hcomp: np.ndarray, hd: np.ndarray, hjm: np.ndarray, hl: n
                                        hs[j] - stotal, ht[j]))
                 + f" {'T' if lc[j] else 'F'}")
 
-    # Fortran lines 859–863.
+    # Fortran lines 870–874.
     lnew = True
     iounits_mod.write(ishort,
                       f"     ***** NEW ENVELOPE MASS CALCULATED *****\n"

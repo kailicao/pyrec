@@ -138,7 +138,7 @@ def _util_tests():
 
     @needs
     def test_tpgrad_cubic():
-        """tpgrad_cubic against tpgrad.f lines 160–171 (with the GOTO 30 caught after them): small and large A3."""
+        """tpgrad_cubic against tpgrad.f lines 169–180 (with the GOTO 30 caught after them): small and large A3."""
         rng = np.random.default_rng(20261115 + 20)
         rows = []
         for k in range(n_rows):
@@ -147,17 +147,17 @@ def _util_tests():
             rows.append([10.0 ** rng.uniform(-5.0, 4.0), phi2, phiphi, 1.0 / 3.0])
         args = {n: ("REAL*8", "") for n in ("A1", "PHI2", "PHIPHI", "V", "A3", "VP", "CONVR")}
         post = "\n".join(["      CONVR = 0.0D0", "      GOTO 31", "   30 CONVR = 1.0D0", "   31 CONTINUE"])
-        fort = tu.fortran("tpgrad.f", tpgrad_head, [(160, 171)], args, ["A1", "PHI2", "PHIPHI", "CC13"],
+        fort = tu.fortran("tpgrad.f", tpgrad_head, [(169, 180)], args, ["A1", "PHI2", "PHIPHI", "CC13"],
                           ["V", "A3", "VP", "CONVR"], rows, extra="      REAL*8 CONVR", post=post)
         plain, numba = tu._sides(tpgrad_m.tpgrad_cubic, rows)
         tu._check(fort, plain, numba)
 
     @needs
     def test_tpgrad_derivs():
-        """tpgrad_derivs against tpgrad.f lines 197–222, on random convective points."""
+        """tpgrad_derivs against tpgrad.f lines 206–235, on random convective points, spotted (S < 1) or not."""
         rng = np.random.default_rng(20261115 + 21)
         names = ["QAT", "QAP", "DELA", "QOD", "QDT", "QOT", "QDP", "DELR", "DELDEL", "CMIXL2", "PHI2", "PHIPHI",
-                 "QCPT", "QCPP", "QDTT", "QDTP", "A1", "A3", "V", "VP", "DDEL", "DEL"]
+                 "QCPT", "QCPP", "QDTT", "QDTP", "A1", "A3", "V", "VP", "DDEL", "DEL", "SPFAC", "DSPFT"]
         rows = []
         for _ in range(n_rows):
             r = list(rng.uniform(-2.0, 2.0, len(names)))
@@ -165,10 +165,11 @@ def _util_tests():
             r[4] = -rng.uniform(0.5, 2.0)  # QDT = -delta
             r[16], r[17], r[18], r[19] = 10.0 ** rng.uniform(-3.0, 3.0, 4)
             r[21] = rng.uniform(0.1, 0.6)
+            r[22], r[23] = (1.0, 0.0) if rng.uniform() < 0.25 else (rng.uniform(0.5, 1.0), rng.uniform(-0.5, 0.5))
             rows.append(r)
         args = {n: ("REAL*8", "") for n in names if n != "CMIXL2"}
         args.update({n: ("REAL*8", "") for n in ("QACT", "QACP", "QACR")})
-        fort = tu.fortran("tpgrad.f", tpgrad_head, [(197, 222)], args, names, ["QACT", "QACP", "QACR"], rows)
+        fort = tu.fortran("tpgrad.f", tpgrad_head, [(206, 235)], args, names, ["QACT", "QACP", "QACR"], rows)
         plain, numba = tu._sides(tpgrad_m.tpgrad_derivs, rows)
         tu._check(fort, plain, numba)
 

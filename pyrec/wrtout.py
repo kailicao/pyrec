@@ -1,9 +1,9 @@
-"""Python version of wrtout.f (YREC 7be4133): the output of each converged
+"""Python version of wrtout.f (YREC 7be4133 with its pull requests' fixes): the output of each converged
 model (summary block, track lines, last model, detailed profiles), with
 the summary quantities computed on the way.
 
 Kernel (Nov 15, 2026, speed step c1): `_wrtout_inertia_nb`, the moment of inertia's sum without rotation (Fortran
-lines 441–443 and 481–483), the same operations as the plain loops (libmvec's exp through `libmvec.exp_nb`); used
+lines 446–448 and 486–488), the same operations as the plain loops (libmvec's exp through `libmvec.exp_nb`); used
 when accel.USE_NUMBA (the plain loops, a ctypes call a shell, took most of wrtout's 0.4 s in the solar run).
 
 The summary lines on ISHORT and the track line (FORMAT 1499) are made by forms (`FORMS`, `_form_<format>`) from
@@ -177,13 +177,13 @@ def _form_120(ints: list, reals: list) -> str:
 
 def _form_160(ints: list, reals: list) -> str:
     """FORMAT 160, the neutrino fluxes (reals: FLUXTOT(1..8))."""
-    return " NEUTRINOS 1E10ERG/CM^2 PP,PEP,HEP,BE7,B8,N13,O15,F17:" + _es(reals, 9, 2)
+    return " NEUTRINOS 1E10/CM^2/S PP,PEP,HEP,BE7,B8,N13,O15,F17:" + _es(reals, 9, 2)  # YREC's fix of wrtout.f bug 2
 
 
 def _form_2160(ints: list, reals: list) -> str:
     """FORMAT 2160, the detectors' rates (reals: 7Li, 37Cl, 71Ga, 81Br, 98Mo, 115In)."""
     fl7li, fl37cl, fl71ga, fl81br, fl98mo, fl115in = reals
-    return (f" NEUTRINO ENERGIES (1.E-36ERG): 7Li={_e(fl7li, 9, 2)}"
+    return (f" NEUTRINO CAPTURE RATES (SNU): 7Li={_e(fl7li, 9, 2)}"  # YREC's fix of wrtout.f bug 2
             f" 37Cl={_e(fl37cl, 9, 2)} 71Ga={_e(fl71ga, 9, 2)}"
             f" 81Br={_e(fl81br, 9, 2)} 98Mo={_e(fl98mo, 9, 2)}"
             f" 115In={_e(fl115in, 9, 2)}")
@@ -254,7 +254,7 @@ def wrtout(hcomp: np.ndarray, hd: np.ndarray, hl: np.ndarray, hp: np.ndarray, hr
     finds the central conditions and the base of the surface convection
     zone (stored in CENT_MOD), and the neutrino capture rates.
 
-    Translates: wrtout.f#WRTOUT (7be4133)
+    Translates: wrtout.f#WRTOUT (7be4133 with its pull requests' fixes)
 
     Arguments: the model (hcomp, hd, hl, hp, hr, hs, hs1, ht, lc, m, the
     rotation arrays omega, fp, ft, eta2, r0, hjm, hi, hs2), its run data
@@ -437,7 +437,7 @@ def wrtout(hcomp: np.ndarray, hd: np.ndarray, hl: np.ndarray, hp: np.ndarray, hr
                 w(ishort, f" CONVECTION = {_l(lcmax)}     LOG(R) MAX-T ="
                           f"{_f(rlmax, 8, 5)}")  # 150
 
-    # Neutrino fluxes and detector capture rates (Fortran lines 400–426).
+    # Neutrino fluxes and detector capture rates (Fortran lines 400–431).
     # Suspected bug (see the page): the labels give them in erg.
     fluxtot = fl.fluxtot
     _write(ishort, "160", [], fluxtot[1:9])
@@ -458,15 +458,15 @@ def wrtout(hcomp: np.ndarray, hd: np.ndarray, hl: np.ndarray, hp: np.ndarray, hr
                + 2.5e4 * f[5] + 224.0 * f[6] + 355.0 * f[7] + 356.0 * f[8])
     _write(ishort, "2160", [], [fl7li, fl37cl, fl71ga, fl81br, fl98mo, fl115in])
 
-    # The fitting point, and the closing line (Fortran lines 427–430).
+    # The fitting point, and the closing line (Fortran lines 432–435).
     fitmas = hs1[m] / c.cmsun
     _write(ishort, "fit", [], [fitmas, hp[m], ht[m], hr[m]])
     w(ishort, " " + '*' * 127)  # 20
 
     if n.ltrack:
-        # The total moment of inertia (Fortran lines 431–448). The loop
-        # 441–443 is vectorized: EXP is libmvec's vector exp but on an odd
-        # last iteration (Fortran line 442). The sum stays in the loop's
+        # The total moment of inertia (Fortran lines 436–453). The loop
+        # 446–448 is vectorized: EXP is libmvec's vector exp but on an odd
+        # last iteration (Fortran line 447). The sum stays in the loop's
         # order: the Makefile builds with -O3 and no -ffast-math, so gfortran
         # may not reassociate it and adds the lanes one by one, in order (an
         # in-order reduction); the replays check this assumption.
@@ -483,7 +483,7 @@ def wrtout(hcomp: np.ndarray, hd: np.ndarray, hl: np.ndarray, hp: np.ndarray, hr
 
         if n.itrver == 0:
             # The Cl and Ga rates in SNU; without LSNU the fluxes are zeroed
-            # (Fortran lines 450–463).
+            # (Fortran lines 455–468).
             fl.clsnu = 0.0
             fl.gasnu = 0.0
             if n.lsnu:
@@ -495,7 +495,7 @@ def wrtout(hcomp: np.ndarray, hd: np.ndarray, hl: np.ndarray, hp: np.ndarray, hr
                     fluxtot[i] = 0.0
 
             # Rotation period (days), velocity (km/s), the zone's inertia
-            # (Fortran lines 464–486).
+            # (Fortran lines 469–491).
             hicz = 0.0
             if n.lrot:
                 # Question (see the page): the old cap of 9999 days.
@@ -510,24 +510,24 @@ def wrtout(hcomp: np.ndarray, hd: np.ndarray, hl: np.ndarray, hp: np.ndarray, hr
                 if jenv < m and accel.USE_NUMBA:
                     hicz = _wrtout_inertia_nb(hicz, hs2, hr, jenv, m, c.cc23, c.cln)
                 elif jenv < m:
-                    # Vectorized as the loop 441–443 above, from JENV
-                    # (Fortran lines 481–483); the sum stays in order.
+                    # Vectorized as the loop 446–448 above, from JENV
+                    # (Fortran lines 486–488); the sum stays in order.
                     for k in range(jenv, m + 1):
                         vexp = libmvec.exp if libmvec.vector_loop(jenv, m, k) else math.exp
                         hicz = hicz + c.cc23 * hs2[k] * vexp(2.0 * c.cln * hr[k])
 
-            # The hydrogen shell's location (Fortran lines 487–502).
+            # The hydrogen shell's location (Fortran lines 492–507).
             _shell_location(lshell, jxbeg, jxmid, jxend, hs1, hr, rl)
 
             # tau_cz and P_phot; GETTAU also sets CZsurf_R (Fortran lines
-            # 549–555).
+            # 554–560).
             ce.czsurf_r = gettau(hcomp, hr, hp, hd, hs1, ht, fp, ft, teffl,
                                  hstot, bl, m, lc, ce.czsurf_r, cmixl)
             ovrtrn_mod.taucz0 = ovrtrn_mod.taucz
             ovrtrn_mod.pphot0 = ovrtrn_mod.pphot
 
             # FORMAT 1499 (E17.8E3, for three-digit exponents) (MCR 12/25)
-            # (Fortran lines 557–568).
+            # (Fortran lines 562–573).
             _write(itrack, "1499", [model, m],
                    [dage, bl, rl, gl, teffl, corem, ce.czsurf_m]
                    + [ce.czsurf_r, czsurf_t, czsurf_d, czsurf_p, czsurf_o]
@@ -539,7 +539,7 @@ def wrtout(hcomp: np.ndarray, hd: np.ndarray, hl: np.ndarray, hp: np.ndarray, hr
                       sss1, sss2, sss3, rrr1, rrr2, rrr3, ovrtrn_mod.pphot, smass])
         elif n.itrver == 1 or n.itrver == 2:
             # The model, the center and the luminosities (Fortran lines
-            # 569–578).
+            # 574–583).
             w(itrack, _model_block(model, m, dage, bl, rl, gl, teffl, corem,
                                    ce.czsurf_m, 16, 8, 2)
                       + _f(ce.czsurf_r, 8, 4)
@@ -551,7 +551,7 @@ def wrtout(hcomp: np.ndarray, hd: np.ndarray, hl: np.ndarray, hp: np.ndarray, hr
                                 + [tlumx[8], tlumx[7], tlumx[6]], 16, 8))
 
             # The Cl and Ga rates in SNU, the fluxes, the central and surface
-            # abundances (Fortran lines 580–593).
+            # abundances (Fortran lines 585–598).
             fl.clsnu = 0.0
             fl.gasnu = 0.0
             for i in range(1, 9):
@@ -564,7 +564,7 @@ def wrtout(hcomp: np.ndarray, hd: np.ndarray, hl: np.ndarray, hp: np.ndarray, hr
             w(itrack, " " + _es(surf[:8], 16, 8) + "\n "
                       + _es(surf[8:], 16, 8))  # 1520
 
-            # Rotation (Fortran lines 594–608). Suspected bug (see the
+            # Rotation (Fortran lines 599–613). Suspected bug (see the
             # page): without rotation ROTP, ROTV and HICZ keep earlier
             # values, and version 2 writes them.
             if n.lrot:
@@ -577,28 +577,28 @@ def wrtout(hcomp: np.ndarray, hd: np.ndarray, hl: np.ndarray, hp: np.ndarray, hr
                 else:
                     hicz = 0.0
 
-            # The hydrogen shell's location (Fortran lines 609–626).
+            # The hydrogen shell's location (Fortran lines 614–631).
             _shell_location(lshell, jxbeg, jxmid, jxend, hs1, hr, rl)
             w(itrack, " " + _es([sss1, sss2, sss3, rrr1, rrr2, rrr3],
                                 16, 8))  # 1530
 
         if n.itrver == 2:
             # FORMAT 1540, (1X,1P6E13.5,0P,2F11.5,1E13.5): the last field
-            # is under 0P, so it prints as 0.ddddd (Fortran lines 628–635).
+            # is under 0P, so it prints as 0.ddddd (Fortran lines 633–640).
             w(itrack, " " + _es([sjtot, skerot, hitot, hicz, omega[m],
                                  omega[1]], 13, 5)
                       + _f(rotp, 11, 5) + _f(rotv, 11, 5)
                       + _e(ovrtrn_mod.taucz, 13, 5, scale=0))
 
         if n.itrver == 3:
-            # FORMAT 1501 (Fortran lines 636–643).
+            # FORMAT 1501 (Fortran lines 641–648).
             w(itrack, f" {model:8d}{m:8d}"
                       + _es([dage, bl, rl, gl, teffl], 13, 5)
                       + _es([corem, ce.czsurf_m], 11, 3)
                       + _f(ce.czsurf_r, 8, 4)
                       + _e(comp_mod.xnew, 13, 5))  # 1501
 
-    # The last model, every time (Fortran lines 659–669).
+    # The last model, every time (Fortran lines 664–674).
     iwrite = iounits_mod.ilast
     wrtlst(iwrite, hcomp, hd, hl, hp, hr, hs, ht, lc, trit, tril, ps,
            ts, rs, cfenv, ftri, tlumx, jcore, jenv, model, m, smass, teffl,
@@ -606,7 +606,7 @@ def wrtout(hcomp: np.ndarray, hd: np.ndarray, hl: np.ndarray, hp: np.ndarray, hr
 
     # The detailed output every NPRTMOD models (PUTSTORE also writes the
     # stitched profile); otherwise the pulsation files (Fortran lines
-    # 670–691).
+    # 675–696).
     stored = n.lstore and model % n.nprtmod == 0
     if stored:
         putstore(hcomp, hd, hl, hp, hr, hs, ht, lc, trit, tril, ps,
@@ -621,7 +621,7 @@ def wrtout(hcomp: np.ndarray, hd: np.ndarray, hl: np.ndarray, hp: np.ndarray, hr
                fp, ft, hs, dage, cmixl, xmsol)
 
     # Acoustic depths, and a second track line (JVS); LACOUT is never set
-    # (Fortran lines 693–728).
+    # (Fortran lines 698–733).
     if ac.lacout:
         if jenv > 1 and ac.ladon:
             # Question (see the page): CZsurf_RL may be from an earlier
@@ -660,7 +660,7 @@ def wrtout(hcomp: np.ndarray, hd: np.ndarray, hl: np.ndarray, hp: np.ndarray, hr
 def _shell_location(lshell, jxbeg, jxmid, jxend, hs1, hr, rl):
     """The hydrogen shell's base, middle and top, in mass (Msun) and in
     radius (fraction of R), for the track (the block both track versions
-    repeat: Fortran lines 487–502 and 609–624)."""
+    repeat: Fortran lines 492–507 and 614–629)."""
 
     global sss1, sss2, sss3, rrr1, rrr2, rrr3
     c = constants_mod
@@ -684,7 +684,7 @@ def _shell_location(lshell, jxbeg, jxmid, jxend, hs1, hr, rl):
 def _wrtout_inertia_nb(total: float, hs2: np.ndarray, hr: np.ndarray, first: int, m: int, cc23: float,
                        cln: float) -> float:
     """The moment of inertia of shells first..m without rotation, added to total in the loop's order (Fortran
-    lines 441–443 with first = 1, and 481–483 with first = JENV): gfortran's vectorized loop, libmvec's exp on the
+    lines 446–448 with first = 1, and 486–488 with first = JENV): gfortran's vectorized loop, libmvec's exp on the
     vector lanes and the scalar exp on an odd last iteration (libmvec.vector_loop_nb).
 
     Parameters

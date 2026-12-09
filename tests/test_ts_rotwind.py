@@ -101,7 +101,7 @@ RETURNS = {
     "qgauss": ["g0g", "ginvg", "sphig"],
     "wtime": ["deltsw", "dwmax"],
     "hpoint": ["m", "lreset", "jcore", "jenv", "sjtot", "skerot"],
-    "coefft": ["latmo", "lderiv", "lmix", "locond", "ksaha"],
+    "coefft": ["latmo", "lderiv", "lmix", "locond", "ksaha", "ieosnan"],
 }
 # The integer arguments that are unit numbers (record_calls.replay's units=), opened to files by the sandbox.
 UNITS = {}

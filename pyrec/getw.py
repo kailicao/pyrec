@@ -1,4 +1,4 @@
-"""Python version of getw.f (YREC development, 7be4133): the evolution of
+"""Python version of getw.f (YREC 7be4133 with its pull requests' fixes): the evolution of
 the internal rotation over one model step."""
 
 import math
@@ -66,7 +66,7 @@ mrzone = np.zeros((14, 3), dtype=int)
 nrzone = 0
 nzone = 0
 # OMEGAS, SAVE'd too: SECULR takes it as an argument on every substep, but
-# GETW sets it only when the wind is on (Fortran lines 165 and 305), so with
+# GETW sets it only when the wind is on (Fortran lines 165 and 308), so with
 # LJDOT false (or no surface convection zone) the value passed is the one
 # left by an earlier call (zero before any). SECULR sets it before reading
 # it (seculr.f line 210), so the value passed never changes a result.
@@ -76,7 +76,7 @@ omegas = 0.0
 def _print_quad(bl: float, hl: np.ndarray, hr: np.ndarray, teffl: float, hstot: float, m: int,
                 quad: np.ndarray) -> float:
     """Label 9999: with LPRT0, print the surface quadrupole term (Fortran
-    lines 470–480).
+    lines 482–492).
 
     Returns BL, overwritten with log10 HL(M), as CRRECT sets it.
 
@@ -106,7 +106,7 @@ def getw(bl: float, delts: float, dwmax: float, fp: np.ndarray, ft: np.ndarray, 
     associated mixing in substeps, with the wind loss (LJDOT0) and, with
     LEXCOM, lithium and beryllium burning (Pinsonneault et al. 1989).
 
-    Translates: getw.f#GETW (7be4133)
+    Translates: getw.f#GETW (7be4133 with its pull requests' fixes)
 
     Parameters
     ----------
@@ -246,24 +246,18 @@ def getw(bl: float, delts: float, dwmax: float, fp: np.ndarray, ft: np.ndarray, 
                 sumdt = sumdt + dt
 
             # Time change of theta, for the d theta/dt term of the
-            # circulation (MHP 06/02) (Fortran lines 271–290).
-            # Suspected bug (see the page): after the first substep, THP and
-            # WMST come from omega, which is not updated until the end of
-            # the step.
+            # circulation (MHP 06/02) (Fortran lines 275–293). After the first substep, THP and WMST are those stored
+            # at the end of the substep before, from OMEGAM, below (YREC's fix of getw.f bug 1: they were recomputed
+            # here from omega, which is not updated until the end of the step).
             if lfirstit:
                 o2.thp[1] = o2.tho[1]
                 o2.wmst[1] = oldrot_mod.wold[1]
                 o2.qwrmst[2:m + 1] = o2.qwrst[2:m + 1]
                 o2.thp[2:m + 1] = o2.tho[2:m + 1]
                 o2.wmst[2:m + 1] = oldrot_mod.wold[2:m + 1]
-            else:
-                o2.wmst[1] = omega[1]
-                # gfortran -O3 vectorizes the loop: its two ** go through
-                # libmvec's pow (libmvec.py; Fortran line 284).
-                (_mid_rates_nb if accel.USE_NUMBA else _mid_rates)(m, omega, hrm, o2.thm, o2.thp, o2.qwrmst, o2.wmst)
 
             # The structure in the middle of the substep (Fortran lines
-            # 291–301).
+            # 294–304).
             fx = sumdt / delts
             ovrtrn_mod.fracstep = fx
             (fx, hicz, hsbot, hstop, imin, imax, lallcz, lczsur,
@@ -276,7 +270,7 @@ def getw(bl: float, delts: float, dwmax: float, fp: np.ndarray, ft: np.ndarray, 
 
             # The wind, here only for a fully convective star (or without
             # instabilities); otherwise SECULR calls MWIND (Fortran lines
-            # 304–319).
+            # 307–322).
             if not lock and ljdot and lczsur:
                 omegas = omegam[m]
                 if lallcz or not nml.linstb:
@@ -287,7 +281,7 @@ def getw(bl: float, delts: float, dwmax: float, fp: np.ndarray, ft: np.ndarray, 
                            omegam, qiwm, r0m, m)
 
             # Instabilities in radiative regions: mix the convection zones,
-            # then SECULR (Fortran lines 321–350).
+            # then SECULR (Fortran lines 324–353).
             if nml.linstb and not lallcz:
                 limix = False  # noqa: F841  (unused in the Fortran too)
                 mixcz(hcomp, hs2, lczm, m)
@@ -302,7 +296,7 @@ def getw(bl: float, delts: float, dwmax: float, fp: np.ndarray, ft: np.ndarray, 
                     cod2, hv, False, hcomps)
 
                 # Redo the substep (DT already halved): restore j, the
-                # composition and mu (Fortran lines 354–365).
+                # composition and mu (Fortran lines 357–368).
                 if lredo:
                     fx = 2.0 * dt / delts
                     sumdt = sumdt - 2.0 * dt
@@ -314,23 +308,28 @@ def getw(bl: float, delts: float, dwmax: float, fp: np.ndarray, ft: np.ndarray, 
                         for j in range(1, nspec + 1):    # label 70
                             hcomp[j, i] = oldmod_mod.hcompp[j, i]
                     continue                             # GOTO 40
+                # Theta and the rotation at the end of the completed substep, from OMEGAM, for the next substep
+                # (YREC's fix of getw.f bug 1). gfortran -O3 vectorizes the loop: its two ** go through libmvec's pow
+                # (libmvec.py).
+                o2.wmst[1] = omegam[1]
+                (_mid_rates_nb if accel.USE_NUMBA else _mid_rates)(m, omegam, hrm, o2.thm, o2.thp, o2.qwrmst, o2.wmst)
             break
 
         # The composition at the start of the next substep (Fortran lines
-        # 372–379).
+        # 384–391).
         if not lburs:
             oldmod_mod.hcompp[1:12, 1:m + 1] = hcomp[1:12, 1:m + 1]   # the same copy, in one assignment (Dec 2, 2026)
         lfirstit = False
 
         # Light elements: the convection zone's depth (Fortran lines
-        # 383–387).
+        # 395–399).
         if nml.lexcom:
             jcore1, jenv1, nrzone, nzone, nzone0 = convec(
                 hcomp, hdm, hpm, hrm, hs, htm, lcm, m, mrzone, mxzone,
                 mxzon0, 0, 0, nrzone, nzone, 0)
 
             # Overshoot depth alpha_e H_P, H_P = P r**2 / (rho G m)
-            # (Fortran lines 389–394).
+            # (Fortran lines 401–406).
             if nml.lovste and lcm[m]:
                 liov_mod.pscal1 = nml.alphae * math.exp(
                     c.clndp * (hpm[jenv1] + 2.0 * hrm[jenv1] - hdm[jenv1]
@@ -339,11 +338,11 @@ def getw(bl: float, delts: float, dwmax: float, fp: np.ndarray, ft: np.ndarray, 
                 liov_mod.pscal1 = 0.0
 
             # J=1: the end-of-step rates on the model passed in (since
-            # 7be4133) (Fortran line 398).
+            # 7be4133) (Fortran line 410).
             lirate88(hcomp, hdm, htm, m, 1)
 
             # Burning, and the rates stored for the next step (Fortran lines
-            # 403–418).
+            # 415–430).
             if not nml.linstb or not lburs or lallcz:
                 liburn(dt, hcomp, hrm, hs1, hs2, htm, jenv1, jenv0, m)
                 jenv0 = jenv1
@@ -355,39 +354,39 @@ def getw(bl: float, delts: float, dwmax: float, fp: np.ndarray, ft: np.ndarray, 
             else:
                 liburn2(dt, hcomp, hrm, hs1, hs2, htm, jenv1, jenv0, m)
 
-            # Mix the convection zones (Fortran lines 426–428).
+            # Mix the convection zones (Fortran lines 438–440).
             limix = False  # noqa: F841  (unused in the Fortran too)
             mixcz(hcomp, hs2, lczm, m)
 
-            # Zero out low abundances (Fortran lines 431–435).
+            # Zero out low abundances (Fortran lines 443–447).
             low = hcomp[12:16, 1:m + 1]                  # labels 100, 90: the same test on every element, at once
             low[low < 1.0e-24] = 0.0                     # (Dec 2, 2026)
 
             # The light elements at the start of the next substep (Fortran
-            # lines 439–451).
+            # lines 451–463).
             if not nml.linstb or lallcz:
                 oldmod_mod.hcompp[12:16, 1:m + 1] = hcomp[12:16, 1:m + 1]
             elif not lburs:
                 oldmod_mod.hcompp[12:16, 1:m + 1] = hcomp[12:16, 1:m + 1]
 
         # Bulirsch-Stoer mixing plus burning (never reached: LBURS false)
-        # (Fortran lines 455–461).
+        # (Fortran lines 467–473).
         if nml.linstb and not lallcz:
             if lburs:
                 jenv0 = bursmix(cod2, dt, hcomp, hdm, hlm, hpm, hrm, hs, hs1,
                                 hs2, hstot, htm, hv, imax, imin, jenv0, jenv1,
                                 lok, lczm, m, mrzone, mxzone, nrzone, nzone)
 
-        # The next substep (Fortran line 463).
+        # The next substep (Fortran line 475).
         if not sumdt < delts:
             break                                        # else GOTO 30
 
-    # The new Omega from the final j (Fortran lines 465–469).
+    # The new Omega from the final j (Fortran lines 477–481).
     for i in range(1, m + 1):                            # label 110
         omega[i] = omegam[i]
     getrot(hd, hjm, hr, hs, hs2, lcz, m, eta2, hi, omega, qiw, r0)
 
-    # The surface quadrupole term (Fortran lines 470–480).
+    # The surface quadrupole term (Fortran lines 482–492).
     if lprt0:                                            # label 9999
         bl = _print_quad(bl, hl, hr, teffl, hstot, m, quadru_mod.quad)
     return bl, dwmax, ljdot, jenv0
@@ -395,7 +394,7 @@ def getw(bl: float, delts: float, dwmax: float, fp: np.ndarray, ft: np.ndarray, 
 
 def _mid_rates(m: int, omega: np.ndarray, hrm: np.ndarray, thm: np.ndarray, thp: np.ndarray, qwrmst: np.ndarray,
                wmst: np.ndarray) -> None:
-    """The angular velocity's gradient in r and the quantities kept with it, by shell (Fortran lines 280–290),
+    """The angular velocity's gradient in r and the quantities kept with it, by shell (Fortran lines 369–377),
     with libmvec's pow where the Fortran's loop is vectorized; compiled as `_mid_rates_nb`."""
     for i in range(2, m + 1):
         wmid = 0.5 * (omega[i] + omega[i - 1])

@@ -16,11 +16,11 @@ pqot : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
 pqcp : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
     The specific heat c_P.
 prmu : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
-    RMU of coefft at each shell (coefft.f line 497).
+    RMU of coefft at each shell (coefft.f line 508).
 pqdt : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
     The derivative dln rho / dln T.
 pemu : np.ndarray, shape: `(JSON + 1,)`, dtype: ``float64``
-    EMU of coefft at each shell (coefft.f line 498).
+    EMU of coefft at each shell (coefft.f line 509).
 lpumod : bool
     Envelope pulsation output on (envint).
 

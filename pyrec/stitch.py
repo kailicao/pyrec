@@ -1,4 +1,4 @@
-"""Python version of stitch.f (YREC 7be4133): one model's interior,
+"""Python version of stitch.f (YREC 7be4133 with its pull requests' fixes): one model's interior,
 envelope and atmosphere written to the .store file (JvS 08/25 format).
 
 Functions
@@ -204,7 +204,7 @@ def stitch(hcomp: np.ndarray, hr: np.ndarray, hp: np.ndarray, hd: np.ndarray, hs
     LSTATM), the envelope integrated again with ENVINT at fixed output
     steps, and the atmosphere.
 
-    Translates: stitch.f#STITCH (7be4133)
+    Translates: stitch.f#STITCH (7be4133 with its pull requests' fixes)
 
     Parameters
     ----------
@@ -240,7 +240,7 @@ def stitch(hcomp: np.ndarray, hr: np.ndarray, hp: np.ndarray, hd: np.ndarray, hs
     unit = iounits_mod.istor
     zeros11 = [0.0] * 11
 
-    # The interior shells (Fortran lines 108–133). The lines' values are gathered in a StitchLines block, written
+    # The interior shells (Fortran lines 108–137). The lines' values are gathered in a StitchLines block, written
     # (or recorded, on the NPY path) after the loop: the same records in the same order.
     cg = math.exp(c.cln * c.cgl)
     sg = 0.0
@@ -250,12 +250,12 @@ def stitch(hcomp: np.ndarray, hr: np.ndarray, hp: np.ndarray, hd: np.ndarray, hs
         k = i - 1
         block.set62(k, model, i, hs[i], hr[i], hl[i], hp[i], ht[i], hd[i],
                     omega[i], lc[i], True, False, False, hcomp[:, i])
-        # Suspected bug (see the page): beta of an interior shell is read
-        # from the envelope's EBETAS, not SBETA.
+        # Beta of an interior shell is the interior's SBETA (YREC's fix of stitch.f bug 2: it was read from the
+        # envelope's EBETAS).
         block.f63[k] = [sc.so[i], sg, sc.sdel[1, i], sc.sdel[2, i],
                         sc.sdel[3, i], sc.svel[i], sound_mod.gam1[i],
                         sc.sfxion[1, i], sc.sfxion[2, i], sc.sfxion[3, i],
-                        es.ebetas[i], sc.seta[i], sc.seg[1, i], sc.seg[2, i],
+                        sc.sbeta[i], sc.seta[i], sc.seg[1, i], sc.seg[2, i],
                         sc.seg[3, i], sc.seg[4, i], sc.seg[5, i],
                         sc.sesum[i], sc.seg[6, i], sc.seg[7, i], sc.scp[i],
                         pulse1_mod.pqdt[i]]
@@ -274,14 +274,14 @@ def stitch(hcomp: np.ndarray, hr: np.ndarray, hp: np.ndarray, hd: np.ndarray, hs
 
     if nml.lstenv:
         # Only provide an envelope if asked to do so: fixed output steps
-        # ("dropping a sinkline") (Fortran lines 136–151).
-        # Suspected bug (see the page): the saved steps are never restored.
-        abeg0 = nml.atmbeg  # noqa: F841  (unused in the Fortran too)
-        amin0 = nml.atmmin  # noqa: F841  (unused in the Fortran too)
-        amax0 = nml.atmmax  # noqa: F841  (unused in the Fortran too)
-        ebeg0 = nml.envbeg  # noqa: F841  (unused in the Fortran too)
-        emin0 = nml.envmin  # noqa: F841  (unused in the Fortran too)
-        emax0 = nml.envmax  # noqa: F841  (unused in the Fortran too)
+        # ("dropping a sinkline") (Fortran lines 140–155).
+        # The steps are saved, and restored after the integration, as WRTMOD does.
+        abeg0 = nml.atmbeg
+        amin0 = nml.atmmin
+        amax0 = nml.atmmax
+        ebeg0 = nml.envbeg
+        emin0 = nml.envmin
+        emax0 = nml.envmax
         nml.atmbeg = nml.atmstp
         nml.atmmin = nml.atmstp
         nml.atmmax = nml.atmstp
@@ -290,7 +290,7 @@ def stitch(hcomp: np.ndarray, hr: np.ndarray, hp: np.ndarray, hd: np.ndarray, hs
         nml.envmax = nml.envstp
 
         # The envelope's surface values, and the integration (Fortran lines
-        # 152–176).
+        # 156–180).
         idum = 0
         b = math.exp(c.cln * bl)
         fpl = fp[m]
@@ -319,9 +319,16 @@ def stitch(hcomp: np.ndarray, hr: np.ndarray, hp: np.ndarray, hd: np.ndarray, hs
         rl, idum, katm, kenv, ksaha = envint(
             b, fpl, ftl, gl, hstot, ixx, lprt, lsbc0, plim, rl, ateffl, x, z,
             dum1, idum, katm, kenv, ksaha, dum2, dum3, dum4, lpulpt, cmixl)
+        # The integration steps restored (YREC's fix of stitch.f bug 1: they were left at the output steps).
+        nml.atmbeg = abeg0
+        nml.atmmin = amin0
+        nml.atmmax = amax0
+        nml.envbeg = ebeg0
+        nml.envmin = emin0
+        nml.envmax = emax0
 
         # The envelope's masses, then one line per point (Fortran lines
-        # 178–195).
+        # 191–208).
         for i in range(1, es.numenv + 1):  # vectorized by gfortran -O3: libmvec's EXP (libmvec.py)
             vexp = libmvec.exp if libmvec.vector_loop(1, es.numenv, i) else math.exp
             envs1[i] = vexp(c.cln * (es.envs[i] + hstot))
@@ -342,11 +349,11 @@ def stitch(hcomp: np.ndarray, hr: np.ndarray, hp: np.ndarray, hd: np.ndarray, hs
         block.write(unit)
 
     if nml.lstatm:
-        # The atmosphere (Fortran lines 200–227). Question (see the page):
+        # The atmosphere (Fortran lines 213–243). Question (see the page):
         # without LSTENV, numenv and envr are those of an earlier
-        # integration. Suspected bugs (see the page): b may be from an
-        # earlier call, and sg is the last point's. The base radius is the
-        # outer shell's when no envelope point is stored (MHP 10/30/26).
+        # integration. Suspected bug (see the page): b may be from an
+        # earlier call. The base radius is the outer shell's when no
+        # envelope point is stored (MHP 10/30/26).
         if es.numenv > 0:
             rbase = es.envr[es.numenv]
         else:
@@ -354,6 +361,9 @@ def stitch(hcomp: np.ndarray, hr: np.ndarray, hp: np.ndarray, hd: np.ndarray, hs
         block = StitchLines(at.numatm)
         for i in range(at.numatm, 0, -1):
             rad = math.log10(math.exp(c.cln * rbase) + at.atmor[i])
+            # The gravity at each atmosphere point (YREC's fix of stitch.f bug 3: the last envelope point's was
+            # written).
+            sg = math.exp(c.cln * (c.cgl + hstot - 2.0 * rad))
             k = at.numatm - i
             block.set62(k, model, at.numatm - i + m + es.numenv, hstot, rad,
                         b, at.atmop[i], at.atmot[i], at.atmod[i], omega[m],

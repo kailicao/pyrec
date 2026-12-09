@@ -1,10 +1,10 @@
-"""Python version of getopal95.f (YREC development, 7be4133): the driver for
+"""Python version of getopal95.f (YREC 7be4133 with its pull requests' fixes): the driver for
 the OPAL 1995 opacity tables.
 
 Functions
 ---------
 getopal95_stencil : The first of the four grid points around a value, searched from the last call's (Fortran lines
-    113–131 in log T, 143–161 in log R).
+    113–131 in log T, 154–172 in log R).
 getopal95 : The routine (its Numba kernel when accel.USE_NUMBA and fast_path).
 fast_path : Whether the kernel's paths (2D, 3D, and, since Nov 20, 2026, 4D) serve a call.
 kernel_args : The module arrays the kernel takes, in its order (the work array last).
@@ -18,7 +18,7 @@ Constants
 WK_STENCIL, WK_OP95, NWK : The first rows of the kernel's work array for _x_stencil's and op953d's (op952d's,
     op954d's) arrays, and its rows (the kernels allocate nothing: they run without reference counting in the chains).
 
-The empty cells of the tables hold 9.9 or more (the literal 9.9D0 of Fortran lines 177–199, kept where written).
+The empty cells of the tables hold 9.9 or more (the literal 9.9D0 of Fortran lines 188–210, kept where written).
 
 """
 
@@ -41,9 +41,9 @@ NUMT = 70
 NUMD = 19
 NUMX = 10
 NUMZ = 13
-ZTAB_TOL = 1.0e-4  # Relative distance of Z from the table's ZTAB served by the 2D/3D paths (1.0D-4, line 255).
-ZTAB_MIN = 1.0e-6  # The floor of the relative distance's denominator (1.0D-6, line 255).
-XOP95_TOL = 1.0e-4  # Distance of X from the surface table's XOP95 served by the 2D path (1.0D-4, line 256).
+ZTAB_TOL = 1.0e-4  # Relative distance of Z from the table's ZTAB served by the 2D/3D paths (1.0D-4, line 266).
+ZTAB_MIN = 1.0e-6  # The floor of the relative distance's denominator (1.0D-6, line 266).
+XOP95_TOL = 1.0e-4  # Distance of X from the surface table's XOP95 served by the 2D path (1.0D-4, line 267).
 # The kernels' work array: rows 0-2 for A, B, C, rows 3-4 for _x_stencil's A, B, rows 5- for op953d's (or op952d's)
 # local arrays (op954d's eight, C ... CZD, on the 4D path); getalex06's kernel, called before getopal95's by
 # getopac's, uses rows 0-6 (Nov 17, 2026).
@@ -66,7 +66,7 @@ lchk = False
 
 def getopal95_stencil(grid: np.ndarray, n: int, v: float, i0: int) -> int:
     """The first of the four grid points used around v, searched up or down from the last call's (Fortran lines
-    113–131 for log T, with JT and NUMT; 143–161 for log R, with JD(1) and NUMD).
+    113–131 for log T, with JT and NUMT; 154–172 for log R, with JD(1) and NUMD).
 
     Parameters
     ----------
@@ -135,7 +135,7 @@ def _x_stencil(k: int, x: float, zz: float) -> None:
         _x_stencil_nb(k, x, zz, jx, xxg, op95interp_mod.bx, _wk[WK_STENCIL:])
         return
 
-    # Stencil in X (Fortran lines 263–281, 366–384).
+    # Stencil in X (Fortran lines 274–292, 377–395).
     if x > xxg[jx[k, 1] + 2]:
         for i in range(jx[k, 1] + 3, NUMX):         # I = JX(K,1)+3, NUMX-1
             if x < xxg[i]:
@@ -151,7 +151,7 @@ def _x_stencil(k: int, x: float, zz: float) -> None:
         else:
             jx[k, 1] = 1
 
-    # Check for absent tables at high X (Fortran lines 283–309, 386–412).
+    # Check for absent tables at high X (Fortran lines 294–320, 397–423).
     if zz >= 0.04 and x >= 0.8:
         if zz < 0.1:
             # No table 9 (X = 0.95).
@@ -170,7 +170,7 @@ def _x_stencil(k: int, x: float, zz: float) -> None:
         for i in range(1, 5):
             jx[k, i] = jxx + i
 
-    # X interpolation factors (Fortran lines 311–322, 414–425).
+    # X interpolation factors (Fortran lines 322–333, 425–436).
     for i in range(1, 5):
         a[i] = xxg[jx[k, i]]
     if jx[k, 4] == NUMX:
@@ -188,7 +188,7 @@ def getopal95(dl: float, tl: float, x: float, z: float, o: float, ol: float, qod
     Z, handles the tables' empty high-density corner, and calls the 2D, 3D
     or 4D interpolator.
 
-    Translates: getopal95.f#GETOPAL95 (7be4133)
+    Translates: getopal95.f#GETOPAL95 (7be4133 with its pull requests' fixes)
 
     Parameters
     ----------
@@ -233,13 +233,16 @@ def getopal95(dl: float, tl: float, x: float, z: float, o: float, ol: float, qod
     # Extrapolation below the first density of the table? (Fortran lines 99–103.)
     im.lextl = im.rho_t63l < r0gr[1]
 
-    # Stencil in T, starting from the last one (Fortran lines 113–131).
-    # Suspected bug (see the page): with the OP tables of the recent
-    # mixtures, the stencil reaches empty rows from log T = 7.9 up.
-    im.jt = getopal95_stencil(tgr, NUMT, tl, im.jt)
-    jt = im.jt
+    # Stencil in T, starting from the last one (Fortran lines 113–142). It is kept within the rows that hold data:
+    # the recent OP tables leave their last rows empty (9.999 at every density), so above the last full row the
+    # opacity is extrapolated in T from the four rows below (YREC's fix of getopal95.f bug 2: it was interpolated
+    # from 9.999). Only in the high-T corner that LL95TBL reads short, its last 13 rows.
+    jt = getopal95_stencil(tgr, NUMT, tl, im.jt)
+    while jt + 3 > NUMT - 13 and cappa[jx[1, 1], jt + 3, 1] >= 9.9:
+        jt = jt - 1
+    im.jt = jt
 
-    # T interpolation factors (Fortran lines 133–141).
+    # T interpolation factors (Fortran lines 144–152).
     for i in range(1, 5):
         a[i] = tgr[jt + i - 1]
     interp(a, b, c, tl)
@@ -247,10 +250,10 @@ def getopal95(dl: float, tl: float, x: float, z: float, o: float, ol: float, qod
         im.bt[i] = b[i]
         im.btt[i] = c[i]
 
-    # Stencil in R (for the first temperature) (Fortran lines 143–161).
+    # Stencil in R (for the first temperature) (Fortran lines 154–172).
     jd[1] = getopal95_stencil(r0gr, NUMD, im.rho_t63l, jd[1])
 
-    # The empty corner (Fortran lines 167–211). At low X and low T the check is
+    # The empty corner (Fortran lines 178–222). At low X and low T the check is
     # postponed (and never made): GOTO 60 skips the reset of LSHIFT and LEXTH.
     if x < 0.2 and jt <= 5:
         # Suspected bug (see the page): LSHIFT and LEXTH keep their values
@@ -284,7 +287,7 @@ def getopal95(dl: float, tl: float, x: float, z: float, o: float, ol: float, qod
                     jd[i] = idd
     # label 60
 
-    # Weights in R for each of the four temperatures (Fortran lines 214–250).
+    # Weights in R for each of the four temperatures (Fortran lines 225–261).
     if not lshift:
         for i in range(1, 5):
             a[i] = r0gr[jd[1] + i - 1]
@@ -315,7 +318,7 @@ def getopal95(dl: float, tl: float, x: float, z: float, o: float, ol: float, qod
                 im.bdd[j, i] = c[i]
 
     # 2D, 3D or 4D? The 4D path is forced for acoustic-depth output (JVS 04/11)
-    # (Fortran lines 254–326).
+    # (Fortran lines 265–337).
     if not (acdpth_mod.ladon and acdpth_mod.lacout):
         ztab = llot95_mod.ztab
         if abs(z - ztab) / max(ztab, ZTAB_MIN) <= ZTAB_TOL:
@@ -328,7 +331,7 @@ def getopal95(dl: float, tl: float, x: float, z: float, o: float, ol: float, qod
             o, ol, qod, qot = op953d(o, ol, qod, qot)
             return o, ol, qod, qot
 
-    # label 153: 4D in Z, X, T, rho. Nearest tables in Z (Fortran lines 330–361).
+    # label 153: 4D in Z, X, T, rho. Nearest tables in Z (Fortran lines 341–372).
     if z > zzg[im.jz + 2]:
         for i in range(im.jz + 3, NUMZ):  # up to NUMZ, a typo fixed (mhp 7/12)
             if z < zzg[i]:
@@ -351,7 +354,7 @@ def getopal95(dl: float, tl: float, x: float, z: float, o: float, ol: float, qod
         im.bz[i] = b[i]
 
     # Nearest tables in X at each value of Z, then the 4D interpolation
-    # (Fortran lines 363–427).
+    # (Fortran lines 374–438).
     for k in range(1, 5):
         _x_stencil(k, x, zzg[im.jz + k - 1])
     o, ol, qod, qot = op954d(o, ol, qod, qot)
@@ -366,7 +369,7 @@ def getopal95(dl: float, tl: float, x: float, z: float, o: float, ol: float, qod
 
 def fast_path(tl: float, z: float) -> bool:
     """True when the kernel's paths serve the call: T within the table, and the 4D path not forced for the
-    acoustic-depth output (Fortran lines 92 and 254). Before Nov 20, 2026 the 4D path (Z off the table's) was plain
+    acoustic-depth output (Fortran lines 92 and 265). Before Nov 20, 2026 the 4D path (Z off the table's) was plain
     Python too.
 
     Parameters
@@ -443,7 +446,7 @@ def kernel(dl: float, tl: float, x: float, z: float) -> tuple[float, float, floa
 @accel.njit(_nrt=False)
 def _x_stencil_nb(k: int, x: float, zz: float, jx: np.ndarray, xxg: np.ndarray, bx: np.ndarray,
                   wk: np.ndarray) -> None:
-    """_x_stencil's kernel (Fortran lines 263–322), with op95interp_mod's JX, BX and llot95a_mod's XXG passed in; its
+    """_x_stencil's kernel (Fortran lines 274–333), with op95interp_mod's JX, BX and llot95a_mod's XXG passed in; its
     local A, B are rows 0 and 1 of wk (shape `(2, 5)` or more, ``float64``)."""
     a = wk[0]
     b = wk[1]
@@ -496,7 +499,7 @@ def _getopal95_nb(dl: float, tl: float, x: float, z: float, jx: np.ndarray, jd: 
                   cappa2: np.ndarray, cappae: np.ndarray, ztab: float, xop95: float, zzg: np.ndarray, nz: np.ndarray,
                   bz: np.ndarray, wk: np.ndarray, ist: np.ndarray,
                   fst: np.ndarray) -> tuple[float, float, float, float]:
-    """getopal95's kernel on the 2D, 3D, and 4D paths (Fortran lines 88–103, 113–427; the 4D path since Nov 20,
+    """getopal95's kernel on the 2D, 3D, and 4D paths (Fortran lines 88–103, 113–438; the 4D path since Nov 20,
     2026): the module arrays as kernel_args() gives them (changed in place; wk the work array, shape `(NWK, 5)`),
     the scalars in ist and fst as state_in() gives them; returns (o, ol, qod, qot). The caller checked that T is
     within the table and that the 4D path is not forced (fast_path)."""
@@ -510,6 +513,8 @@ def _getopal95_nb(dl: float, tl: float, x: float, z: float, jx: np.ndarray, jd: 
     rho_t63ll = fst[1]
     lextl = rho_t63l < r0gr[1]
     jt = _getopal95_stencil_nb(tgr, NUMT, tl, jt)
+    while jt + 3 > NUMT - 13 and cappa[jx[1, 1], jt + 3, 1] >= 9.9:  # YREC's fix of getopal95.f bug 2, as above
+        jt = jt - 1
     for i in range(1, 5):
         a[i] = tgr[jt + i - 1]
     _interp_nb(a, b, c, tl)
@@ -576,7 +581,7 @@ def _getopal95_nb(dl: float, tl: float, x: float, z: float, jx: np.ndarray, jd: 
     ist[4] = lchk
     fst[0] = rho_t63l
     fst[1] = rho_t63ll
-    # 2D, 3D, or 4D (Fortran lines 254–326; fast_path left out the 4D path forced for the acoustic-depth output).
+    # 2D, 3D, or 4D (Fortran lines 265–337; fast_path left out the 4D path forced for the acoustic-depth output).
     if abs(z - ztab) / max(ztab, ZTAB_MIN) <= ZTAB_TOL:
         if abs(x - xop95) <= XOP95_TOL:
             return _op952d_nb(jx, jt, jd, bd, bdd, bt, btt, bx, lextl, lexth, lexh, rho_t63l, rho_t63ll, rlh, cappae,
@@ -584,7 +589,7 @@ def _getopal95_nb(dl: float, tl: float, x: float, z: float, jx: np.ndarray, jd: 
         _x_stencil_nb(1, x, ztab, jx, xxg, bx, wk[WK_STENCIL:])
         return _op953d_nb(jx, jt, jd, bd, bdd, bt, btt, bx, lextl, lexth, lexh, rho_t63l, rho_t63ll, rlh, cappa,
                           wk[WK_OP95:])
-    # label 153: 4D in Z, X, T, rho; the nearest tables in Z (Fortran lines 330–361), as the plain code.
+    # label 153: 4D in Z, X, T, rho; the nearest tables in Z (Fortran lines 341–372), as the plain code.
     jz = ist[5]
     if z > zzg[jz + 2]:
         found = False
@@ -611,7 +616,7 @@ def _getopal95_nb(dl: float, tl: float, x: float, z: float, jx: np.ndarray, jd: 
     _intrp2_nb(a, b, z)
     for i in range(1, 5):
         bz[i] = b[i]
-    # The nearest tables in X at each Z, then the 4D interpolation (Fortran lines 363–427).
+    # The nearest tables in X at each Z, then the 4D interpolation (Fortran lines 374–438).
     for k in range(1, 5):
         _x_stencil_nb(k, x, zzg[jz + k - 1], jx, xxg, bx, wk[WK_STENCIL:])
     w = wk[WK_OP95:]

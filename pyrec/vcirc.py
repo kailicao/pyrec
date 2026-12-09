@@ -1,4 +1,4 @@
-"""Python version of vcirc.f (YREC 7be4133): the velocities of the
+"""Python version of vcirc.f (YREC 7be4133 with its pull requests' fixes): the velocities of the
 rotational mixing processes (meridional circulation, the GSF instability,
 secular and dynamical shear) at each interface of a radiative region."""
 
@@ -36,12 +36,9 @@ wm = np.zeros(JSON + 1)
 vmup = np.zeros(JSON + 1)
 vmu2 = np.zeros(JSON + 1)
 
-# The speed of light. Suspected bug (see the page): its DATA statement is
-# commented out, so the Fortran's CC is undefined; 0.0 stands for it here
-# (TKHS is then zero, and the division by it gives an infinity or a NaN, as
-# NumPy's values and the kernel do; the suite's five cases with IMU = 3 are
-# byte-identical to the Fortran's with it).
-CC = 0.0
+# The speed of light, used by TKHS (YREC's fix of vcirc.f bug 2: its DATA statement was commented out, so CC was
+# undefined).
+CC = 2.99792458e10
 
 
 def _interp4(f: np.ndarray, faci: np.ndarray, i: int, j0: int, vec: bool) -> float:
@@ -71,7 +68,7 @@ def vcirc(hr: np.ndarray, hru: np.ndarray, imin: int, imax: int, it: int, lcz: n
     gradients and scaled by the user's factors; their sum hv sets the
     diffusion coefficient for angular momentum and mixing.
 
-    Translates: vcirc.f#VCIRC (7be4133)
+    Translates: vcirc.f#VCIRC (7be4133 with its pull requests' fixes)
 
     Arguments: log r hr and r hru, the range imin..imax, the iteration it,
     the convective flags lcz, the number of shells m, omega, ldo (set),
@@ -84,7 +81,7 @@ def vcirc(hr: np.ndarray, hru: np.ndarray, imin: int, imax: int, it: int, lcz: n
 
     """
 
-    # The kernel serves IMU = 3 too (Dec 3, 2026; it had stayed plain for the undefined CC, above).
+    # The kernel serves IMU = 3 too.
     if accel.USE_NUMBA:
         ldo, nev = _vcirc_nb(hr, hru, imin, imax, it, lcz, m, omega, qwlnr, qwrmax, hv, cltot, dt, hp, faci,
                              *_groups_nb(), viscmi, thdifmi, amumi, wm, vmup, vmu2, events)
@@ -108,7 +105,7 @@ def vcirc_core(hr: np.ndarray, hru: np.ndarray, imin: int, imax: int, it: int, l
     plain path, namedtuples of the same values in the kernel (`_vcirc_nb`); and the SAVE'd arrays. The two lines it
     writes (FORMATs 303 and 9911) go into events, in order, which vcirc prints after it (_print_events).
 
-    Translates: vcirc.f#VCIRC (7be4133)
+    Translates: vcirc.f#VCIRC (7be4133 with its pull requests' fixes)
 
     Returns (ldo, the number of events).
 
@@ -127,7 +124,7 @@ def vcirc_core(hr: np.ndarray, hru: np.ndarray, imin: int, imax: int, it: int, l
 
     ldo = False
 
-    # Store the old velocity estimates for later use (Fortran lines 136–149).
+    # Store the old velocity estimates for later use (Fortran lines 138–151).
     if it > 1:
         for i in range(imin, imax + 1):  # label 5
             vmup[i] = vmu[i]
@@ -139,7 +136,7 @@ def vcirc_core(hr: np.ndarray, hru: np.ndarray, imin: int, imax: int, it: int, l
                 d2.vesa0[i] = d2.vesa[i]
                 d2.vesd0[i] = d2.vesd[i]
 
-    # Clear the velocities (Fortran lines 150–156).
+    # Clear the velocities (Fortran lines 152–158).
     for i in range(1, m + 1):  # label 10
         hv[i] = 0.0
         ves[i] = 0.0
@@ -148,7 +145,7 @@ def vcirc_core(hr: np.ndarray, hru: np.ndarray, imin: int, imax: int, it: int, l
         vmu[i] = 0.0
 
     # Viscosity and thermal diffusivity at the interfaces, by 4-point
-    # Lagrangian interpolation in their logarithms (Fortran lines 163–191).
+    # Lagrangian interpolation in their logarithms (Fortran lines 165–193).
     # First interface.
     if imin < 3:
         viscmi[2] = _interp4(viscm, faci, 2, 1, False)
@@ -166,17 +163,17 @@ def vcirc_core(hr: np.ndarray, hru: np.ndarray, imin: int, imax: int, it: int, l
     # General case.
     for i in range(i0, i1 + 1):  # label 20
         # gfortran -O3 vectorizes DO 20: its EXP and LOG go through libmvec
-        # (libmvec.py; Fortran lines 184–191).
+        # (libmvec.py; Fortran lines 186–193).
         vec = _vector_loop(i0, i1, i)
         viscmi[i] = _interp4(viscm, faci, i, i - 2, vec)
         thdifmi[i] = _interp4(thdifm, faci, i, i - 2, vec)
 
-    # Linear interpolation for omega and mu (Fortran lines 193–196).
+    # Linear interpolation for omega and mu (Fortran lines 195–198).
     for i in range(2, m + 1):
         amumi[i] = 0.5 * (amum[i] + amum[i - 1])
         wm[i] = 0.5 * (omega[i] + omega[i - 1])
 
-    # Meridional circulation (Fortran lines 202–275).
+    # Meridional circulation (Fortran lines 204–277).
     if n.ies == 2:
         # Kippenhahn & Moellenhoff (1974), restored (MHP 4/26).
         # Suspected bug (see the page): with LDIFAD, VESA, VESD, VESD2,
@@ -235,7 +232,7 @@ def vcirc_core(hr: np.ndarray, hru: np.ndarray, imin: int, imax: int, it: int, l
                           + vf.fact8[i] * (((omega[i] - omega[i - 1]) / dr) * ((omega[i] - omega[i - 1]) / dr)))
                 eg.eqqcod[i] = eg.qqcod[i] * wm[i]
 
-    # Inhibition by mu gradients (Fortran lines 280–337).
+    # Inhibition by mu gradients (Fortran lines 282–339).
     if n.imu == 3:
         # Kippenhahn & Moellenhoff (1974): fictitious mu currents that oppose
         # the circulation, restored (MHP 4/26).
@@ -254,7 +251,7 @@ def vcirc_core(hr: np.ndarray, hru: np.ndarray, imin: int, imax: int, it: int, l
         # (del + del_mu - del_ad).
         # Question (see the page): convective interfaces are not skipped.
         # gfortran -O3 vectorizes this loop: its two LOGs go through
-        # libmvec (libmvec.py; Fortran line 298).
+        # libmvec (libmvec.py; Fortran line 300).
         for i in range(imin, imax + 1):
             if _vector_loop(imin, imax, i):
                 qmu = _vlog(amum[i]) - _vlog(amum[i - 1])
@@ -282,7 +279,7 @@ def vcirc_core(hr: np.ndarray, hru: np.ndarray, imin: int, imax: int, it: int, l
 
     # GSF instability: the Kippenhahn (1980) estimate. IGSF = 0: inhibited
     # by viscosity and mu gradients; 1: not inhibited; 2: by viscosity only
-    # (Fortran lines 351–407).
+    # (Fortran lines 353–409).
     for i in range(imin, imax + 1):  # label 40
         if lcz[i] and lcz[i - 1]:
             continue
@@ -326,7 +323,7 @@ def vcirc_core(hr: np.ndarray, hru: np.ndarray, imin: int, imax: int, it: int, l
         vgsf[i] = abs(fxx * vgsf[i])
 
     # Secular and dynamical shear (Endal & Sofia, paper II) (Fortran lines
-    # 441–532).
+    # 443–534).
     for i in range(imin, imax + 1):  # label 60
         if abs(qwlnr[i]) > qwrmax[i]:
             # Dynamical shear: a (large) velocity, and the GSF velocity
@@ -381,7 +378,7 @@ def vcirc_core(hr: np.ndarray, hru: np.ndarray, imin: int, imax: int, it: int, l
                         * ((qwr / qwrmax[i]) * (qwr / qwrmax[i])) / rm[i]
 
     # The user's scale factors (and, with IMU = 3, the mu currents)
-    # (Fortran lines 540–599).
+    # (Fortran lines 542–601).
     if n.imu == 3:
         if it > 1:
             for i in range(1, m + 1):
@@ -418,7 +415,7 @@ def vcirc_core(hr: np.ndarray, hru: np.ndarray, imin: int, imax: int, it: int, l
             vss[i] = n.fss * vss[i]
 
     # Repeat for the diffusive and advective parts (MHP 11/94) (Fortran
-    # lines 602–607).
+    # lines 604–609).
     # Question (see the page): VES is made positive, VESA keeps its sign.
     if n.ldifad:
         for i in range(imin, imax + 1):
@@ -426,7 +423,7 @@ def vcirc_core(hr: np.ndarray, hru: np.ndarray, imin: int, imax: int, it: int, l
             d2.vesa[i] = n.fes * d2.vesa[i]
 
     # The GSF and shear velocities, times r, join the diffusive part (MHP
-    # 05/02) (Fortran lines 619–647).
+    # 05/02) (Fortran lines 621–649).
     if n.ldifad:
         for i in range(imin, imax + 1):
             d2.vesd[i] = d2.vesd[i] + rm[i] * (abs(vgsf[i]) + abs(vss[i]))
@@ -434,7 +431,7 @@ def vcirc_core(hr: np.ndarray, hru: np.ndarray, imin: int, imax: int, it: int, l
             d3.dgsf[i] = rm[i] * abs(vgsf[i])
 
     # Average the previous and new estimates after the first iteration
-    # (Fortran lines 649–662).
+    # (Fortran lines 651–664).
     if it > 1:
         for i in range(imin, imax + 1):  # label 70
             vgsf[i] = 0.5 * (vgsf[i] + t2.vgsf0[i])
@@ -445,7 +442,7 @@ def vcirc_core(hr: np.ndarray, hru: np.ndarray, imin: int, imax: int, it: int, l
                 d2.vesa[i] = 0.5 * (d2.vesa[i] + d2.vesa0[i])
                 d2.vesd[i] = 0.5 * (d2.vesd[i] + d2.vesd0[i])
 
-    # The total velocity (Fortran lines 663–667).
+    # The total velocity (Fortran lines 665–669).
     for i in range(imin, imax + 1):  # label 80
         hv[i] = vgsf[i] + ves[i] + vss[i]
         if hv[i] < 1.0e-20:
@@ -454,7 +451,7 @@ def vcirc_core(hr: np.ndarray, hru: np.ndarray, imin: int, imax: int, it: int, l
             ldo = True
 
     # No transport in the core (L(r)/L < 0.99), to avoid numerical problems in
-    # the H-burning shell (9/93) (Fortran lines 671–687).
+    # the H-burning shell (9/93) (Fortran lines 673–689).
     # Question (see the page): the threshold is hard-coded.
     if n.lnoj:
         for i in range(imin, imax + 1):

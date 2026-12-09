@@ -1,4 +1,4 @@
-"""Python version of getfc.f (YREC development, 7be4133): the factor f_c
+"""Python version of getfc.f (YREC 7be4133 with its pull requests' fixes): the factor f_c
 relating the chemical diffusion coefficient to that of angular momentum
 transport by meridional circulation (Zahn 1992)."""
 
@@ -23,7 +23,7 @@ def getfc(hd: np.ndarray, hru: np.ndarray, hv: np.ndarray, imin: int, imax: int,
     (equations on the page); zero where the circulation velocity is <= 0,
     and everywhere if FC <= 0.
 
-    Translates: getfc.f#GETFC (7be4133)
+    Translates: getfc.f#GETFC (7be4133 with its pull requests' fixes)
 
     Arguments: hd (log rho at zone centres), hru (radii at zone centres),
     hv (circulation velocities U at zone edges), imin, imax, omega. Array
@@ -42,15 +42,15 @@ def getfc(hd: np.ndarray, hru: np.ndarray, hv: np.ndarray, imin: int, imax: int,
             vfc[i] = 0.0
         return                                     # go to 9999
 
-    # alpha = d ln(r^2 Omega) / d ln r between neighbouring centres.
-    # Suspected bug (see the page): no factor 1/2 (Fortran lines 74–79).
+    # alpha = 1/2 d ln(r^2 Omega) / d ln r between neighbouring centres (Fortran lines 74–83; YREC's fix of getfc.f
+    # bug 1: the factor 1/2 was left out).
     for i in range(imin, imax + 1):
         wm = 0.5 * (omega[i] + omega[i - 1])
-        alpha[i] = ((omega[i] * (hru[i] * hru[i]) - omega[i - 1] * (hru[i - 1] * hru[i - 1]))
+        alpha[i] = (0.5 * (omega[i] * (hru[i] * hru[i]) - omega[i - 1] * (hru[i - 1] * hru[i - 1]))
                     / (hru[i] - hru[i - 1]) / (wm * iv.rm[i]))
 
     # v = (1/(3 rho r)) d(rho r^2 U)/dr, i.e. 2V; U interpolated to the
-    # zone centres (Fortran lines 80–91).
+    # zone centres (Fortran lines 84–95).
     fx = (hru[imin] - iv.rm[imin]) / (iv.rm[imin + 1] - iv.rm[imin])
     vm = hv[imin] + fx * (hv[imin + 1] - hv[imin])
     dr2vm = math.exp(c.cln * hd[imin]) * (hru[imin] * hru[imin]) * vm
@@ -63,7 +63,7 @@ def getfc(hd: np.ndarray, hru: np.ndarray, hv: np.ndarray, imin: int, imax: int,
         dr2vm = dr2vp
 
     # The first and last shells, by the product rule (Fortran lines
-    # 92–105).
+    # 96–109).
     rhor = iv.dm[imin] * iv.rm[imin]
     drhor2 = ((math.exp(c.cln * hd[imin]) * (hru[imin] * hru[imin])
                - math.exp(c.cln * hd[imin - 1]) * (hru[imin - 1] * hru[imin - 1]))
@@ -77,7 +77,7 @@ def getfc(hd: np.ndarray, hru: np.ndarray, hv: np.ndarray, imin: int, imax: int,
     dudr = (hv[imax] - hv[imax - 1]) / (iv.rm[imax] - iv.rm[imax - 1])
     v[imax] = c.cc13 * (hv[imax] * drhor2 / rhor + iv.rm[imax] * dudr)
 
-    # f_c = FC / max(|v - alpha U| / U, FC) (Fortran lines 106–115).
+    # f_c = FC / max(|v - alpha U| / U, FC) (Fortran lines 110–119).
     for i in range(imin, imax + 1):
         if hv[i] <= 0.0:
             # Question (see the page): no mixing where U <= 0.
