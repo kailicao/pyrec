@@ -1,4 +1,4 @@
-"""Unit tests of what is real in the skeleton: State, Model's copy, hooks and retry, Config, the converter.
+"""Unit tests of the framework: State, Model's copy, hooks and retry, Config, the namelist converter.
 
 Run from the repository: PYTHONPATH=. python -m pytest -q tests/test_framework.py
 """
@@ -9,12 +9,12 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from pyrec_oop import Config, Grid, Model, Outcome, State, StepFailed
-from pyrec_oop.config import from_namelists
-from pyrec_oop.model import STAGES
-from pyrec_oop.numerics import Numerics, RezonerBase, SolveResult, SolverBase, TimestepBase
-from pyrec_oop.physics import ConvectionBase, DiffusionBase, MassLossBase, NetworkBase, Physics, RotationBase
-from pyrec_oop.state import name_table, name_table_markdown
+from pyrec import Config, Grid, Model, Outcome, State, StepFailed
+from pyrec.config import from_namelists
+from pyrec.model import STAGES
+from pyrec.numerics import Numerics, RezonerBase, SolveResult, SolverBase, TimestepBase
+from pyrec.physics import ConvectionBase, DiffusionBase, MassLossBase, NetworkBase, Physics, RotationBase
+from pyrec.state import name_table, name_table_markdown
 
 JMAX = 50  # A small State for the tests.
 # YREC's clone beside the repository, or the environment variable YREC (as scripts/record_calls.py).
@@ -136,7 +136,7 @@ def stand_in(log: Log, fail_times: int = 0) -> tuple[Physics, Numerics]:
             log.calls.append('light')
 
     class Conv(ConvectionBase):
-        # YREC's MIX, block by block: the composition operator (pyrec_oop.mixing) calls these in its order.
+        # YREC's MIX, block by block: the composition operator (pyrec.mixing) calls these in its order.
         def mixing_flags(self, state, level, out=None):
             log.calls.append('flags')
             return state.convective
@@ -246,16 +246,16 @@ def test_stops_end_the_run():
     assert m.state.model_number == 2
 
 
-def test_failed_step_stops_by_default():
+def test_failed_step_stops_when_retries_are_off():
     log = Log()
-    m = new_model(log, fail_times=1)
+    m = new_model(log, Config({'run': {'retry_failed_step': False}}), fail_times=1)
     with pytest.raises(StepFailed):
         m.model()
 
 
-def test_failed_step_retried_from_start_when_asked():
+def test_failed_step_retried_from_start_by_default():
     log = Log()
-    m = new_model(log, Config({'run': {'retry_failed_step': True}}), fail_times=2)
+    m = new_model(log, fail_times=2)
     x0 = m.state.composition[1, 1]
     assert m.model() is Outcome.NEXT
     assert [c for c in log.calls if c.startswith('solve')] == ['solve 1', 'solve 0.5', 'solve 0.25']
@@ -274,12 +274,12 @@ def test_copy_is_independent():
     assert b.state.equals(m.state) and b.start.equals(m.start)
     assert b.state is not m.state and b.history is not m.history and b.config is not m.config
     b.state.log_temperature[3] += 1.0
-    b.config.settings['run'] = {'retry_failed_step': True}
+    b.config.settings['run'] = {'retry_failed_step': False}
     b.controls.append(lambda model: None)
     b.model()
     assert len(b.history) == 2 and len(m.history) == 1
     assert m.state.log_temperature[3] != b.state.log_temperature[3]
-    assert m.config.get('run', 'retry_failed_step') is False and len(m.controls) == 1
+    assert m.config.get('run', 'retry_failed_step') is True and len(m.controls) == 1
 
 
 def test_copy_mid_run_runs_on_identically():
@@ -320,7 +320,7 @@ def test_config_zip_and_scalars():
         Config({'diffusion': {'helium': [False, True], 'metals': [True]}}).expand('zip')
     single = Config({'solver': {'iterations_level2': 20}})
     assert not single.is_grid() and single.expand() == [single]
-    assert single.get('run', 'retry_failed_step') is False     # the schema's default
+    assert single.get('run', 'retry_failed_step') is True      # the schema's default
 
 
 def test_grid_builds_one_model_per_point():
@@ -332,9 +332,38 @@ def test_grid_builds_one_model_per_point():
     del log
 
 
+class SolarStandIn:
+    """A stand-in Model for Grid.calibrate: its run gives L and R as smooth functions of the mixing length and X."""
+
+    def __init__(self, config: Config, state: State) -> None:
+        self.config, self.state = config, state
+        self.measured: tuple[float, float] | None = None
+
+    def run(self, n_steps: int | None = None) -> Outcome:
+        a = self.config.get('convection', 'mixing_length')[0]
+        x = self.config.get('run', 'envelope_x')[0]
+        self.measured = (2.0 - 2.5 * x + 0.05 * a + 0.02 * a * x, 0.3 * x + 0.4 / a)
+        return Outcome.END
+
+
+def test_grid_calibrate_matches_the_target():
+    c = Config({'convection': {'mixing_length': [1.8]}, 'run': {'envelope_x': [0.70]}})
+    target = (0.30, 0.43)
+    g = Grid.calibrate(c, State(jmax=JMAX), [('convection', 'mixing_length', 0), ('run', 'envelope_x', 0)],
+                       lambda m: m.measured, target, 1e-8, delta=(0.01, 0.001), make_model=SolarStandIn)
+    assert g.calibrated is g.models[-1] and len(g.models) == len(g.points) <= 15
+    assert np.allclose(g.calibrated.measured, target, atol=1e-8)
+    a, x = g.points[-1][('convection', 'mixing_length', 0)], g.points[-1][('run', 'envelope_x', 0)]
+    assert g.calibrated.config.get('convection', 'mixing_length') == [a] and 1.0 < a < 3.0 and 0.6 < x < 0.8
+    assert c.get('convection', 'mixing_length') == [1.8]    # the configuration given is not changed
+    with pytest.raises(ValueError):
+        Grid.calibrate(Config({'convection': {'mixing_length': [[1.8], [2.0]]}}), State(jmax=JMAX),
+                       [('convection', 'mixing_length', 0)], lambda m: m.measured, (0.3,), 1e-8)
+
+
 @pytest.mark.skipif(not (SAMPLE / f"{SAMPLE_STEM}.nml1").exists(), reason='YREC sample case not found')
 def test_converter_reads_the_solar_case():
-    pytest.importorskip('pyrec_oop')
+    pytest.importorskip('pyrec')
     out = from_namelists(SAMPLE / f"{SAMPLE_STEM}.nml1", SAMPLE / f"{SAMPLE_STEM}.nml2")
     assert out['run']['n_kind_cards'] >= 1
     assert len(out['run']['end_central_x']) == out['run']['n_kind_cards']

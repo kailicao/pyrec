@@ -1,7 +1,6 @@
-"""Fast tests of the numerics families (OOP numerics, Nov 18, 2026): names, the State bridge, findsh through
-the rezoner, YREC's stops and its rule for aging a step, the Model's use of them. No whole run, no compiled chain.
-The stage methods' bytes against pyrec's own step are checked by whole runs (the ZAMS case, with and without the
-families).
+"""Fast tests of the numerics families: names, the State bridge, findsh through the rezoner, YREC's stops and its
+rule for aging a step, the Model's use of them. No whole run, no compiled chain. The stage methods' bytes against the
+translated model loop (main.step()) are checked by whole runs (the ZAMS case, with and without the families).
 
     PYTHONPATH=. python -m pytest -q tests/test_numerics.py
 """
@@ -11,24 +10,25 @@ import dataclasses
 import numpy as np
 import pytest
 
-from pyrec_oop.rezoner import findsh as findsh_mod
-from pyrec_oop.control import main as pm
-from pyrec_oop.io import nmlpar_mod as nml
-from pyrec_oop.control import runloop_mod as rl_
-from pyrec_oop.io import sound_mod
-from pyrec_oop import bridge, model, numerics
-from pyrec_oop.rezoner import default as rezoner
-from pyrec_oop.solver import default as solver
-from pyrec_oop.timestep import default as timestep
-from pyrec_oop.config import Config
-from pyrec_oop.model import Model, Outcome, yrec_stops
-from pyrec_oop.state import State
+from pyrec._translated.rezoner import findsh as findsh_mod
+from pyrec._translated.control import main as pm
+from pyrec._translated.io import nmlpar_mod as nml
+from pyrec._translated.control import runloop_mod as rl_
+from pyrec._translated.io import sound_mod
+from pyrec.support import bridge
+from pyrec import model, numerics
+from pyrec.numerics import rezoner
+from pyrec.numerics import solver
+from pyrec.numerics import timestep
+from pyrec.config import Config
+from pyrec.model import Model, Outcome, yrec_stops
+from pyrec.state import State
 
 RNG = np.random.default_rng(7)
 
 
-def random_pyrec_state() -> pm.State:
-    s = pm.State()
+def random_pyrec_state() -> pm.MainLocals:
+    s = pm.MainLocals()
     for f in dataclasses.fields(s):
         v = getattr(s, f.name)
         if isinstance(v, np.ndarray):
@@ -85,15 +85,15 @@ def test_bridge_view_shares_and_copy_does_not():
     v = bridge.view(s)
     c = bridge.view(s, copy=True)
     assert v.log_mass is s.hs and v.composition is s.hcomp
-    from pyrec_oop.solver import oldmod_mod
+    from pyrec._translated.solver import oldmod_mod
     assert v.old_log_pressure is oldmod_mod.hpo
     assert c.log_mass is not s.hs and c.log_mass.tobytes() == s.hs.tobytes()
     assert c.equals(v)
 
 
 def test_bridge_round_trip_keeps_bits_and_types():
-    from pyrec_oop.convection import comp_mod
-    from pyrec_oop.timestep import entrop_mod
+    from pyrec._translated.convection import comp_mod
+    from pyrec._translated.timestep import entrop_mod
     s = random_pyrec_state()
     saved = (comp_mod.senv, entrop_mod.htt0.copy())
     try:
@@ -114,7 +114,7 @@ def test_bridge_round_trip_keeps_bits_and_types():
 
 def test_bridge_covers_main_state():
     yrec = {y for _, y in bridge.MAIN_FIELDS}
-    left = [f.name for f in dataclasses.fields(pm.State) if f.name not in yrec]
+    left = [f.name for f in dataclasses.fields(pm.MainLocals) if f.name not in yrec]
     assert left == ['fpatm', 'fpenv', 'fpmod']          # the pulsation files' names: Config's (framework)
 
 

@@ -1,12 +1,12 @@
-"""Unit tests of the envelope chain's small utilities (Nov 15, 2026), on the recordings of tests/test_envelope.py.
+"""Unit tests of the envelope chain's small utilities, on the recordings of tests/test_envelope.py.
 
 Functions
 ---------
 test_opac_ok : qenv._opac_ok against getopac.fast_path, on a grid of log T and Z around a recorded call.
 test_eqstat_k : eqstat._eqstat_k against eqstat.eqstat (plain dispatch, eqstat2's kernel), on recorded calls.
 test_hra_nb : hra._hra_nb against the f2py-isolated Fortran HRA, on a grid of optical depths.
-test_tpgrad_cubic, test_tpgrad_derivs : tpgrad.py's utilities against tpgrad.f's lines (Nov 15, 2026, with the
-    Fortran-lines harness of tests/test_opacity_util.py).
+test_tpgrad_cubic, test_tpgrad_derivs : tpgrad.py's utilities against tpgrad.f's lines (with the Fortran-lines
+    harness of tests/test_opacity_util.py).
 test_surfbc_plane : surfbc.py's plane fit against surfbc.f lines 237–262.
 
 Each compares to the last bit. The routine-level tests (every recorded call through the chain, against the Fortran)
@@ -20,7 +20,7 @@ import numpy as np
 
 import test_envelope as te
 import record_calls as rc
-from pyrec_oop import accel
+from pyrec.support import accel
 
 NGRID = 601          # log T points of the fast-path grid
 TL_RANGE = (3.0, 9.5)  # log T (K) of the grid, past both ends of the opacity tables
@@ -29,7 +29,8 @@ TAUS = np.logspace(-6.0, 2.0, 81)  # optical depths for hra
 
 
 def _set_from(name, i=0):
-    """The module state of recorded call i of `name` set in pyrec (tables included); returns the dump."""
+    """The module state of recorded call i of `name` set in the translated modules (tables included); returns the
+    dump."""
     d = te.fill(te.load(te.dumps_of(name)[i]), name)
     te.ext_of(name)
     rc.set_pyrec(d)
@@ -38,8 +39,8 @@ def _set_from(name, i=0):
 
 def check_opac_ok():
     """{(log T, Z, table read): (kernel's answer, fast_path's)} where they differ."""
-    from pyrec_oop.opacity import condopacp, getopac
-    from pyrec_oop.atmosphere import qenv
+    from pyrec._translated.opacity import condopacp, getopac
+    from pyrec._translated.atmosphere import qenv
     d = _set_from("qenv")
     x, z = float(d["in__x"]), float(d["in__z"])
     bad = {}
@@ -61,7 +62,7 @@ def check_opac_ok():
 def check_eqstat_k():
     """[(call, what differs)] between eqstat._eqstat_k and eqstat.eqstat on the first NCALLS recorded qenv calls
     (each from its recorded state, eqsaha's SAVE'd guess the same for both)."""
-    from pyrec_oop.eos import eqsaha, eqstat
+    from pyrec._translated.eos import eqsaha, eqstat
     bad = []
     te.reset_state()
     for i in range(min(NCALLS, len(te.dumps_of("qenv")))):
@@ -74,7 +75,7 @@ def check_eqstat_k():
         eqstat.eos_in(ist)
         r = np.zeros(32)
         f1 = np.zeros(4)
-        # OOP eos: the context, the data, the guess, the composition.
+        # The EOS family's arguments: the context, the data, the guess, the composition.
         ea = (eqstat.eos_args(), eqstat.eos_args(), eqsaha.sv, np.zeros(16))
         stop = eqstat._eqstat_k(tl, pl, x, z, f1, True, False, ksaha, 0.0, 0.0, 0.0, 0.0, ea, ist, r)
         eqsaha.sv[...] = sv
@@ -95,7 +96,7 @@ def check_eqstat_k():
 
 def check_hra_nb():
     """The optical depths where hra._hra_nb and the Fortran HRA differ."""
-    from pyrec_oop.atmosphere import hra
+    from pyrec._translated.atmosphere import hra
     ext = te.ext_of("hra")
     return [float(t) for t in TAUS if hra._hra_nb(float(t)) != float(ext.hra(float(t))[0])]      # f2py: (HRA, TAU)
 
@@ -123,15 +124,15 @@ except ImportError:  # run as a script without pytest
     pass
 
 
-# --- Group 2's utilities against the Fortran lines they translate (Nov 15, 2026) ------------------------------------
+# --- Group 2's utilities against the Fortran lines they translate ---------------------------------------------------
 
 def _util_tests():
     """The tests of tpgrad's and surfbc's utilities (defined here so that the harness is imported only with pytest)."""
     import shutil
     import pytest
     import test_opacity_util as tu
-    from pyrec_oop.atmosphere import surfbc as surfbc_m
-    from pyrec_oop.convection import tpgrad as tpgrad_m
+    from pyrec._translated.atmosphere import surfbc as surfbc_m
+    from pyrec._translated.convection import tpgrad as tpgrad_m
 
     needs = pytest.mark.skipif(shutil.which("gfortran") is None, reason="gfortran not found")
     tpgrad_head = (11, 75)  # tpgrad.f: USE PUALPHA_MOD ... SAVE.
@@ -140,7 +141,7 @@ def _util_tests():
 
     @needs
     def test_tpgrad_cubic():
-        """tpgrad_cubic against tpgrad.f lines 160–171 (with the GOTO 30 caught after them): small and large A3."""
+        """tpgrad_cubic against tpgrad.f lines 169–180 (with the GOTO 30 caught after them): small and large A3."""
         rng = np.random.default_rng(20261115 + 20)
         rows = []
         for k in range(n_rows):
@@ -149,17 +150,17 @@ def _util_tests():
             rows.append([10.0 ** rng.uniform(-5.0, 4.0), phi2, phiphi, 1.0 / 3.0])
         args = {n: ("REAL*8", "") for n in ("A1", "PHI2", "PHIPHI", "V", "A3", "VP", "CONVR")}
         post = "\n".join(["      CONVR = 0.0D0", "      GOTO 31", "   30 CONVR = 1.0D0", "   31 CONTINUE"])
-        fort = tu.fortran("tpgrad.f", tpgrad_head, [(160, 171)], args, ["A1", "PHI2", "PHIPHI", "CC13"],
+        fort = tu.fortran("tpgrad.f", tpgrad_head, [(169, 180)], args, ["A1", "PHI2", "PHIPHI", "CC13"],
                           ["V", "A3", "VP", "CONVR"], rows, extra="      REAL*8 CONVR", post=post)
         plain, numba = tu._sides(tpgrad_m.tpgrad_cubic, rows)
         tu._check(fort, plain, numba)
 
     @needs
     def test_tpgrad_derivs():
-        """tpgrad_derivs against tpgrad.f lines 197–222, on random convective points."""
+        """tpgrad_derivs against tpgrad.f lines 206–235, on random convective points, spotted (S < 1) or not."""
         rng = np.random.default_rng(20261115 + 21)
         names = ["QAT", "QAP", "DELA", "QOD", "QDT", "QOT", "QDP", "DELR", "DELDEL", "CMIXL2", "PHI2", "PHIPHI",
-                 "QCPT", "QCPP", "QDTT", "QDTP", "A1", "A3", "V", "VP", "DDEL", "DEL"]
+                 "QCPT", "QCPP", "QDTT", "QDTP", "A1", "A3", "V", "VP", "DDEL", "DEL", "SPFAC", "DSPFT"]
         rows = []
         for _ in range(n_rows):
             r = list(rng.uniform(-2.0, 2.0, len(names)))
@@ -167,10 +168,11 @@ def _util_tests():
             r[4] = -rng.uniform(0.5, 2.0)  # QDT = -delta
             r[16], r[17], r[18], r[19] = 10.0 ** rng.uniform(-3.0, 3.0, 4)
             r[21] = rng.uniform(0.1, 0.6)
+            r[22], r[23] = (1.0, 0.0) if rng.uniform() < 0.25 else (rng.uniform(0.5, 1.0), rng.uniform(-0.5, 0.5))
             rows.append(r)
         args = {n: ("REAL*8", "") for n in names if n != "CMIXL2"}
         args.update({n: ("REAL*8", "") for n in ("QACT", "QACP", "QACR")})
-        fort = tu.fortran("tpgrad.f", tpgrad_head, [(197, 222)], args, names, ["QACT", "QACP", "QACR"], rows)
+        fort = tu.fortran("tpgrad.f", tpgrad_head, [(206, 235)], args, names, ["QACT", "QACP", "QACR"], rows)
         plain, numba = tu._sides(tpgrad_m.tpgrad_derivs, rows)
         tu._check(fort, plain, numba)
 

@@ -17,8 +17,8 @@ BENCH_REF=${BENCH_REF:-$BENCH_OUT/ref}
 BENCH_JOBS=${BENCH_JOBS:-$(nproc)}
 RUN="$BENCH/run_case.sh"
 CMP="python3 $BENCH/compare.py"
-# The branch's run: pyrec_oop.control.main where it exists (main), else pyrec.main (legacy).
-if [ -f "$PYREC/pyrec_oop/control/main.py" ]; then MAIN=pyrec_oop.control.main; else MAIN=pyrec.main; fi
+# pyrec's run: python -m pyrec NML1 NML2.
+MAIN=pyrec
 export OMP_NUM_THREADS=${OMP_NUM_THREADS:-1}
 
 # runner FILE [CMD ...]: writes FILE, a script that runs pyrec from this repository on its two namelists (or CMD

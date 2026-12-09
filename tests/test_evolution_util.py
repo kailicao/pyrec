@@ -1,8 +1,8 @@
-"""Unit tests of group 4's utility functions against the Fortran lines they translate.
+"""Unit tests of the evolution routines' utility functions against the Fortran lines they translate.
 
-Group 4 (the evolution: rates, kemcom, eqburn, dburn, deutrate, mix, ...) has unit tests of its utilities: each
-routine's small utility functions (its own copies, named with the routine as prefix) are tested here, before the
-routine-level replays of tests/test_evolution.py.
+In the evolution (rates, kemcom, eqburn, dburn, deutrate, mix, ...), each routine's small utility functions (its own
+copies, named with the routine as prefix) are tested here, before the routine-level replays of
+tests/test_evolution.py.
 
 How a utility is tested: The Fortran lines it translates are copied from yrec/src at test time, by line range, into a
 subroutine with the routine's own declarations and DATA (its header, from its USE lines to its first executable
@@ -51,17 +51,17 @@ import pytest
 HERE = os.path.dirname(os.path.abspath(__file__))
 PYREC = os.path.dirname(HERE)
 PROJ = os.path.dirname(PYREC)
-YREC_SRC = os.path.join(PROJ, "yrec", "src")
+YREC_SRC = os.path.join(os.environ.get("YREC", os.path.join(PROJ, "yrec")), "src")
 BUILD = os.environ.get("BUILD", os.path.join(PROJ, "build"))
 UNIT = os.path.join(BUILD, "test-cwd-g4", "unit")  # Compiled snippets, keyed by their source's hash.
 sys.path.insert(0, PYREC)
 
-from pyrec_oop.network import dburn as dburn_m  # noqa: E402
-from pyrec_oop.network import deutrate as deutrate_m  # noqa: E402
-from pyrec_oop.network import eqburn as eqburn_m  # noqa: E402
-from pyrec_oop.network import kemcom as kemcom_m  # noqa: E402
-from pyrec_oop.convection import mix as mix_m  # noqa: E402
-from pyrec_oop.network import rates as rates_m  # noqa: E402
+from pyrec._translated.network import dburn as dburn_m  # noqa: E402
+from pyrec._translated.network import deutrate as deutrate_m  # noqa: E402
+from pyrec._translated.network import eqburn as eqburn_m  # noqa: E402
+from pyrec._translated.network import kemcom as kemcom_m  # noqa: E402
+from pyrec._translated.convection import mix as mix_m  # noqa: E402
+from pyrec._translated.network import rates as rates_m  # noqa: E402
 
 FFLAGS = ["-ffixed-line-length-132", "-O3", "-w"]  # yrec/src/Makefile's release flags (warnings off).
 MODULES = ["dimensions_mod", "constants_mod", "nmlpar_mod", "cross_mod", "oldmod_mod", "deuter_mod",
@@ -611,7 +611,7 @@ DEUTRATE_HEAD = (8, 34)  # deutrate.f: USE OVRTRN_MOD ... SAVE.
 @needs_gfortran
 def test_deutrate_rdeut() -> None:
     """deutrate_rdeut against deutrate.f lines 39–62 (CLN and CC13 as the run sets them; CAVOG a PARAMETER)."""
-    from pyrec_oop.io import constants_mod as c
+    from pyrec._translated.io import constants_mod as c
     rng = np.random.default_rng(RNG_SEED + 40)
     rows = [[rng.uniform(-6.0, 2.5), rng.uniform(5.0, 7.3), c.cln, c.cc13] for _ in range(N_RANDOM)]
     args = {"DL": ("REAL*8", ""), "TL": ("REAL*8", ""), "RDEUT": ("REAL*8", "")}
@@ -717,7 +717,7 @@ def test_safedivexp() -> None:
     SAFEDIVEXP, which shares liburn.f; its calls are covered by liburn's replays too), around the cut 709.7827."""
     sys.path.insert(0, os.path.join(BUILD, "f2py", "liburn"))
     ext = pytest.importorskip("liburn_f2py")
-    from pyrec_oop.network.liburn import safedivexp
+    from pyrec._translated.network.liburn import safedivexp
     rng = np.random.default_rng(RNG_SEED + 60)
     cases = [(rng.uniform(-1.0, 1.0) * 10.0 ** rng.uniform(-30, 30), rng.uniform(-800.0, 800.0))
              for _ in range(N_RANDOM)]
@@ -730,7 +730,7 @@ def test_safedivexp() -> None:
 def test_exp_ieee() -> None:
     """liburn's exp_ieee: math.exp bit for bit below overflow, +Inf past it (gfortran's EXP; liburn.f line 537 and
     liburn2.f lines 341-345 divide by it unguarded), and NaN for NaN."""
-    from pyrec_oop.network.liburn import exp_ieee
+    from pyrec._translated.network.liburn import exp_ieee
     rng = np.random.default_rng(RNG_SEED + 61)
     for x in list(rng.uniform(-800.0, 709.0, N_RANDOM)) + [709.78, -745.2, 0.0]:
         assert same_bits(exp_ieee(float(x)), math.exp(float(x))), x
@@ -740,7 +740,7 @@ def test_exp_ieee() -> None:
     assert math.isnan(exp_ieee(math.nan))
 
 
-# --- thdiff.py, microdiff_cod.py: the settling coefficients (Nov 20, 2026) ------------------------------------------
+# --- thdiff.py, microdiff_cod.py: the settling coefficients ---------------------------------------------------------
 
 
 def _thdiff_rows(rng, n):
@@ -765,7 +765,7 @@ def test_thdiff() -> None:
     """thdiff.py (plain, and its kernel `_thdiff_nb`, which calls the kernels of ludcmp and lubksb) against thdiff.f,
     ludcmp.f, and lubksb.f compiled whole with the release flags, on MICRODIFF_COD's kind of inputs: AP, AT, AX, and
     the electrons' mass fraction written into X(M), to the last bit."""
-    from pyrec_oop.diffusion import thdiff as th
+    from pyrec._translated.diffusion import thdiff as th
     rng = np.random.default_rng(RNG_SEED + 70)
     rows = _thdiff_rows(rng, N_RANDOM)
     main = "\n".join([
@@ -812,7 +812,7 @@ def test_microdiff_cod_kernel() -> None:
     random equally spaced grids: the hydrogen call (j = 1, which fills the hydrogen gradient), then the metals' and a
     light element's (j = 3, which read it), with the species absent over a stretch of points (the skipped shells,
     whose SAVE'd coefficients carry over between calls)."""
-    from pyrec_oop.diffusion import microdiff_cod as mc
+    from pyrec._translated.diffusion import microdiff_cod as mc
     rng = np.random.default_rng(RNG_SEED + 71)
     npt = 400
     grid = {"er": np.linspace(0.01, 0.9, npt + 1), "eden": 10.0 ** rng.uniform(-2, 2, npt + 1),
@@ -861,8 +861,8 @@ def test_microdiff_run_kernel() -> None:
     get_imp_diffco, and tridiag_gs) against its plain code (microdiff_run_core with theirs) to the last bit, for
     hydrogen and then the metals (which read the hydrogen gradient): every array it sets, each iteration's DXMAX and
     IMAX, and its returns."""
-    from pyrec_oop.diffusion import microdiff_cod as mc
-    from pyrec_oop.diffusion import microdiff_run as mr
+    from pyrec._translated.diffusion import microdiff_cod as mc
+    from pyrec._translated.diffusion import microdiff_run as mr
     rng = np.random.default_rng(RNG_SEED + 72)
     npt = 300
     g = _diffusion_grid(rng, npt)
@@ -895,7 +895,7 @@ def test_microdiff_mte_kernel() -> None:
     """microdiff_mte.py's kernel `_microdiff_mte_nb` against its plain code (microdiff_mte_core) to the last bit: a
     random model of m shells mapped onto the equally spaced grid, with the light elements (LDIFLI); every array it
     sets and its returns (DR, NPT)."""
-    from pyrec_oop.diffusion import microdiff_mte as mm
+    from pyrec._translated.diffusion import microdiff_mte as mm
     rng = np.random.default_rng(RNG_SEED + 73)
     m = 400
     hru = np.concatenate(([0.0], np.cumsum(rng.uniform(0.5, 1.5, m)) / m))

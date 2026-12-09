@@ -14,9 +14,9 @@ file's "Profile (one run, ... s inside Python): ..." line), and writes:
 
 Output: Markdown (`tree.md`, or `plain-<families>.md`) and JSON with the same content, for the map site.
 
-  python scripts/compiled_tree.py --oop pyrec_oop --out OUT                   # from the repository
-  python scripts/compiled_tree.py --oop pyrec_oop --out OUT --plain opacity
-  python scripts/compiled_tree.py --out OUT                                  # the routines with no family (legacy's)
+  python scripts/compiled_tree.py --package pyrec --out OUT                   # from the repository
+  python scripts/compiled_tree.py --package pyrec --out OUT --plain opacity
+  python scripts/compiled_tree.py --out OUT                                  # the routines with no family
 
 The inputs outside the repository (the call graph, the run's path) are looked for in the folder that holds the
 repository: the map site's, with YREC's clone and the runs' files (PROJECT below), unless given.
@@ -24,22 +24,23 @@ repository: the map site's, with YREC's clone and the runs' files (PROJECT below
 Kernels are found by their decorator (`@accel.njit`, with or without options) or an assignment
 (`_x_nb = accel.njit(x, ...)`, `_x_nb = accel.njit(inline='always')(x)`); a kernel's calls are the names in its
 body (or its compiled function's body) that resolve, through the module's imports, to other kernels. A call through
-`pyrec_oop/families.py`'s accessors (`families.eqstat(...)`, which calls `eos().plain`;
+`pyrec/support/hook.py`'s accessors (`families.eqstat(...)`, which calls `eos().plain`;
 `families.atmosphere().atmosphere_plain`) resolves to what that attribute of the family's default class reaches,
-read from the class's code (pyrec_oop's defaults with `--oop`, pyrec's own bindings without). Each kernel belongs
-to a Fortran routine (its name, or the routine whose Python function calls it) and so to a family, by the
-routine's file (DESIGN_FILES below, the design page's table, and EXTRA_FILES, placed by hand).
+read from the class's code (the families' defaults with `--package`, the translated routines' own bindings without).
+Each kernel belongs to a Fortran routine (its name, or the routine whose Python function calls it) and so to a family,
+by the routine's file (DESIGN_FILES below, the design page's table, and EXTRA_FILES, placed by hand).
 
 Constants
 ---------
-REPO : The repository (pyrec's package, its OOP package, and its test results, by default).
+REPO : The repository (the package, and the default profile's file).
 PROJECT : The map site's folder, holding the repository, YREC's clone, and the runs' files (the other inputs'
     default paths; the outputs show the inputs' paths relative to it).
 FAMILIES : The families, in the design page's order, with what they cover.
 DESIGN_FILES : The design page's family table ("Today's routines").
-EXTRA_FILES : The rest of the run's files, placed by hand (Nov 18, 2026), each with its reason.
-STAGES : A model step's stages (design page, One step), each with its entry routines in pyrec's main.step.
-STAGE_NOTES_OOP : Notes for the OOP stages that wrap no pyrec routine (the stages are read by stages_from_oop).
+EXTRA_FILES : The rest of the run's files, placed by hand, each with its reason.
+STAGES : A model step's stages (design page, One step), each with its entry routines in the translated main.step.
+STAGE_NOTES_PACKAGE : Notes for the Model's stages that wrap no translated routine (the stages are read by
+    stages_from_package).
 KERNEL_SUFFIXES : Name endings of kernels, stripped to find their routine.
 
 Classes
@@ -50,13 +51,13 @@ Code : pyrec's functions, kernels, and routines, with the call graphs.
 Functions
 ---------
 scan_module : The functions, kernels, and namespace of one module.
-read_families : The OOP version's hook (`families.py`): chains, bindings, default classes, accessors.
+read_families : The families' hook (`support/hook.py`): chains, bindings, default classes, accessors.
 _plain_only : The nodes that run only when Numba is off.
 read_path : The run's routines and their gprof self time.
 read_profile : pyrec's profile, by Python function.
 family_of_file : A Fortran file's family, with the basis of the choice.
 family_summary : Each family's routines, compiled share, and time in the run.
-stages_from_oop : The OOP version's stages, from the Model's code and the default classes' WRAPS tables.
+stages_from_package : The Model's stages, from its code and the default classes' WRAPS tables.
 high_level : The high-level tree, as nested dicts.
 family_tree : One family's detailed tree.
 what_if : What falls back to Python when some families are plain.
@@ -74,7 +75,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from module_paths import ModuleDir, OopDir  # the files of the modules in pyrec_oop's folders
+from module_paths import OWN, ModuleDir, PackageDir  # the files of the modules in pyrec's folders
 
 REPO = Path(__file__).resolve().parents[1]
 LAYOUT = ModuleDir(REPO)  # the files of the modules (module_paths.py), set again from --pyrec
@@ -162,16 +163,16 @@ EXTRA_FILES = {
     "ptime": ("timestep", "called only by htimer"),
     "entime": ("timestep", "called only by htimer"),
     "wtime": ("timestep", "called only by htimer"),
-    "physic": ("solver", "the physics at every shell, as coefft's (called by hpoint, starin, getw); dropped in the OOP "
-               "version: its mean molecular weight a composition module, its shear limit a module rotation calls"),
+    "physic": ("solver", "the physics at every shell, as coefft's (called by hpoint, starin, getw); dropped in the "
+               "package: its mean molecular weight a composition module, its shear limit a module rotation calls"),
     "findsh": ("rezoner", "locates the H-burning shell and the convection zones' edges: the rezoner's "
-               "locate_zones in the OOP version (the time step and the rezoning read its outputs)"),
+               "locate_zones in the package (the time step and the rezoning read its outputs)"),
     "putmodel2": ("io", "writes the model file"),
     "wrtlst": ("io", "writes the last model"),
     "wrtmil": ("io", "output"),
     "wrtmod": ("io", "output"),
-    "stitch": ("io", "joins the envelope to the model for output (called by putstore); split in the OOP version: "
-               "its integration the atmosphere's envelope_profile, its lines pyrec_oop's output module"),
+    "stitch": ("io", "joins the envelope to the model for output (called by putstore); split in the package: "
+               "its integration the atmosphere's envelope_profile, its lines pyrec's output module"),
     "version": ("io", "the version line"),
     "alfilein": ("io", "file names"),
     "remap": ("io", "called only by parmin"),
@@ -211,8 +212,9 @@ STAGES = [
     ("8", "The next step's length, the history, the stopping conditions", ["htimer.f:htimer", "wrtout.f:wrtout"], []),
 ]
 
-# Notes for stages whose methods wrap no pyrec routine (the stage list itself is read from the OOP package).
-STAGE_NOTES_OOP = {"controls": "plain Python in the driver; no kernel",
+# Notes for stages whose methods wrap no translated routine (the stage list itself is read from the package's own
+# modules).
+STAGE_NOTES_PACKAGE = {"controls": "plain Python in the driver; no kernel",
                    "start": "a copy of the State's arrays; no kernel"}
 
 
@@ -227,12 +229,12 @@ def _literal_tables(cls: ast.ClassDef) -> dict:
     return out
 
 
-def _yrec_defaults(oop_dir: Path) -> dict:
+def _yrec_defaults(package_dir: Path) -> dict:
     """The default family classes, {family: (module stem, class name)}, from `Physics.yrec()` and `Numerics.yrec()`
     (their local imports and the keyword calls `family=ClassName()`)."""
     out = {}
     for stem, cls_name in (("physics", "Physics"), ("numerics", "Numerics")):
-        tree = ast.parse((oop_dir / f"{stem}.py").read_text())
+        tree = ast.parse((package_dir / f"{stem}.py").read_text())
         cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == cls_name)
         fn = next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == "yrec")
         where = {a.asname or a.name: LAYOUT.old_module(n.module).split(".")[-1] for n in ast.walk(fn)
@@ -245,22 +247,21 @@ def _yrec_defaults(oop_dir: Path) -> dict:
     return out
 
 
-def _mixing_sequence(oop_dir: Path) -> tuple:
-    """pyrec_oop.mixing's SEQUENCE (MIX's blocks: lines, what, the family method), read with ast."""
-    tree = ast.parse((oop_dir / "mixing.py").read_text())
+def _mixing_sequence(package_dir: Path) -> tuple:
+    """pyrec.mixing's SEQUENCE (MIX's blocks: lines, what, the family method), read with ast."""
+    tree = ast.parse((package_dir / "mixing.py").read_text())
     return next(ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign)
                 and any(isinstance(t, ast.Name) and t.id == "SEQUENCE" for t in n.targets))
 
 
-def stages_from_oop(oop_dir: Path) -> list:
-    """The OOP version's step for the high-level tree, read from the code (replacing a hand list,
-    Nov 18, 2026): the stages in `model.STAGES`' order; in each `Model._stage_<name>`, the calls of the families
-    (`self.physics.F(...)`, `self.physics.F.method(...)`, the same for `self.numerics`) and of the outputs and
-    controls (`for output in self.outputs`); each call resolved to the default class (`Physics.yrec()`,
-    `Numerics.yrec()`) and its `WRAPS` table (method -> pyrec routines `file.f:routine` and stage kernels
-    `module.kernel`), and through its `CALLS` table to other families' methods it calls (the solver's). The
-    driver's module-level `WRAPS` gives the default output's and controls' routines. Each stage's description, what
-    it does, is its entry in `model.STAGES`.
+def stages_from_package(package_dir: Path) -> list:
+    """The Model's step for the high-level tree, read from the code: the stages in `model.STAGES`' order; in each
+    `Model._stage_<name>`, the calls of the families (`self.physics.F(...)`, `self.physics.F.method(...)`, the same
+    for `self.numerics`) and of the outputs and controls (`for output in self.outputs`); each call resolved to the
+    default class (`Physics.yrec()`, `Numerics.yrec()`) and its `WRAPS` table (method -> translated routines
+    `file.f:routine` and stage kernels `module.kernel`), and through its `CALLS` table to other families' methods it
+    calls (the solver's). The driver's module-level `WRAPS` gives the default output's and controls' routines. Each
+    stage's description, what it does, is its entry in `model.STAGES`.
 
     Returns
     -------
@@ -268,16 +269,16 @@ def stages_from_oop(oop_dir: Path) -> list:
         `(stage, title, routines, kernels, note, description)`.
 
     """
-    defaults = _yrec_defaults(oop_dir)
+    defaults = _yrec_defaults(package_dir)
     tables = {}
     for fam, (stem, cls_name) in defaults.items():
-        tree = ast.parse((oop_dir / f"{stem}.py").read_text())
+        tree = ast.parse((package_dir / f"{stem}.py").read_text())
         cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == cls_name)
         tables[fam] = _literal_tables(cls)
-    driver = ast.parse((oop_dir / "driver.py").read_text())
+    driver = ast.parse((package_dir / "driver.py").read_text())
     driver_wraps = next((ast.literal_eval(n.value) for n in driver.body if isinstance(n, ast.Assign)
                          and any(isinstance(t, ast.Name) and t.id == "WRAPS" for t in n.targets)), {})
-    model = ast.parse((oop_dir / "model.py").read_text())
+    model = ast.parse((package_dir / "model.py").read_text())
     order = next(ast.literal_eval(n.value) for n in model.body if isinstance(n, ast.Assign)
                  and any(isinstance(t, ast.Name) and t.id == "STAGES" for t in n.targets))
     cls = next(n for n in model.body if isinstance(n, ast.ClassDef) and n.name == "Model")
@@ -308,8 +309,8 @@ def stages_from_oop(oop_dir: Path) -> list:
             if not isinstance(node, ast.Call):
                 continue
             if ast.unparse(node.func) == "advance_composition":
-                # The composition operator (pyrec_oop.mixing): MIX's blocks, each a family method (its SEQUENCE).
-                seq = [e[2] for e in _mixing_sequence(oop_dir) if e[2].partition(".")[0] in tables]
+                # The composition operator (pyrec.mixing): MIX's blocks, each a family method (its SEQUENCE).
+                seq = [e[2] for e in _mixing_sequence(package_dir) if e[2].partition(".")[0] in tables]
                 calls.append((node.lineno, "`advance_composition` (which calls " + ", ".join(
                     f"`{c}`" for c in dict.fromkeys(seq)) + ")"))
                 got = []
@@ -336,14 +337,15 @@ def stages_from_oop(oop_dir: Path) -> list:
         routines = [e for e in flat if ".f:" in e]
         kernels = [e for e in flat if ".f:" not in e]
         title = ", ".join(c for _, c in calls) or "no family"
-        stages.append((name, title, routines, kernels, STAGE_NOTES_OOP.get(name, ""), description))
+        stages.append((name, title, routines, kernels, STAGE_NOTES_PACKAGE.get(name, ""), description))
     return stages
 
 
 KERNEL_SUFFIXES = ("_nb", "_k", "_s", "_c")
-FAMILY_GETTER = "_family"  # families.py's function behind each accessor (`return _family("eos")`).
+FAMILY_GETTER = "_family"  # hook.py's function behind each accessor (`return _family("eos")`).
 NJIT_NAMES = {"njit"}  # accel.njit, numba.njit, or a bare njit.
-PROFILE_RE = re.compile(r"Profile \(one run, ([\d.]+) s inside Python\): (.*)")
+PROFILE_RE = re.compile(r"Profile \(one run, ([\d.]+) s inside Python\): (.*)"
+                        r"|Where its ([\d.]+) s went \(`scripts/profile_run.py`\): (.*)")   # docs/speed.md's form
 PROFILE_ITEM_RE = re.compile(r"^(.+?) (\d+\.\d+) s$")
 
 
@@ -494,7 +496,7 @@ def scan_module(path: Path, mod: str | None = None) -> tuple[dict, dict, dict]:
     path : Path
         The module's file.
     mod : str, optional
-        The module's key (default: the file's stem; the OOP package's modules are `pyrec_oop/<stem>`).
+        The module's key (default: the file's stem; the package's own modules are `pyrec/<stem>`).
 
     Returns
     -------
@@ -517,16 +519,16 @@ def scan_module(path: Path, mod: str | None = None) -> tuple[dict, dict, dict]:
             if node.level:  # from . import x, from .x import y
                 base0 = "pyrec" + ("." + base0 if base0 else "")
             for alias in node.names:
-                base = LAYOUT.old_from(base0, alias.name)  # the names before the move into pyrec_oop's folders
+                base = LAYOUT.old_from(base0, alias.name)  # the names as the scripts give them (module_paths)
                 local = alias.asname or alias.name
                 if base == "pyrec":
                     namespace[local] = ("mod", alias.name)
                 elif base.startswith("pyrec."):
                     namespace[local] = ("obj", base.split(".", 1)[1], alias.name)
-                elif base == "pyrec_oop":  # The OOP package (its modules keyed pyrec_oop/<stem>).
-                    namespace[local] = ("mod", f"pyrec_oop/{alias.name}")
-                elif base.startswith("pyrec_oop."):
-                    namespace[local] = ("obj", "pyrec_oop/" + base.split(".", 1)[1], alias.name)
+                elif base == OWN:  # The package's own modules (keyed pyrec/<stem>).
+                    namespace[local] = ("mod", f"pyrec/{alias.name}")
+                elif base.startswith(OWN + "."):
+                    namespace[local] = ("obj", "pyrec/" + base.split(".", 1)[1], alias.name)
         elif isinstance(node, ast.Import):
             for alias in node.names:
                 name = LAYOUT.old_module(alias.name)
@@ -560,7 +562,7 @@ def scan_module(path: Path, mod: str | None = None) -> tuple[dict, dict, dict]:
             funcs[node.name] = f
             namespace[node.name] = ("obj", mod, node.name)
             raw[node.name] = collect(node)
-        elif isinstance(node, ast.ClassDef):  # Static methods compiled by Numba (the OOP version's kernels).
+        elif isinstance(node, ast.ClassDef):  # Static methods compiled by Numba (the families' kernels).
             for sub in node.body:
                 if isinstance(sub, ast.FunctionDef):
                     options = [o for o in map(_njit_options, sub.decorator_list) if o is not None]
@@ -592,19 +594,19 @@ def scan_module(path: Path, mod: str | None = None) -> tuple[dict, dict, dict]:
 
 
 def read_families(pyrec_dir: Path) -> dict:
-    """The hook of the OOP version (`families.py` in pyrec's package), parsed: its chains, its kernel bindings, each
-    family's default class, pyrec's own bindings, and the accessors through which pyrec's code calls the installed
+    """The families' hook (`support/hook.py`), parsed: its chains, its kernel bindings, each family's default class,
+    the translated routines' own bindings, and the accessors through which the translated code calls the installed
     families (`families.eos()`, `families.atmosphere()`, ...).
 
     Returns
     -------
     dict
         `{"chains": [(module, (kernel, ...)), ...], "kernels": {global: (family, method)},
-        "defaults": {family: (pyrec_oop module stem, class)}, "own": {family: class in families.py},
-        "accessors": {function: family}}`; empty if there is no `families.py`.
+        "defaults": {family: (pyrec module stem, class)}, "own": {family: class in hook.py},
+        "accessors": {function: family}}`; empty if there is no `hook.py`.
 
     """
-    path = pyrec_dir / "families.py"
+    path = pyrec_dir / "hook.py"
     if not path.exists():
         return {}
     tree = ast.parse(path.read_text(), filename=str(path))
@@ -617,7 +619,7 @@ def read_families(pyrec_dir: Path) -> dict:
                         and getattr(sub.value.func, "id", None) == FAMILY_GETTER and sub.value.args \
                         and isinstance(sub.value.args[0], ast.Constant):
                     out["accessors"][node.name] = sub.value.args[0].value
-        # pyrec's own bindings: `_default`'s closing `return {"opacity": PyrecOpacity, ...}[name]()`.
+        # The translated routines' own bindings: `_default`'s closing `return {"opacity": PyrecOpacity, ...}[name]()`.
         if isinstance(node, ast.FunctionDef) and node.name == "_default":
             for sub in ast.walk(node):
                 if isinstance(sub, ast.Return) and isinstance(sub.value, ast.Call) \
@@ -631,12 +633,12 @@ def read_families(pyrec_dir: Path) -> dict:
             elif node.targets[0].id == "KERNELS":
                 out["kernels"] = ast.literal_eval(node.value)
         elif isinstance(node, ast.FunctionDef) and node.name == "_default":
-            for sub in ast.walk(node):  # `if name == "opacity": from pyrec_oop.opacity.default import Opacity`
+            for sub in ast.walk(node):  # `if name == "opacity": from pyrec.physics.opacity import Opacity`
                 if isinstance(sub, ast.If) and isinstance(sub.test, ast.Compare) \
                         and isinstance(sub.test.comparators[0], ast.Constant):
                     fam = sub.test.comparators[0].value
                     for imp in (x for stmt in sub.body for x in ast.walk(stmt)):
-                        if isinstance(imp, ast.ImportFrom) and (imp.module or "").startswith("pyrec_oop."):
+                        if isinstance(imp, ast.ImportFrom) and (imp.module or "").startswith("pyrec."):
                             out["defaults"][fam] = (LAYOUT.old_module(imp.module).split(".", 1)[1], imp.names[0].name)
                             break
     return out
@@ -658,11 +660,11 @@ class Code:
     anomalies : list of str
         Calls from kernels to plain pyrec functions (Numba would not compile them), and similar surprises.
     hook : dict
-        read_families' (empty without the OOP version).
+        read_families' (empty without `support/hook.py`).
     bindings : dict
-        `chain global -> the default family's static method` (the OOP version's chains), as resolved.
-    oop : bool
-        The OOP package was scanned and the chains' globals bound to the families' static methods.
+        `chain global -> the default family's static method` (the families' chains), as resolved.
+    package : bool
+        The package's own modules were scanned and the chains' globals bound to the families' static methods.
     members : dict
         `(module, class) -> {attribute: set of qualified names}`: what each attribute of a default family class
         reaches (dispatch_targets), read when first needed.
@@ -678,16 +680,17 @@ class Code:
 
     """
 
-    def __init__(self, pyrec_dir: Path, callgraph: dict, path_rows: dict, oop_dir: Path | None = None) -> None:
+    def __init__(self, pyrec_dir: Path, callgraph: dict, path_rows: dict, package_dir: Path | None = None) -> None:
         self.funcs, self.namespaces, self.callgraph, self.anomalies = {}, {}, callgraph, []
-        self.hook, self.bindings, self.oop = {}, {}, False
+        self.hook, self.bindings, self.package = {}, {}, False
+        self._package_root = Path(package_dir.package).resolve() if package_dir is not None else None
         self.chain_names, self.members, self.paths = {}, {}, {}
         raws = {}
 
-        # Step 1: Parse every module (and the OOP package's, keyed pyrec_oop/<stem>).
+        # Step 1: Parse every module (and the package's own, keyed pyrec/<stem>).
         sources = [(path, path.stem) for path in sorted(pyrec_dir.glob("*.py"))]
-        if oop_dir is not None:
-            sources += [(path, f"pyrec_oop/{name}") for path, name in LAYOUT.oop_sources()]
+        if package_dir is not None:
+            sources += [(path, f"pyrec/{name}") for path, name in LAYOUT.package_sources()]
         for path, key in sources:
             funcs, namespace, raw = scan_module(path, key)
             self.namespaces[key] = namespace
@@ -696,22 +699,22 @@ class Code:
                 self.funcs[f.qual] = f
             raws[key] = (funcs, raw)
 
-        # Step 1b: The OOP version's hook. `families.chains().NAME` is the chain kernel NAME (in the generated copy
+        # Step 1b: The families' hook. `families.chains().NAME` is the chain kernel NAME (in the generated copy
         # of its module, the same source); in the chain modules, each global of KERNELS is the installed family's
-        # static method, the default's here (pyrec_oop.gen binds it so).
+        # static method, the default's here (pyrec.support.gen binds it so).
         self.hook = read_families(pyrec_dir)
         for mod, names in self.hook.get("chains", []):
             for name in names:
                 self.chain_names[name] = mod.split(".", 1)[1]
-        if oop_dir is not None and self.hook:
-            self.oop = True
+        if package_dir is not None and self.hook:
+            self.package = True
             defaults = self.hook["defaults"]
             for mod, _ in self.hook["chains"]:
                 ns = self.namespaces.get(mod.split(".", 1)[1], {})
                 for glob, (fam, attr) in self.hook["kernels"].items():
                     if glob in ns and fam in defaults:
                         stem, cls = defaults[fam]
-                        ns[glob] = ("obj", f"pyrec_oop/{stem}", f"{cls}.{attr}")
+                        ns[glob] = ("obj", f"pyrec/{stem}", f"{cls}.{attr}")
 
         # Step 2: Resolve the calls and the compiled bodies.
         for mod, (funcs, raw) in raws.items():
@@ -755,26 +758,31 @@ class Code:
         if "main.f:main" in self.routines:
             self.routines["main.f:main"]["pyfunc"] = "main.step"
 
-        # Step 4: Each kernel's routine. The OOP package's compiled static methods belong to their class, which is
-        # its family's default class (a routine of its own here, `pyrec_oop/<stem>.py:<Class>`).
-        classes = {(f"pyrec_oop/{stem}", cls): fam for fam, (stem, cls) in self.hook.get("defaults", {}).items()}
+        # Step 4: Each kernel's routine. The package's own compiled static methods belong to their class, which is
+        # its family's default class (a routine of its own here, named by its file in the package,
+        # `pyrec/physics/eos.py:EOS`); a compiled function at a module's top level is a routine of its own
+        # (`pyrec/physics/composition.py:_mu_loop_nb`).
+        classes = {(f"pyrec/{stem}", cls): fam for fam, (stem, cls) in self.hook.get("defaults", {}).items()}
         for f in self.funcs.values():
-            if f.kernel and f.module.startswith("pyrec_oop/"):
-                cls = f.name.split(".")[0] if "." in f.name else "?"
-                f.owner = f"{f.module}.py:{cls}"
+            if f.kernel and f.module.startswith("pyrec/"):
+                cls = f.name.split(".")[0]
+                path = self.paths.get(f.module)
+                where = (f"pyrec/{path.resolve().relative_to(self._package_root).as_posix()}"
+                         if path is not None and self._package_root is not None else f"{f.module}.py")
+                f.owner = f"{where}:{cls}"
                 fam = classes.get((f.module, cls), "unassigned")
                 self.routines.setdefault(f.owner, {
                     "family": fam, "basis": "the family's default class" if fam != "unassigned" else "unassigned",
                     "calls": set(), "on_path": False, "self_s": None, "ncalls": None, "kernels": [], "pyfunc": None,
-                    "oop": True})["kernels"].append(f.qual)
+                    "package": True})["kernels"].append(f.qual)
             elif f.kernel:
                 f.owner = self._owner(f)
                 if f.owner in self.routines:
                     self.routines[f.owner]["kernels"].append(f.qual)
         for glob, (fam, attr) in self.hook.get("kernels", {}).items():
-            if self.oop and fam in self.hook["defaults"]:
+            if self.package and fam in self.hook["defaults"]:
                 stem, cls = self.hook["defaults"][fam]
-                self.bindings[glob] = self.resolve(f"pyrec_oop/{stem}", ("obj", f"pyrec_oop/{stem}", f"{cls}.{attr}"))
+                self.bindings[glob] = self.resolve(f"pyrec/{stem}", ("obj", f"pyrec/{stem}", f"{cls}.{attr}"))
         for f in self.funcs.values():
             if f.kernel:
                 for q in f.calls:
@@ -840,14 +848,15 @@ class Code:
         return {qual} if qual else self.dispatch_targets(mod, expr)
 
     def dispatch_targets(self, mod: str, expr: ast.expr, depth: int = 0) -> set:
-        """What `families.FAMILY().attribute` (or `FAMILY().attribute` inside families.py) reaches: the attribute of
+        """What `families.FAMILY().attribute` (or `FAMILY().attribute` inside hook.py) reaches: the attribute of
         the family's default class, read from the code.
 
-        The accessors and the default classes are families.py's (read_families): with the OOP package scanned,
-        pyrec_oop's defaults; otherwise pyrec's own bindings (`PyrecEOS`, ...), the classes `_default` returns with
-        PYREC_FAMILIES=0. A class attribute bound to a function (`atmosphere_plain = staticmethod(_qatm.qatm)`), or
-        set in `__init__` (`self.atmosphere_plain = qatm.qatm`), reaches that function; a plain method (`def
-        plain(self, *args): return _eqstat.eqstat(*args)`) reaches what its body calls or names.
+        The accessors and the default classes are hook.py's (read_families): with the package's own modules scanned,
+        the families' defaults; otherwise the translated routines' own bindings (`PyrecEOS`, ...), the classes
+        `_default` returns with PYREC_FAMILIES=0. A class attribute bound to a function (`atmosphere_plain =
+        staticmethod(_qatm.qatm)`), or set in `__init__` (`self.atmosphere_plain = qatm.qatm`), reaches that
+        function; a plain method (`def plain(self, *args): return _eqstat.eqstat(*args)`) reaches what its body calls
+        or names.
 
         Parameters
         ----------
@@ -868,14 +877,14 @@ class Code:
                 or expr.value.args or not self.hook.get("accessors"):
             return set()
         accessor = self.resolve(mod, expr.value.func)
-        if not accessor or not accessor.startswith("families."):
+        if not accessor or not accessor.startswith("hook."):
             return set()
         fam = self.hook["accessors"].get(accessor.split(".", 1)[1])
-        if self.oop and fam in self.hook["defaults"]:
+        if self.package and fam in self.hook["defaults"]:
             stem, cls = self.hook["defaults"][fam]
-            cls_mod = f"pyrec_oop/{stem}"
-        elif not self.oop and fam in self.hook["own"]:
-            cls_mod, cls = "families", self.hook["own"][fam]
+            cls_mod = f"pyrec/{stem}"
+        elif not self.package and fam in self.hook["own"]:
+            cls_mod, cls = "hook", self.hook["own"][fam]
         else:
             return set()
         if (cls_mod, cls) not in self.members:
@@ -948,6 +957,24 @@ class Code:
         if f.module == "main":
             return "main.f:main"
         return f"{file}:{names[-1]}" if names else f"{file}:?"
+
+    def shown(self, text: str) -> str:
+        """The text with the package's own modules, keyed by their stem (`pyrec/eos.EOS.point`), named by their
+        dotted module (`pyrec.physics.eos.EOS.point`)."""
+        if not hasattr(self, "_shown"):
+            pairs = []
+            for key, path in self.paths.items():
+                if key.startswith("pyrec/") and self._package_root is not None:
+                    rel = path.resolve().relative_to(self._package_root).with_suffix("")
+                    parts = [p for p in rel.parts if p != "__init__"]
+                    pairs.append((key, ".".join(["pyrec", *parts])))
+            pairs.sort(key=lambda kv: -len(kv[0]))
+            alternatives = "|".join(re.escape(k) + r"(?=\.(?!py\b))" for k, _ in pairs)
+            self._shown = (re.compile(r"(?<![\w/])(?:" + alternatives + ")"), dict(pairs)) if pairs else None
+        if self._shown is None:
+            return text
+        rx, names = self._shown
+        return rx.sub(lambda m: names[m.group(0)], text)
 
     def kernels(self) -> list[str]:
         return sorted(q for q, f in self.funcs.items() if f.kernel)
@@ -1081,12 +1108,12 @@ def read_profile(path: Path, match: str | None = None) -> dict:
     ----------
     path : Path
         A file holding the profile as a sentence, or profile_run.py's --json output (suffix .json): its routines'
-        exclusive seconds, by function name (the OOP layer's own groups left out), or a JSON file already in the
-        shape this function returns.
+        exclusive seconds, by function name (the Model's and the bridge's own groups left out), or a JSON file
+        already in the shape this function returns.
     match : str, optional
-        Text that starts the profile's line, followed by "(<total> s): name 1.23 s, ..." (pyrec's
-        `tests/results.md`: "**After items 4–5**"). Without it, the last "Profile (one run, ... s inside Python):
-        ..." line (the speed files' form).
+        Text that starts the profile's line, followed by "(<total> s): name 1.23 s, ..." (the default: "**After
+        items 4–5**"). Without it, the last "Profile (one run, ... s inside Python): ..." line (the speed files'
+        form).
 
     """
     if not path or not path.exists():
@@ -1094,10 +1121,10 @@ def read_profile(path: Path, match: str | None = None) -> dict:
     if path.suffix == ".json":
         data = json.loads(path.read_text())
         if "routines" in data and "items" not in data:  # profile_run.py --json
-            skip = {"other", *data.get("oop_groups", [])}
+            skip = {"other", *data.get("model_groups", [])}
             items = {}
             for label, r in data["routines"].items():
-                if r["group"] not in skip and not r["group"].endswith("(OOP)") and "." in label:
+                if r["group"] not in skip and "." in label:
                     name = label.split(".", 1)[1]
                     items[name] = items.get(name, 0.0) + r["seconds"]
             data = {"total_s": data["total"], "items": items}
@@ -1114,7 +1141,11 @@ def read_profile(path: Path, match: str | None = None) -> dict:
         matches = [m for m in map(PROFILE_RE.search, path.read_text().splitlines()) if m]
         if not matches:
             return {}
-        total, text = float(matches[-1].group(1)), matches[-1].group(2)
+        m = matches[-1]
+        if m.group(1):
+            total, text = float(m.group(1)), m.group(2)
+        else:
+            total, text = float(m.group(3)), m.group(4).replace("`", "")
     text = re.sub(r"\([^()]*\)", "", text).split(";")[0].rstrip(". ")
     items = {}
     for part in text.split(","):
@@ -1205,7 +1236,7 @@ def high_level(code: Code, profile: dict, fallback: set = frozenset(), stage_lis
         One per stage: `{"id", "title", "entries", "families": [{"family", "status", "plain_routines",
         "top_kernels": [{"kernel", "from", "chain_size", "status", "families", "chain_in_python"}],
         "pyrec_profile_s"}], "note", "description"}` (the description: what the stage does, `model.STAGES`' entry
-        in the OOP version; empty for the routines with no family).
+        with the families; empty for the routines with no family).
 
     """
     stages = []
@@ -1283,7 +1314,8 @@ def family_tree(code: Code, family: str, fallback: set = frozenset()) -> dict:
         roots += [k for k in own if k not in roots and not any(
             k in code.kernel_callees(o) for o in own if o != k)]
         seen = set()
-        routines.append({"routine": key, "on_path": r["on_path"], "oop": r.get("oop", False), "seconds": r["self_s"],
+        routines.append({"routine": key, "on_path": r["on_path"], "package": r.get("package", False),
+                         "seconds": r["self_s"],
                          "ncalls": r["ncalls"],
                          "status": _status(code, [key], fallback), "basis": r["basis"],
                          "pyfunc": r["pyfunc"], "kernels": [node(k, seen) for k in roots]})
@@ -1295,13 +1327,13 @@ def family_tree(code: Code, family: str, fallback: set = frozenset()) -> dict:
 
 
 def seeds(code: Code, plain: list[str]) -> list[str]:
-    """The kernels a plain family itself replaces: in the OOP version, its static methods (the kernels the chains'
-    globals bind, and its default class's compiled methods); else every kernel of its routines."""
-    if not code.oop:
+    """The kernels a plain family itself replaces: with the families scanned, its static methods (the kernels the
+    chains' globals bind, and its default class's compiled methods); else every kernel of its routines."""
+    if not code.package:
         return sorted(q for q in code.kernels() if code.family(q) in plain)
     bound = {q for g, q in code.bindings.items() if q and code.hook["kernels"][g][0] in plain}
     own = {q for q in code.kernels() if code.family(q) in plain
-           and code.routines.get(code.funcs[q].owner, {}).get("oop")}
+           and code.routines.get(code.funcs[q].owner, {}).get("package")}
     return sorted(bound | own)
 
 
@@ -1341,8 +1373,8 @@ def what_if(code: Code, plain: list[str], profile: dict) -> dict:
         "seconds": {...}, "shares": {...}, "pyrec_profile_s": {...}}`.
 
     """
-    # Step 1: The family's kernels, then every kernel that reaches one. In the OOP version a plain family replaces
-    # the family's static methods only (those the chains bind, and its default class's compiled ones); the
+    # Step 1: The family's kernels, then every kernel that reaches one. With the families scanned, a plain family
+    # replaces the family's static methods only (those the chains bind, and its default class's compiled ones); the
     # kernels they call stay compiled, entered from Python if the plain family still calls them (crossings).
     fallback = set(seeds(code, plain))
     changed = True
@@ -1404,7 +1436,7 @@ def _kernel_label(code: Code, q: str, status: str) -> str:
     f = code.funcs[q]
     flags = [x for x, on in (("inline", f.inline), ("no-NRT", f.nrt_free)) if on]
     flag_text = f" ({', '.join(flags)})" if flags else ""
-    return f"{_mark(status)} {q}{flag_text} <{code.family(q)}>"
+    return f"{_mark(status)} {code.shown(q)}{flag_text} <{code.family(q)}>"
 
 
 def render_high_level(code: Code, stages: list[dict], summary: list[dict], profile: dict) -> list[str]:
@@ -1425,8 +1457,8 @@ def render_high_level(code: Code, stages: list[dict], summary: list[dict], profi
               "families wrap, or with no family, `main.step`'s. The walk follows the calls and skips "
               "the routines the run never reaches. Per family it lists the routines that run as plain Python, and "
               "the kernels called from Python (top kernels), each heading a chain of kernels. [C] compiled (Numba), "
-              "[P] plain Python, [C/P] both. In the OOP version, each stage's line ends with what the stage does "
-              "(`pyrec_oop/model.py`, STAGES).", ""]
+              "[P] plain Python, [C/P] both. In the package, each stage's line ends with what the stage does "
+              "(`pyrec/model.py`, STAGES).", ""]
     for st in stages:
         routines = ", ".join(e.split(":")[1] for e in st["entries"]) or ("no pyrec routine" if st.get("note")
                                                                            else "main.step")
@@ -1471,7 +1503,8 @@ def render_family(code: Code, tree: dict) -> list[str]:
     lines.append("```text")
     for r in tree["routines"]:
         path_text = _time(r["seconds"]) if r["on_path"] else (
-            " (the family's default class: its compiled static methods)" if r.get("oop")
+            (" (the family's default class: its compiled static methods)" if r["basis"] != "unassigned"
+             else " (a compiled function of the package's own code, in no family)") if r.get("package")
             else " (not reached in the 1 Msun run)")
         calls = f", {r['ncalls']:,} calls" if r["ncalls"] else ""
         lines.append(f"{_mark(r['status'])} {r['routine']}{path_text}{calls}")
@@ -1487,7 +1520,7 @@ def render_what_if(code: Code, w: dict) -> list[str]:
     lines = [f"## What if {fams} {'is' if len(w['plain']) == 1 else 'are'} plain Python", "",
              f"{len(w['fallback'])} of {len(code.kernels())} kernels would run as Python: "
              + (f"the family's static methods ({', '.join('`' + q + '`' for q in w['seeds'])}), "
-                if code.oop else "the family's own, ")
+                if code.package else "the family's own, ")
              + "and every kernel that calls one of them (a Numba kernel cannot call a plain function).", "",
              f"- The run's time (the Fortran's gprof self time, {s['total']:.2f} s sampled) in routines all of "
              f"whose kernels fall back: **{s['full']:.2f} s ({100 * sh['full']:.0f}%)**; in routines some of whose "
@@ -1507,9 +1540,9 @@ def render_what_if(code: Code, w: dict) -> list[str]:
             if code.family(q) not in w["plain"]:
                 lines.append(f"  - `{q}` <{code.family(q)}>")
     lines += ["", "### Kernels still compiled, but now entered from Python", "",
-              "Each call crosses from Python into Numba (Numba's dispatch and the arguments' unboxing: pyrec's "
-              "`tests/results.md` measured 0.2-9.5 us a crossing for the model iteration's kernels and about 2.3 us "
-              "for the EOS's 44 arguments). The last column is the owner routine's "
+              "Each call crosses from Python into Numba (Numba's dispatch and the arguments' unboxing: 0.2 to 9.5 us "
+              "a crossing for the model iteration's kernels, docs/speed.md, One compiled chain per model "
+              "iteration). The last column is the owner routine's "
               "calls in the Fortran run, from all its callers: an upper bound on the crossings, not a count.", "",
               "| Kernel | Family | Called by (now Python) | Owner's calls in the Fortran run |",
               "| --- | --- | --- | ---: |"]
@@ -1531,7 +1564,7 @@ def render_plain_summary(code: Code, rows: list[dict]) -> list[str]:
              "Python (those and every kernel that reaches them), the chains entered from plain Python that fall "
              "back, the kernels still compiled but then entered from Python, and the Fortran run's time in routines "
              "all of whose kernels fall back. `compiled_tree.py --plain FAMILY` gives one family's full what-if.", "",
-             f"| Family | {'Static methods replaced' if code.oop else 'Its kernels'} | Kernels in Python | "
+             f"| Family | {'Static methods replaced' if code.package else 'Its kernels'} | Kernels in Python | "
              f"Chains that fall back | Crossings | "
              "Fortran time in routines wholly in Python | pyrec's profile, routines affected |",
              "| --- | --- | ---: | --- | ---: | ---: | --- |"]
@@ -1600,18 +1633,20 @@ def _jsonable(obj):
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("--pyrec", type=Path, default=REPO, help="the repository, whose pyrec_oop holds the modules")
+    parser.add_argument("--pyrec", type=Path, default=REPO, help="the repository, whose pyrec holds the modules")
     parser.add_argument("--callgraph", type=Path, default=PROJECT / "yrec-map" / "callgraph.json",
                         help="YREC's call graph (the map site's)")
     parser.add_argument("--path-csv", type=Path, default=PROJECT / "build" / "solar" / "path.csv",
                         help="the routines the 1 Msun run reaches, with gprof's self time (a working file of the "
                         "run, not part of the repository)")
-    parser.add_argument("--profile", type=Path, default=REPO / "tests" / "results.md",
-                        help="the file holding pyrec's profile, or profile_run.py's --json output (.json)")
-    parser.add_argument("--profile-match", default="**After items 4–5**",
+    parser.add_argument("--profile", type=Path, default=None,
+                        help="the file holding pyrec's profile, or profile_run.py's --json output (.json); default: "
+                        "the repository's docs/speed.md (the warm run's profile, \"Where its ... s went\")")
+    parser.add_argument("--profile-match", default='',
                         help="the text that starts the profile's line ('' for the speed files' form)")
-    parser.add_argument("--oop", type=Path, default=None,
-                        help="the OOP package (pyrec_oop/): its families' static methods bound into the chains")
+    parser.add_argument("--package", type=Path, default=None,
+                        help="the package's folder (pyrec/): its default families' static methods, bound into the "
+                        "chains")
     parser.add_argument("--out", type=Path, default=Path("."))
     parser.add_argument("--plain", action="append", default=[], help="a family to make plain (repeatable)")
     args = parser.parse_args()
@@ -1622,15 +1657,15 @@ def main() -> None:
     # Step 1: Read the inputs.
     global LAYOUT
     LAYOUT = ModuleDir(args.pyrec)
-    if args.oop is not None:
-        args.oop = OopDir(args.oop)
-    code = Code(LAYOUT, json.loads(args.callgraph.read_text()), read_path(args.path_csv), args.oop)
-    profile = read_profile(args.profile, args.profile_match or None)
+    if args.package is not None:
+        args.package = PackageDir(args.package)
+    code = Code(LAYOUT, json.loads(args.callgraph.read_text()), read_path(args.path_csv), args.package)
+    profile = read_profile(args.profile or args.pyrec / "docs" / "speed.md", args.profile_match or None)
 
     # Step 2: The trees (with the what-if's fallback marked, if any).
     w = what_if(code, args.plain, profile) if args.plain else None
     fallback = set(w["fallback"]) if w else set()
-    stages = high_level(code, profile, fallback, stages_from_oop(args.oop) if code.oop else STAGES)
+    stages = high_level(code, profile, fallback, stages_from_package(args.package) if code.package else STAGES)
     per_family = plain_summary(code, profile) if not args.plain else []
     summary = family_summary(code, profile, fallback)
     families = [family_tree(code, fam, fallback) for fam in list(FAMILIES) + ["unassigned"]]
@@ -1643,10 +1678,10 @@ def main() -> None:
             f"run's path (`path.csv`), and pyrec's profile ({profile.get('source', 'none found')}, "
             f"{profile.get('total_s', 0):.1f} s inside Python). {len(code.kernels())} kernels, {n_top} of them "
             f"called from plain Python (top kernels)."
-            + (f" The OOP package ({_shown(args.oop)}) scanned beside it: the chains call the default families' static "
-               f"methods." if code.oop else ""), ""]
+            + (f" The package ({_shown(args.package)}) scanned beside it: the chains call the default families' static "
+               f"methods." if code.package else ""), ""]
     body = render_what_if(code, w) if w else []
-    if code.oop:
+    if code.package:
         body += ["## The families' bindings", "",
                  "The chains' globals (`families.py`, KERNELS) and the default family's static method each is bound "
                  "to in the generated chains:", ""]
@@ -1663,7 +1698,7 @@ def main() -> None:
     body += render_unassigned(code)
     stem = "tree" if not args.plain else "plain-" + "-".join(args.plain)
     args.out.mkdir(parents=True, exist_ok=True)
-    (args.out / f"{stem}.md").write_text("\n".join(head + body))
+    (args.out / f"{stem}.md").write_text(code.shown("\n".join(head + body)))
     data = {"inputs": {"pyrec": _shown(args.pyrec), "callgraph": _shown(args.callgraph),
                        "path_csv": _shown(args.path_csv), "profile": profile},
             "kernels": {q: {"line": code.funcs[q].line, "owner": code.funcs[q].owner, "family": code.family(q),

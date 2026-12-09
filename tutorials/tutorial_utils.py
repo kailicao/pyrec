@@ -6,8 +6,8 @@ history from YREC's `.track` file (`read_track`) and, where a plot needs it, the
 (`compare_outputs`), and draws the outlines' standard plots (`plot_hr`, `plot_vs_age`, `plot_xy`,
 `plot_central_abundances`, `plot_convection`, `plot_profile`), each returning its matplotlib figure.
 
-`run_case` is the only place that knows how a run starts: `pyrec_oop.run(config)` when the pyrec on the path has it,
-else (interim) `python -m pyrec_oop.control.main NML1 NML2` on the namelists the YAML was converted from; the Fortran
+`run_case` is the only place that knows how a run starts: `pyrec.run(config)` when the pyrec on the path has it,
+else (interim) `python -m pyrec NML1 NML2` on the namelists the YAML was converted from; the Fortran
 from the same namelists. The namelist route and the Fortran's run folder follow pyrec-map's `scripts/bugcheck_run.sh`
 (YREC_INPUT, YREC_START as a private tree of links, YREC_OUTPUT the run folder).
 
@@ -15,8 +15,8 @@ Environment (all optional; the defaults assume pyrec-map's layout, this reposito
     YREC            the YREC clone whose input/ and startmodels/ a run reads (default: ../../yrec, beside this
                     repository)
     PYREC_TABLES, NUMBA_CACHE_DIR    pyrec's tables and Numba's cache
-    TUTORIAL_PYREC  the folder holding the pyrec package to run (default: this repository); PYREC_PATH is read
-                    where TUTORIAL_PYREC is not set
+    TUTORIAL_PYREC  the folder holding the pyrec package to run (default: the installed package's, else this
+                    repository); PYREC_PATH is read where TUTORIAL_PYREC is not set
     BUGCHECK_RUN    pyrec-map's scripts/bugcheck_run.sh, for the Fortran's run (default: ../../scripts/, beside)
     BUILD           a folder of earlier runs that find_output also searches (its tutorial-runs/, bench/, ...)
     YREC_EXE        the Fortran executable (default: $BUILD/release/yrec)
@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import filecmp
 import importlib
+import importlib.util
 import os
 import re
 import subprocess
@@ -53,11 +54,11 @@ OUTPUT_ROOTS = [HERE / 'runs', SCRATCH / 'tutorial-runs', SCRATCH / 'bench', SCR
 # Files in a run folder that are not YREC's output (the run's own records), left out of comparisons.
 NOT_OUTPUT = re.compile(r'^(start|stdout\.txt|status\.txt|probe\.log|screen\.txt|npz_to_text\.log|history\.npz|'
                         r'state\.npz|pyrec_.*)$')
-# The screen: the Fortran's (bugcheck_run.sh's stdout.txt) and pyrec_oop.run's (screen.txt), compared as one entry.
+# The screen: the Fortran's (bugcheck_run.sh's stdout.txt) and pyrec.run's (screen.txt), compared as one entry.
 SCREENS = ('stdout.txt', 'screen.txt')
 # Files that hold the run folder's path, so may differ between two runs in that alone.
 PATH_FILES = ('.short', 'screen.txt', 'stdout.txt')
-# The private tree of starting models inside a run folder: bugcheck_run.sh's 'start', pyrec_oop.run's
+# The private tree of starting models inside a run folder: bugcheck_run.sh's 'start', pyrec.run's
 # 'pyrec_start_tree' (the starting model's path is echoed in .short), taken as one.
 START_TREE = re.compile(r'<RUN>/(?:start|pyrec_start_tree)/')
 
@@ -112,7 +113,7 @@ def key_settings(config: dict, names: list[str]) -> dict:
     run's kind cards. Names the configuration does not hold are left out."""
     _on_path(_pyrec_path())
     try:
-        from pyrec_oop.config import YREC_TO_SETTING
+        from pyrec.config import YREC_TO_SETTING
     except ImportError:
         YREC_TO_SETTING = {}
     n = _kind_cards(config)
@@ -184,8 +185,8 @@ class RunResult:
     files: dict = field(default_factory=dict)
     exit_code: int = 0
     seconds: float = 0.0
-    route: str = ''          # 'pyrec_oop.run', 'pyrec_oop.control.main (namelists)', or 'fortran (namelists)'
-    model: object = None     # pyrec_oop.run's Model (its history), when that route ran
+    route: str = ''          # 'pyrec.run', 'python -m pyrec (namelists)', or 'fortran (namelists)'
+    model: object = None     # pyrec.run's Model (its history), when that route ran
 
     def __repr__(self) -> str:
         return (f'RunResult({self.engine} via {self.route}: exit {self.exit_code}, {self.seconds:.1f} s, '
@@ -193,9 +194,14 @@ class RunResult:
 
 
 def _pyrec_path() -> Path:
+    """The folder holding the pyrec to run: $TUTORIAL_PYREC or $PYREC_PATH, else the installed package's, else
+    this repository."""
     for var in ('TUTORIAL_PYREC', 'PYREC_PATH'):
         if os.environ.get(var):
             return Path(os.environ[var])
+    spec = importlib.util.find_spec('pyrec')
+    if spec is not None and spec.origin:
+        return Path(spec.origin).resolve().parents[1]
     return REPO
 
 
@@ -205,10 +211,10 @@ def _on_path(path: Path) -> None:
 
 
 def _pyrec_run():
-    """pyrec_oop.run from the pyrec at `_pyrec_path()`, or None where that pyrec has no run (import guarded)."""
+    """pyrec.run from the pyrec at `_pyrec_path()`, or None where that pyrec has no run (import guarded)."""
     _on_path(_pyrec_path())
     try:
-        pyrec = importlib.import_module('pyrec_oop')
+        pyrec = importlib.import_module('pyrec')
     except ImportError:
         return None
     return getattr(pyrec, 'run', None)
@@ -233,12 +239,11 @@ def _bugcheck_run(exe: str | Path, nml1: Path, nml2: Path, out_dir: Path) -> tup
 
 
 def _pyrec_main_exe(out_dir: Path) -> Path:
-    """A one-line executable that runs `python -m pyrec_oop.control.main NML1 NML2` with this Python and the chosen
-    pyrec."""
+    """A one-line executable that runs `python -m pyrec NML1 NML2` with this Python and the chosen pyrec."""
     exe = out_dir.parent / f'.{out_dir.name}-pyrec-main.sh'
     exe.write_text('#!/bin/bash\n'
                    f'export PYTHONPATH={_pyrec_path()}${{PYTHONPATH:+:$PYTHONPATH}}\n'
-                   f'exec {sys.executable} -m pyrec_oop.control.main "$@"\n')
+                   f'exec {sys.executable} -m pyrec "$@"\n')
     exe.chmod(0o755)
     return exe
 
@@ -256,12 +261,12 @@ def run_case(yaml_path: str | Path, out_dir: str | Path, engine: str = 'pyrec', 
     namelists : the case's .nml1 and .nml2 (default: those the YAML's header names, in `yrec_root()`); read
         only by the namelist routes (the Fortran, and pyrec where it has no `run` yet).
     fortran_exe : the Fortran executable (default $YREC_EXE, else $BUILD/release/yrec).
-    use_namelists : run pyrec from the namelists even where pyrec_oop.run exists (a check of the two routes).
+    use_namelists : run pyrec from the namelists even where pyrec.run exists (a check of the two routes).
 
     Returns
     -------
     RunResult : the folder, the output files, the exit code and time, the route taken, and, from
-        pyrec_oop.run, its Model (whose `history` holds the run's tracks).
+        pyrec.run, its Model (whose `history` holds the run's tracks).
 
     """
     yaml_path = Path(yaml_path).resolve()
@@ -286,7 +291,7 @@ def run_case(yaml_path: str | Path, out_dir: str | Path, engine: str = 'pyrec', 
     if run is not None:
         y = yrec_root()
         t0 = time.time()
-        # A later run in this process starts a child Python (pyrec_oop.run's process='auto'); it finds this pyrec
+        # A later run in this process starts a child Python (pyrec.run's process='auto'); it finds this pyrec
         # through PYTHONPATH.
         os.environ['PYTHONPATH'] = os.pathsep.join(
             [str(_pyrec_path())] + [p for p in os.environ.get('PYTHONPATH', '').split(os.pathsep)
@@ -297,11 +302,11 @@ def run_case(yaml_path: str | Path, out_dir: str | Path, engine: str = 'pyrec', 
         (out_dir / 'status.txt').write_text(f'exit 0 seconds {seconds:.1f}\n')
         if model is not None and getattr(model, 'files', None):
             files = {k: Path(v) for k, v in model.files.items()}
-        return RunResult('pyrec', out_dir, files, 0, seconds, 'pyrec_oop.run', model)
+        return RunResult('pyrec', out_dir, files, 0, seconds, 'pyrec.run', model)
     # Interim: pyrec without run(config); the namelists the YAML came from.
     nml1, nml2 = (nml1, nml2) if nml1 else namelists_of(yaml_path)
     code, seconds = _bugcheck_run(_pyrec_main_exe(out_dir), nml1, nml2, out_dir)
-    return RunResult('pyrec', out_dir, files, code, seconds, 'pyrec_oop.control.main (namelists)')
+    return RunResult('pyrec', out_dir, files, code, seconds, 'python -m pyrec (namelists)')
 
 
 def find_output(case: str, suffix: str = ".track", roots: list | None = None) -> Path | None:
@@ -408,7 +413,7 @@ def read_track(path: str | Path) -> Track:
     return Track(columns, meta)
 
 
-# pyrec_oop.run's history columns under the .track file's names.
+# pyrec.run's history columns under the .track file's names.
 HISTORY_TO_TRACK = {
     'model_number': 'Step', 'n_shells': 'Shls', 'age': 'Age_gyr', 'mass': 'Mass_msun',
     'log_luminosity': 'LogL_lsun', 'log_teff': 'log_Teff', 'log_radius': 'LogR_rsun',
@@ -419,7 +424,7 @@ HISTORY_TO_TRACK = {
 
 
 def history_track(model, track_path: str | Path | None) -> Track:
-    """The run's tracks for the plots: each column from pyrec_oop.run's history (`model.history`) where it has
+    """The run's tracks for the plots: each column from pyrec.run's history (`model.history`) where it has
     the column, the .track file's otherwise, under the .track's names. The two are matched by model number
     (the history's `model_number`, the track's `Step`); where they do not match, or there is no Model (the
     Fortran, a dry run), the .track alone. `meta['from_history']` lists the columns taken from the history."""

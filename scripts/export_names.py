@@ -1,6 +1,6 @@
-"""The OOP version's names, descriptive name to YREC's, exported for the design pages.
+"""pyrec's names, descriptive name to YREC's, exported for the design pages.
 
-Reads State's field metadata (`pyrec_oop.state`, imported: it needs NumPy only) and every family module's `NAMES`
+Reads State's field metadata (`pyrec.state`, imported: it needs NumPy only) and every family module's `NAMES`
 table (parsed with `ast`, not imported, so that no pyrec module or Numba is loaded), and writes:
 
 - `names-state.md`: State's fields, one row each (the table for `state.md`);
@@ -9,7 +9,7 @@ table (parsed with `ast`, not imported, so that no pyrec module or Numba is load
 
 YREC's names are written in lower case, as the translated routines write them; words in a note (SAVE) stay.
 
-  python scripts/export_names.py --out OUT          # from the repository (--oop: another pyrec_oop/)
+  python scripts/export_names.py --out OUT          # from the repository (--package: another pyrec/)
 
 Functions
 ---------
@@ -26,7 +26,7 @@ import re
 import sys
 from pathlib import Path
 
-from module_paths import OopDir  # a family's module, pyrec_oop/<family>/default.py
+from module_paths import PackageDir  # a family's module, pyrec/physics/<family>.py
 
 # The family modules, in the design pages' order, with their family and default class (if any).
 MODULES = [
@@ -38,7 +38,7 @@ MODULES = [
     ("shear", "rotation", ""),
 ]
 KEEP_WORDS = {"SAVE"}  # Words in a note, not YREC names.
-NO_EXTRA_ELEMENT = {"saha_guess", "network_saved"}  # Arrays without pyrec's unused index 0 (eqsaha.sv, engeb._ssv).
+NO_EXTRA_ELEMENT = {"saha_guess", "network_saved"}  # Arrays without the unused index 0 (eqsaha.sv, engeb._ssv).
 
 
 def lower_names(text: str) -> str:
@@ -56,10 +56,10 @@ def family_names(path: Path) -> dict:
     return {}
 
 
-def state_rows(oop: Path) -> list[dict]:
-    """State's fields (pyrec_oop.state.name_table), with the module array's name where it is not YREC's."""
-    sys.path.insert(0, str(oop.parent))
-    from pyrec_oop.state import State, name_table
+def state_rows(package: Path) -> list[dict]:
+    """State's fields (pyrec.state.name_table), with the module array's name where it is not YREC's."""
+    sys.path.insert(0, str(package.parent))
+    from pyrec.state import State, name_table
     rows = name_table()
     metas = dict(State.fields())
     for r in rows:
@@ -75,13 +75,13 @@ def _cell(text: str) -> str:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("--oop", type=Path, default=Path(__file__).resolve().parents[1] / "pyrec_oop",
-                        help="the OOP package (pyrec_oop/; default: the repository's)")
+    parser.add_argument("--package", type=Path, default=Path(__file__).resolve().parents[1] / "pyrec",
+                        help="the package (pyrec/; default: the repository's)")
     parser.add_argument("--out", type=Path, default=Path("."))
     args = parser.parse_args()
 
     # Step 1: State's fields.
-    rows = state_rows(args.oop.resolve())
+    rows = state_rows(args.package.resolve())
     lines = ["| Descriptive name | YREC name | Meaning | Units | Shape | Role | Not yet checked |",
              "| --- | --- | --- | --- | --- | --- | --- |"]
     for r in rows:
@@ -93,9 +93,11 @@ def main() -> None:
     # Step 2: Each family module's table.
     families, out = {}, []
     for stem, family, cls in MODULES:
-        names = family_names(OopDir(args.oop) / f"{stem}.py")
+        path = PackageDir(args.package) / f"{stem}.py"
+        names = family_names(path)
         families[stem] = {"family": family, "class": cls, "names": names}
-        title = f"`{cls}` (`pyrec_oop/{stem}.py`)" if cls else f"`pyrec_oop/{stem}.py`"
+        where = f"pyrec/{path.resolve().relative_to(args.package.resolve()).as_posix()}"  # pyrec/physics/eos.py
+        title = f"`{cls}` (`{where}`)" if cls else f"`{where}`"
         out += [f"## {title}", "", "| Descriptive name | YREC name |", "| --- | --- |"]
         for name, yrec in names.items():
             out.append(f"| `{name}` | {_cell(lower_names(yrec))} |")

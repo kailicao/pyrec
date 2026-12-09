@@ -1,7 +1,7 @@
 # Test_m0p8feh+0p0GS98_rotp8p0d0p1mag1e4nowind_TAMS
 # yrec/testsuite/Test_m0p8feh+0p0GS98_rotp8p0d0p1mag1e4nowind_TAMS.nml1
 # yrec/testsuite/Test_m0p8feh+0p0GS98_rotp8p0d0p1mag1e4nowind_TAMS.nml2
-# Converted from YREC's namelists Test_m0p8feh+0p0GS98_rotp8p0d0p1mag1e4nowind_TAMS.nml1 and Test_m0p8feh+0p0GS98_rotp8p0d0p1mag1e4nowind_TAMS.nml2 by pyrec_oop.config.namelists_to_yaml:
+# Converted from YREC's namelists Test_m0p8feh+0p0GS98_rotp8p0d0p1mag1e4nowind_TAMS.nml1 and Test_m0p8feh+0p0GS98_rotp8p0d0p1mag1e4nowind_TAMS.nml2 by pyrec.config.namelists_to_yaml:
 # only the members they change from the defaults; 'unmapped' holds YREC's names the schema does not cover yet.
 run:
   kind: [3, 1]

@@ -3,8 +3,8 @@
 # together, so that both see the same load on a shared machine: the ratio means more than the seconds. Run it after
 # survey.sh, so that Numba's cache is warm, and with nothing else running. Half as many pairs at once as BENCH_JOBS
 # (or BENCH_PAIRS); the cases of BENCH_CASES (default the test suite), all or those named, the longest first where a
-# reference run gives the time. For the setting that times only the computation, set PYREC_IO=npy (pyrec's README,
-# The NPY path). Results: $BENCH_OUT/timing/times.tsv (case, Fortran s, pyrec s, ratio, files same, files not, exit
+# reference run gives the time. For the setting that times only the computation, set PYREC_IO=npy
+# (docs/conventions.md, The NPY path). Results: $BENCH_OUT/timing/times.tsv (case, Fortran s, pyrec s, ratio, files same, files not, exit
 # codes) and <case>.txt. Resumable: a case with a line there is skipped.
 . "$(dirname "$0")/lib.sh"
 D=${BENCH_CASES:-$YREC/testsuite}; D=$(cd "$D" && pwd) || exit 2; T=$BENCH_OUT/timing; W=$BENCH_OUT/runs/timing

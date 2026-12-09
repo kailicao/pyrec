@@ -1,13 +1,13 @@
-"""The small kernels of the rotation's and the mixing's loops (Dec 3, 2026) against their plain Python bodies, bit
-for bit, on random profiles: each pair is the same source, compiled and not (accel.py)."""
+"""The small kernels of the rotation's and the mixing's loops against their plain Python bodies, bit for bit, on
+random profiles: each pair is the same source, compiled and not (accel.py)."""
 import numpy as np
 import pytest
 
-from pyrec_oop import accel
-from pyrec_oop.rotation import checkj, eq2mod, getw, mixgrid, rotmix, seculr
-from pyrec_oop.rezoner import hpoint
-from pyrec_oop.convection import mix
-from pyrec_oop import composition, shear
+from pyrec.support import accel
+from pyrec._translated.rotation import checkj, eq2mod, getw, mixgrid, rotmix, seculr
+from pyrec._translated.rezoner import hpoint
+from pyrec._translated.convection import mix
+from pyrec.physics import composition, shear
 
 pytestmark = pytest.mark.skipif(not accel.HAVE_NUMBA, reason="Numba is not installed")
 
@@ -91,7 +91,7 @@ def test_small_kernels(seed):
         pick(k, mixgrid._scale, mixgrid._scale_nb)(M, e, yval * 1.0e3, cln)
         out[0][:] = e
     _same(scale, lambda: out[:1])
-    # pyrec_oop: the mean molecular weight and the shear-stability limit.
+    # pyrec.physics: the mean molecular weight and the shear-stability limit.
     h = rng.uniform(0.0, 0.5, (16, M + 1))
     _same(lambda k: pick(k, composition._mu_loop, composition._mu_loop_nb)(h, M, 0.7, 0.28, 0.02, 3.0e-5, 0.6, out[0],
                                                                           composition.ATOMIC_WEIGHT), lambda: out[:1])

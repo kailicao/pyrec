@@ -1,16 +1,16 @@
 """Static pre-check of a YREC Fortran file and its pyrec translation, before the file's first test replay.
 
 It lists, for each Fortran file, the constructs where a translation has differed from gfortran's results in the last
-bit, or in its logic, in the groups tested so far (tests/results.md, Nov 14–15, 2026: groups 1–3 and eqstat2's
-chain), with the Fortran line and, where the translation's block comments ("Fortran lines 210–212") locate it, the
-pyrec line:
+bit, or in its logic, in the files tested first (docs/checks/: the opacities, the envelope, the structure, and
+eqstat2's chain), with the Fortran line and, where the translation's block comments ("Fortran lines 210–212") locate
+it, the pyrec line:
 
   power      Fortran X**n with an integer exponent (gfortran multiplies: x**3 = (x*x)*x; a variable n calls
              libgcc's __powidf2), or X**2.0D0 (compiled as x*x); in the pyrec module, ** with an integer literal
              exponent (Python's ** calls the C library's pow, which can differ in the last bit).
   libmvec    loops (and basic blocks) gfortran -O3 vectorizes that hold EXP, LOG, LOG10, a real **, or another
              function glibc's libmvec provides: each call of a _ZGV symbol in the object, by its source line (from
-             -g), the loop it is in, and whether pyrec uses pyrec_oop/utilities/libmvec.py there.
+             -g), the loop it is in, and whether pyrec uses pyrec/support/libmvec.py there.
   logic      .EQV. or .NEQV. in a statement with .OR. or .AND. (Fortran gives .EQV. and .NEQV. the lowest
              precedence).
   single     a real literal without a D exponent (single precision) whose value is not exact in single
@@ -24,8 +24,8 @@ pyrec line:
   numpy      in the pyrec module: NumPy reductions and transcendental ufuncs (np.sum, np.dot, np.exp, ...), whose
              order of operations or implementation may differ from the Fortran's loop.
   globals    in the pyrec module: Numba kernels that read run-time module-level names (module variables, SAVE'd
-             locals, constants rebound at run time), which Numba freezes when it compiles (Nov 15, 2026; see the
-             section "Kernels that read run-time globals" below). --globals runs this check alone, over pyrec.
+             locals, constants rebound at run time), which Numba freezes when it compiles (see the section
+             "Kernels that read run-time globals" below). --globals runs this check alone, over pyrec.
 
 --report (text) and --json FILE (machine use: the test and kernel-interface generators read it) give, instead of the
 findings, a static report of each file and each routine in it, derived from the source and followed through the call
@@ -41,7 +41,7 @@ setting it). The schema (version "precheck-report/1"):
 
   {"schema": "precheck-report/1", "fortran_src": "yrec/src",
    "files": {"<stem>": {
-     "fortran": "yrec/src/<stem>.f", "pyrec": "pyrec/pyrec_oop/<folder>/<stem>.py" | null,
+     "fortran": "yrec/src/<stem>.f", "pyrec": "pyrec/pyrec/_translated/<folder>/<stem>.py" | null,
      "group": "<queue group>" | null,
      "module_variables": {"<MODULE>.<NAME>": VAR, ...},            (a module file only)
      "routines": {"<NAME>": {
@@ -117,8 +117,8 @@ from pathlib import Path
 from module_paths import ModuleDir
 
 ROOT = Path(__file__).resolve().parents[2]  # the project folder: yrec/, pyrec/, build/
-SRC = ROOT / "yrec" / "src"
-PYREC = ModuleDir(ROOT / "pyrec")  # the modules of YREC's files, in pyrec_oop's folders (module_paths.py)
+SRC = Path(os.environ.get("YREC", ROOT / "yrec")) / "src"
+PYREC = ModuleDir(ROOT / "pyrec")  # the modules of YREC's files, in pyrec's folders (module_paths.py)
 QUEUE = ROOT / "build" / "solar" / "queue.csv"  # the groups: a working file of the runs, not in the repository
 FFLAGS = ["-ffixed-line-length-132", "-cpp", "-DGIT_HASH='precheck'", "-O3"]  # the Makefile's, less -Wall
 
@@ -872,16 +872,16 @@ def check_numpy(py) -> list:
 
 
 # ---------------------------------------------------------------------------------------------------------------
-# Kernels that read run-time globals (Nov 15, 2026, step 7 of the plan to the milestone)
+# Kernels that read run-time globals
 #
 # Numba reads a module-level name as a constant frozen when a kernel is compiled (and the disk cache keeps that
 # value), so run-time settings must reach kernels as arguments; only fixed UPPERCASE constants may be module-level
-# (the project's rule, Nov 15, 2026). The check reads each pyrec module's syntax tree (nothing is imported or
-# compiled): a kernel is a function decorated with an njit (accel.njit, numba.njit) or passed to one at module level
-# (`_x_nb = accel.njit(x)`); every name it reads that is not its own (an argument, a local, a nested function's) is
-# looked up among the module's top-level bindings, and every attribute it reads of a pyrec module among that
-# module's. Allowed: functions, classes, modules, other kernels, builtins, names imported from outside pyrec, and
-# constants (a name whose first letter, after leading underscores, is upper case) that nothing rebinds at run time.
+# (the project's rule). The check reads each pyrec module's syntax tree (nothing is imported or compiled): a kernel
+# is a function decorated with an njit (accel.njit, numba.njit) or passed to one at module level (`_x_nb =
+# accel.njit(x)`); every name it reads that is not its own (an argument, a local, a nested function's) is looked up
+# among the module's top-level bindings, and every attribute it reads of a pyrec module among that module's. Allowed:
+# functions, classes, modules, other kernels, builtins, names imported from outside pyrec, and constants (a name
+# whose first letter, after leading underscores, is upper case) that nothing rebinds at run time.
 # Flagged: a lower-case module variable (pyrec's translation of a Fortran module variable or SAVE'd local), an
 # upper-case name some code rebinds (`accel.USE_NUMBA = ...` in a test, or `global NAME` in a function), and a
 # kernel defined inside a function (its free names may be the enclosing function's locals, frozen per compile).
@@ -944,7 +944,7 @@ def module_bindings(stem: str) -> dict:
             bind(st.name, "class")
         elif isinstance(st, ast.Import):
             for al in st.names:
-                top = PYREC.old_module(al.name).split(".")  # the names before the move into pyrec_oop's folders
+                top = PYREC.old_module(al.name).split(".")  # the names as the scripts give them (module_paths)
                 pyrec = top[0] == "pyrec" and len(top) > 1 and _pyrec_module(top[1])
                 bind(al.asname or top[0], "module", top[1] if pyrec and al.asname else None)
         elif isinstance(st, ast.ImportFrom):
@@ -1656,9 +1656,9 @@ def _kernels() -> dict:
 
 
 def pyrec_globals(stem: str, name: str) -> list:
-    """The names pyrec's function for routine `name` (in pyrec_oop/<folder>/<stem>.py) declares global, upper case: the
-    SAVE'd locals the translation keeps at module level, which a kernel behind the function takes and writes back
-    whether or not the Fortran reads them before setting them (engeb's F4 and T9M1)."""
+    """The names pyrec's function for routine `name` (in pyrec/_translated/<folder>/<stem>.py) declares global, upper
+    case: the SAVE'd locals the translation keeps at module level, which a kernel behind the function takes and writes
+    back whether or not the Fortran reads them before setting them (engeb's F4 and T9M1)."""
     path = PYREC / f"{stem}.py"
     if not path.exists():
         return []
@@ -2106,7 +2106,7 @@ def power_chain(base: str, n: int) -> str:
         if k == 1:
             return base
         t = POWI_TABLE[k]
-        hi, lo = max(k - t, t), min(k - t, t)  # the larger power first (README: (x*x)*x); the product commutes
+        hi, lo = max(k - t, t), min(k - t, t)  # the larger power first (docs/conventions.md: (x*x)*x); products commute
         a, b = build(hi), build(lo)
         return f"{a if hi == 1 else f'({a})'} * {b if lo == 1 else f'({b})'}"
     chain = build(abs(n))
@@ -2316,7 +2316,7 @@ def fix_libmvec(py: PyMod, text: str, units: list, path: Path, work: Path) -> tu
             continue
         funcs = {re.sub(r"^_ZGV\w+?_", "", k) for k in vector}
         if funcs - {"exp", "log", "log10", "pow"}:
-            left.append(Left("libmvec", "-", ln, f"{', '.join(sorted(funcs))}: not in pyrec_oop/utilities/libmvec.py"))
+            left.append(Left("libmvec", "-", ln, f"{', '.join(sorted(funcs))}: not in pyrec/support/libmvec.py"))
             continue
         cand = [lp for lp in loops if lp[1].line <= ln <= lp[2].line]
         if not cand:
@@ -2492,7 +2492,7 @@ def fix_file(stem: str, work: Path, compile_: bool = True) -> tuple:
         all_edits += kept
         all_left += left
     if any(e.kind == "libmvec" for e in all_edits):
-        text = _ensure_import(text, "from pyrec_oop.utilities import libmvec", "from pyrec_oop.")
+        text = _ensure_import(text, "from pyrec._translated.utilities import libmvec", "from pyrec.")
     if any(e.kind == "single" for e in all_edits):
         text = _ensure_import(text, "import numpy as np", "import ")
     if any(e.kind in ("power", "libmvec") for e in all_edits) and not re.search(r"^import math$", text, re.M) \

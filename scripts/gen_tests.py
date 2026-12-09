@@ -5,7 +5,7 @@ Fortran file stems, from precheck.py's report (schema "precheck-report/1": each 
 arguments, module variables with their shapes, state kept between calls, I/O, Numba verdict, and kernels), this
 prints:
 
-  1. The recording commands for scripts/record_calls.py (tests/results.md, "How a file is tested"), one target a
+  1. The recording commands for scripts/record_calls.py (docs/checks/replays.md, How a file is tested), one target a
      routine, callees first:
        +*        where the routine's callees use modules it does not (modules_via_callees not empty);
        ~VAR,...  the large tables among the module variables it reads, by shape: at least --table-size elements and
@@ -492,7 +492,7 @@ sys.path.insert(0, os.path.join(PYREC, "tests"))
 
 import record_calls as rc  # noqa: E402
 from conftest import PLAIN, quick_subset  # noqa: E402
-from pyrec_oop import accel  # noqa: E402
+from pyrec import accel  # noqa: E402
 
 rc.REC = GROUP                                        # replay()'s sandbox: build/record/{a.set}/replay
 
@@ -519,7 +519,7 @@ LEAN = {_wrap_items("(" + ", ".join(f'"{k.lower()}"' for k in lean) + ("," if le
 SEQUENCE = {_set_literal(seq, indent=W)}
 # pyrec's files whose SAVE'd locals (module-level names) a dump cannot hold, restored before each pyrec sequence.
 SAVED = {_list_literal(saved_files, indent=W)}
-# Calls in the whole solar run (gcov; tests/results.md, Nov 14, 2026, The path), for the benchmarks' projection.
+# Calls in the whole solar run (gcov's counts), for the benchmarks' projection.
 RUN_CALLS = {_wrap_items(repr(calls), 116, W)}
 
 

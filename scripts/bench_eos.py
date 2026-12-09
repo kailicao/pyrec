@@ -26,12 +26,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "tests"))
 
 import test_eos06 as T  # noqa: E402
-from pyrec_oop.eos import aeos06_mod, eos06misc_mod  # noqa: E402
-from pyrec_oop.eos import esac06 as esac06_mod  # noqa: E402
-from pyrec_oop.eos.eqbound06 import _eqbound06_nb  # noqa: E402
-from pyrec_oop.eos.eqstat2 import _eqstat2_k  # noqa: E402
-from pyrec_oop.eos.esac06 import _esac06_nb, _esac06_s  # noqa: E402
-from pyrec_oop.eos.oeqos06 import _oeqos06_s  # noqa: E402
+from pyrec._translated.eos import aeos06_mod, eos06misc_mod  # noqa: E402
+from pyrec._translated.eos import esac06 as esac06_mod  # noqa: E402
+from pyrec._translated.eos.eqbound06 import _eqbound06_nb  # noqa: E402
+from pyrec._translated.eos.eqstat2 import _eqstat2_k  # noqa: E402
+from pyrec._translated.eos.esac06 import _esac06_nb, _esac06_s  # noqa: E402
+from pyrec._translated.eos.oeqos06 import _oeqos06_s  # noqa: E402
 
 LABELS = {1: "esac06 (10 models)", 2: "oeqos06 (10 models)", 3: "oeqos06 + eqbound06 (model 150)",
           4: "eqstat2 kernel (model 23, in order)"}
@@ -186,12 +186,12 @@ BENCH_EQ2_F = """\
 
 
 def eqstat2_fortran(a: np.ndarray, nrep: int) -> tuple[float, float]:
-    """Seconds a call of the Fortran EQSTAT2 on the rows a, with pyrec's module state (set by eqstat2_inputs), and
-    the driver's checksum."""
+    """Seconds a call of the Fortran EQSTAT2 on the rows a, with the translated modules' state (set by eqstat2_inputs),
+    and the driver's checksum."""
     import subprocess
-    from pyrec_oop.eos import ccr_mod, debhu_mod, scveos_mod
-    from pyrec_oop.convection import comp_mod
-    from pyrec_oop.io import constants_mod, nmlpar_mod
+    from pyrec._translated.eos import ccr_mod, debhu_mod, scveos_mod
+    from pyrec._translated.convection import comp_mod
+    from pyrec._translated.io import constants_mod, nmlpar_mod
     w = os.path.join(T.BUILD, "bench")
     exe = os.path.join(w, "bencheq2")
     if not os.path.isfile(exe):
@@ -233,10 +233,10 @@ def eqstat2_inputs() -> tuple:
 
 def eqstat2_time(a: np.ndarray, nrep: int) -> tuple[float, float]:
     """Seconds a call of eqstat2's kernel loop, and its checksum."""
-    from pyrec_oop.convection import comp_mod
-    from pyrec_oop.io import constants_mod, nmlpar_mod
-    from pyrec_oop.eos import debhu_mod, eqsaha
-    from pyrec_oop.eos import eqstat2 as eq2
+    from pyrec._translated.convection import comp_mod
+    from pyrec._translated.io import constants_mod, nmlpar_mod
+    from pyrec._translated.eos import debhu_mod, eqsaha
+    from pyrec._translated.eos import eqstat2 as eq2
     c, nml, cmp, dh = constants_mod, nmlpar_mod, comp_mod, debhu_mod
     sc = np.array([c.cln, c.ca3, c.cgas, c.cmkh, c.clni, nml.tscut, nml.etadh0, nml.etadh1, cmp.xenv, cmp.zenv,
                    cmp.amuenv, dh.cdh, dh.xxdh, dh.yydh, dh.zzdh], dtype=float)
@@ -252,7 +252,7 @@ def numba_time(kind: int, rows: list, nrep: int, direct: bool = False) -> tuple[
     a = np.zeros((len(rows), 8))
     for i, r in enumerate(rows):
         a[i, :len(r)] = r
-    s = esac06_mod.eos_tuple()  # the named tuple, as pyrec's callers pass it (Nov 17, 2026)
+    s = esac06_mod.eos_tuple()  # the named tuple, as the translated callers pass it
     t0 = time.perf_counter()
     if kind == 1 and direct:
         chk = _loop_esac06_direct(a, nrep, *esac06_mod.eos_arrays())

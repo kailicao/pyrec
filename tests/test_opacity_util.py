@@ -1,13 +1,13 @@
-"""Unit tests of the opacities' utility functions (group 1) against the Fortran lines they translate.
+"""Unit tests of the opacities' utility functions against the Fortran lines they translate.
 
-Each routine's small utility functions (its own copies, named with the routine as prefix) are
-tested here, as tests/test_evolution_util.py tests group 4's: the Fortran lines a utility translates are copied from
-yrec/src at test time, by line range, into a subroutine with the routine's own declarations (its header, from its
-first USE or IMPLICIT line to its SAVE), with the routine's locals that the lines read or set made its arguments; a
-small main program reads the inputs (arguments and module variables) and writes the outputs as bit patterns (Z16).
-Both are compiled with gfortran's release flags (-O3), in separate files. The plain Python utility and its Numba
-kernel (`_<name>_nb`) are compared with the Fortran to the last bit on random inputs and on each branch's edges.
-The routine-level replays (every recorded call, against the Fortran) are in tests/test_opacity.py.
+Each routine's small utility functions (its own copies, named with the routine as prefix) are tested here, as
+tests/test_evolution_util.py tests the evolution's: the Fortran lines a utility translates are copied from yrec/src at
+test time, by line range, into a subroutine with the routine's own declarations (its header, from its first USE or
+IMPLICIT line to its SAVE), with the routine's locals that the lines read or set made its arguments; a small main
+program reads the inputs (arguments and module variables) and writes the outputs as bit patterns (Z16). Both are
+compiled with gfortran's release flags (-O3), in separate files. The plain Python utility and its Numba kernel
+(`_<name>_nb`) are compared with the Fortran to the last bit on random inputs and on each branch's edges. The
+routine-level replays (every recorded call, against the Fortran) are in tests/test_opacity.py.
 
     python -m pytest tests/test_opacity_util.py      # gfortran on the path
 
@@ -41,18 +41,18 @@ import pytest
 HERE = os.path.dirname(os.path.abspath(__file__))
 PYREC = os.path.dirname(HERE)
 PROJ = os.path.dirname(PYREC)
-YREC_SRC = os.path.join(PROJ, "yrec", "src")
+YREC_SRC = os.path.join(os.environ.get("YREC", os.path.join(PROJ, "yrec")), "src")
 BUILD = os.environ.get("BUILD", os.path.join(PROJ, "build"))
 UNIT = os.path.join(BUILD, "test-cwd-g1", "unit")  # Compiled snippets, keyed by their source's hash.
 sys.path.insert(0, PYREC)
 
-from pyrec_oop.opacity import condopacpint as condopacpint_m  # noqa: E402
-from pyrec_oop.opacity import galot06_mod  # noqa: E402
-from pyrec_oop.opacity import getalex06 as getalex06_m  # noqa: E402
-from pyrec_oop.opacity import getopac as getopac_m  # noqa: E402
-from pyrec_oop.opacity import getopal95 as getopal95_m  # noqa: E402
-from pyrec_oop.opacity import op952d as op952d_m  # noqa: E402
-from pyrec_oop.opacity import op953d as op953d_m  # noqa: E402
+from pyrec._translated.opacity import condopacpint as condopacpint_m  # noqa: E402
+from pyrec._translated.opacity import galot06_mod  # noqa: E402
+from pyrec._translated.opacity import getalex06 as getalex06_m  # noqa: E402
+from pyrec._translated.opacity import getopac as getopac_m  # noqa: E402
+from pyrec._translated.opacity import getopal95 as getopal95_m  # noqa: E402
+from pyrec._translated.opacity import op952d as op952d_m  # noqa: E402
+from pyrec._translated.opacity import op953d as op953d_m  # noqa: E402
 
 FFLAGS = ["-ffixed-line-length-132", "-O3", "-w"]  # yrec/src/Makefile's release flags (warnings off).
 MODULES = ["dimensions_mod", "constants_mod", "nmlpar_mod", "iounits_mod", "comp_mod", "newopac_mod",
@@ -355,11 +355,11 @@ def test_getalex06_stencil() -> None:
 
 @needs_gfortran
 def test_getopal95_stencil() -> None:
-    """getopal95_stencil against getopal95.f lines 113–131 (log T, JT) and 143–161 (log R, JD(1)), on the OPAL95
+    """getopal95_stencil against getopal95.f lines 113–131 (log T, JT) and 154–172 (log R, JD(1)), on the OPAL95
     grids, with starts from 1 to n-3."""
     rng = np.random.default_rng(RNG_SEED + 7)
     for var, ivar, lines, grid, n, gname in (("TL", "JT", (113, 131), OPAL_TGR, getopal95_m.NUMT, "TGR"),
-                                             ("RHO_T63L", "JD(1)", (143, 161), OPAL_R0GR, getopal95_m.NUMD,
+                                             ("RHO_T63L", "JD(1)", (154, 172), OPAL_R0GR, getopal95_m.NUMD,
                                               "R0GR")):
         rows = _stencil_rows(rng, grid, 1, n - 3)
         args = {"OUTI": ("REAL*8", "")}

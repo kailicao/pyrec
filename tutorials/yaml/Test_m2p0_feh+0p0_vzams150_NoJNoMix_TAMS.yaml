@@ -1,7 +1,7 @@
 # Test_m2p0_feh+0p0_vzams150_NoJNoMix_TAMS
 # yrec/testsuite/Test_m2p0_feh+0p0_vzams150_NoJNoMix_TAMS.nml1
 # yrec/testsuite/Test_m2p0_feh+0p0_vzams150_NoJNoMix_TAMS.nml2
-# Converted from YREC's namelists Test_m2p0_feh+0p0_vzams150_NoJNoMix_TAMS.nml1 and Test_m2p0_feh+0p0_vzams150_NoJNoMix_TAMS.nml2 by pyrec_oop.config.namelists_to_yaml:
+# Converted from YREC's namelists Test_m2p0_feh+0p0_vzams150_NoJNoMix_TAMS.nml1 and Test_m2p0_feh+0p0_vzams150_NoJNoMix_TAMS.nml2 by pyrec.config.namelists_to_yaml:
 # only the members they change from the defaults; 'unmapped' holds YREC's names the schema does not cover yet.
 run:
   models_per_kind_card: [2000]

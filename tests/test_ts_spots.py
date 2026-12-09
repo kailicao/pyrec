@@ -1,6 +1,6 @@
-"""Replay tests of starspots (the test suite's family S): the spot branches of tpgrad, gettau, starin, stitch, and
-surfbc, and the plain code to which qenv's and coefft's kernel_ok() hand every call when SPOTF is not zero, on calls
-recorded from YREC's test-suite case Test_m1p0feh+0p0GS98_spot25_ZAMS (SPOTF = 0.25).
+"""Replay tests of starspots, a feature of YREC's test suite beyond the solar path: the spot branches of tpgrad, gettau,
+starin, stitch, and surfbc, and the plain code to which qenv's and coefft's kernel_ok() hand every call when SPOTF is
+not zero, on calls recorded from YREC's test-suite case Test_m1p0feh+0p0GS98_spot25_ZAMS (SPOTF = 0.25).
 
 As tests/test_ts_eos.py: each routine's recorded calls are replayed as one sequence through the f2py-isolated Fortran
 (a fresh process) and through pyrec (from its state at import), in record_calls.py's sandbox; every output is
@@ -11,7 +11,7 @@ part in 1e12 changes the kernels' outputs.
     python -m pytest tests/test_ts_spots.py         # skips if the recordings are absent
     python tests/test_ts_spots.py [NAME ...]        # the differences, routine by routine
 
-The recording (Nov 20, 2026; BUILD/record/ts-spots, a cache out of git), from BUILD/test-cwd-ts-spots/, with $RC
+The recording (BUILD/record/ts-spots, a cache out of git), from BUILD/test-cwd-ts-spots/, with $RC
 standing for `python3 <pyrec>/scripts/record_calls.py` (models 21-298 of the case; the recorded run's track
 byte-identical to the case's plain Fortran run):
     export PYREC_CASE=testsuite/Test_m1p0feh+0p0GS98_spot25_ZAMS
@@ -49,7 +49,7 @@ sys.path.insert(0, os.path.join(PYREC, "tests"))
 
 import record_calls as rc  # noqa: E402
 from conftest import PLAIN, quick_subset  # noqa: E402
-from pyrec_oop import accel  # noqa: E402
+from pyrec.support import accel  # noqa: E402
 
 
 # Step 1: The family's constants (gen_tests.py's skeleton from precheck.py's report, completed by hand).
@@ -66,8 +66,8 @@ NUMBA_SIDE = KERNELS | {"gettau", "starin", "stitch", "surfbc"}
 COMPILABLE = {"gettau", "stitch", "surfbc"}
 # The Fortran file of a routine whose file has another name.
 STEM = {}
-# What pyrec's function returns, in order ('result': a FUNCTION's value), as tests/test_envelope.py and
-# tests/test_structure.py state them (tpgrad's DEL is pyrec's dele).
+# What the translated function returns, in order ('result': a FUNCTION's value), as tests/test_envelope.py and
+# tests/test_structure.py state them (tpgrad's DEL is the translation's dele).
 RETURNS = {
     "tpgrad": ["del", "delr", "qact", "qacp", "qacr", "vel", "lconv"],
     "gettau": ["rbcz"],
@@ -76,19 +76,19 @@ RETURNS = {
     "stitch": [],
     "surfbc": ["ftri", "istore", "lnew", "lreset", "ksaha", "kenv", "katm", "lflp"],
     "qenv": ["rl", "kenv", "ksaha"],
-    "coefft": ["latmo", "lderiv", "lmix", "locond", "ksaha"],
+    "coefft": ["latmo", "lderiv", "lmix", "locond", "ksaha", "ieosnan"],
 }
 # The controls: a scalar input of each kernel's routine, changed by one part in 1e12.
 CONTROL = {"tpgrad": "in__tl", "qenv": "in__teffl", "coefft": "in__teffl"}
 # The integer arguments that are unit numbers (record_calls.replay's units=), opened to files by the sandbox.
 UNITS = {}
-CALLBACKS = {}                                        # {routine: {argument: (f2py's, pyrec's)}}: none here
+CALLBACKS = {}                                        # {routine: {argument: (f2py's, the translation's)}}: none here
 LEAN = ("aeos06_mod.esk", "aeos06_mod.esk2", "aeos06_mod.t6list", "aeos06_mod.xz",
     "alot06all_mod.captalex06", "eeeos06_mod.epl", "llot95a_mod.cappa2", "llot95_mod.cappa", "scveos_mod.tablenv",
     "scveos_mod.tablex", "scveos_mod.tabley", "scveos_mod.tablez")
 # The routines whose calls depend on earlier calls (precheck: state.sequence_replay): a prefix in the quick tier.
 SEQUENCE = {"gettau", "starin", "stitch", "surfbc", "qenv", "coefft"}
-# pyrec's files whose SAVE'd locals (module-level names) a dump cannot hold, restored before each pyrec sequence.
+# Translated files whose SAVE'd locals (module-level names) a dump cannot hold, restored before each Python sequence.
 SAVED = ["coefft", "gettau", "qenv", "starin", "stitch", "surfbc", "tpgrad", "alex06tab", "alsurfp",
     "bsstep", "condopacp", "convec", "cspline", "engeb", "envint", "eqrelv", "eqsaha", "eqscve", "eqscvg", "eqstat",
     "eqstat2", "esac06", "fpft", "getalex06", "getopac", "getopal95", "gmass06", "gtpurz", "hsubp", "kcsurfp",
@@ -222,7 +222,7 @@ def workdir(name: str) -> None:
 
 # --- The two sides ---------------------------------------------------------------------------------------------------
 
-INITIAL = rc.InitialState(SAVED)                      # pyrec's SAVE'd state at import, before any call
+INITIAL = rc.InitialState(SAVED)                      # the translated files' SAVE'd state at import, before any call
 
 
 def sequence(side: str, name: str, files: list, prepare: Callable = None) -> list:

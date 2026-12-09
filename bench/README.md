@@ -7,7 +7,7 @@ The tools that check pyrec against YREC, the same inputs giving the same outputs
 None of these is in the repository:
 
 - **YREC's clone,** for its cases, tables, and start models: `$YREC`, or `../yrec` beside this repository.
-- **YREC built,** for the reference runs and the timing: `$YREC_EXE`, or `$YREC/src/yrec`, which `make` in YREC's `src/` builds. Bit-for-bit agreement holds for the compiler and libraries pyrec was checked with (`tests/results.md`).
+- **YREC built,** for the reference runs and the timing: `$YREC_EXE`, or `$YREC/src/yrec`, which `make` in YREC's `src/` builds. Bit-for-bit agreement holds for the compiler and libraries pyrec was checked with ([`docs/checks/whole-runs.md`](../docs/checks/whole-runs.md)).
 - **The Fortran's reference runs:** made by the tools themselves, once per case, into `$BENCH_REF` (default `$BENCH_OUT/ref`), and reused. The first survey therefore also runs the Fortran.
 - **A folder for the runs,** outside the repository: `$BENCH_OUT`, default `${TMPDIR:-/tmp}/pyrec-bench`. A survey of the 51 cases wrote 4.1 GB of pyrec's runs and 1.8 GB of references on Cardinal.
 - For `fortran_profile.sh` only: YREC built with `-pg` (`$YREC_PG_EXE`) and `gprof`.
@@ -34,7 +34,7 @@ All run from anywhere; each script's opening comment says more.
 ```bash
 bench/survey.sh                       # YREC's 51 test-suite cases; "51 identical of 51" is the target
 BENCH_CASES=$YREC/sample_cases/lowerMS bench/survey.sh SamplelowerMS_m1p0feh+0p0GS98_base_ZAMS   # the ZAMS case alone, a quick check
-BENCH_CASES=../bugs/namelists bench/survey.sh   # the made-up cases of pyrec-map's suspected bugs, from pyrec-map's folder
+BENCH_CASES=../bugs/namelists bench/survey.sh   # the made-up cases of pyrec-map's suspected bugs (in pyrec-map's bugs/namelists/)
 BENCH_OUT=$TMPDIR/bench-bc NUMBA_BOUNDSCHECK=1 NUMBA_CACHE_DIR=$TMPDIR/numba-bc PYREC_CAP=14400 bench/survey.sh   # Numba's bounds check on
 bench/timing.sh                       # after a survey, alone on the machine
 bench/profile.sh Test_solarGS98_yaleeos

@@ -2,7 +2,7 @@
 
 For a routine (or the hot, compilable routines of a queue group), from its report's kernel_interface (schema
 "precheck-report/1") and pyrec's plain function, this writes the three pieces of the pattern of tpgrad.py, engeb.py,
-and coefft.py (pyrec's README, Conventions: Numba; pyrec_oop/accel.py):
+and coefft.py (docs/conventions.md, Numba; pyrec/support/accel.py):
 
   - The plain wrapper's head, to put at the top of the plain function: under `if accel.USE_NUMBA:` it gathers the
     module state (the module arrays, changed in place; the module scalars and PARAMETERs, by value; the SAVE'd arrays
@@ -94,12 +94,12 @@ class PySource:
 
 
 def _rel(stem: str) -> Path:
-    """The module of YREC's file `stem`, from the repository: pyrec_oop/<folder>/<stem>.py."""
+    """The module of YREC's file `stem`, from the repository: pyrec/_translated/<folder>/<stem>.py."""
     return PYREC.path(stem).relative_to(PYREC.parent)
 
 
 def _import_line(stem: str) -> str:
-    """The import of the module of YREC's file `stem`, from its folder of pyrec_oop."""
+    """The import of the module of YREC's file `stem`, from its folder of pyrec."""
     folder, _, name = PYREC.modules[stem].rpartition(".")
     return f"from {folder} import {name}"
 
@@ -374,7 +374,7 @@ def stub(ctx: Ctx, name: str) -> str:
     if r["state"]["via_callees"]:
         head.append("# Callees' state (their kernels' own state arguments): "
                     + ", ".join(sorted({x["routine"] for x in r["state"]["via_callees"]})))
-    need = [] if "accel" in it.py.mods else ["from pyrec_oop import accel"]
+    need = [] if "accel" in it.py.mods else ["from pyrec import accel"]
     if it.ssv and "np" not in it.py.text:
         need.append("import numpy as np")
     need += sorted({_import_line(q.split('.')[0].lower()) for q in it.mod_arrays + it.mod_scalars

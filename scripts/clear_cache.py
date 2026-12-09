@@ -1,10 +1,10 @@
 """Clear the Numba disk-cache entries that an edit of pyrec has made stale.
 
 Numba invalidates a cached kernel when its own source file changes, not when a kernel it calls from another file
-changes: The caller keeps the old callee compiled in (tests/results.md, Nov 15, 2026: the envelope compiled end to
-end). After an edit, this script deletes the cache entries of the edited modules and of every pyrec module that
-imports them, directly or through other pyrec modules, so that those kernels compile again on their next call. The
-import graph is read statically from the package's sources (nothing is imported).
+changes: The caller keeps the old callee compiled in (docs/conventions.md, Numba). After an edit, this script deletes
+the cache entries of the edited modules and of every pyrec module that imports them, directly or through other pyrec
+modules, so that those kernels compile again on their next call. The import graph is read statically from the
+package's sources (nothing is imported).
 
 Numba names a cache entry after the module's file and the function: `<stem>.<qualname>-<line>.py313.nbi` (the
 index) and `<stem>.<qualname>-<line>.py313.<k>.nbc` (the compiled overloads), in a folder `<folder>_<hash>` of the
@@ -30,7 +30,7 @@ main : The command line.
 
 Constants
 ---------
-PACKAGE : The modules of YREC's files, in pyrec_oop's folders (module_paths.ModuleDir).
+PACKAGE : The modules of YREC's files, in pyrec's folders (module_paths.ModuleDir).
 DEFAULT_CACHE : The cache directory when NUMBA_CACHE_DIR is not set (build/numba-cache in the project folder).
 
 """
@@ -44,7 +44,7 @@ from pathlib import Path
 
 from module_paths import ModuleDir
 
-PACKAGE = ModuleDir(Path(__file__).resolve().parent.parent)  # the modules of YREC's files, in pyrec_oop's folders
+PACKAGE = ModuleDir(Path(__file__).resolve().parent.parent)  # the modules of YREC's files, in pyrec's folders
 DEFAULT_CACHE = Path(__file__).resolve().parents[2] / "build" / "numba-cache"  # The project's shared cache.
 PACKAGE_NAME = "pyrec"  # The modules' package as the imports name it once translated (ModuleDir.old_from).
 ENTRY_SUFFIXES = (".nbi", ".nbc")  # Numba's index and compiled-overload files.
@@ -81,7 +81,8 @@ def import_graph(package: Path = PACKAGE) -> dict[str, set[str]]:
                     if parts[0] == PACKAGE_NAME and len(parts) > 1:
                         deps.add(parts[1])
             elif isinstance(node, ast.ImportFrom):
-                for alias in node.names:  # each name translated: from pyrec_oop.eos import eqstat_mod was from pyrec
+                # each name translated: from pyrec._translated.eos import eqstat_mod was from pyrec
+                for alias in node.names:
                     mod = package.old_from(node.module or "", alias.name)
                     parts = mod.split(".") if mod else []
                     if node.level == 0 and (not parts or parts[0] != PACKAGE_NAME):
@@ -201,7 +202,7 @@ def changed_modules(graph: dict[str, set[str]], entries: dict[str, list[Path]],
     stale = {}
     for mod, paths in entries.items():
         if mod not in graph:
-            continue  # An entry of a file no longer in the package; left alone.
+            continue  # An entry of a file not in the package; left alone.
         oldest = min(p.stat().st_mtime for p in paths)
         newer = sorted(m for m in {mod} | deps[mod] if mtime[m] > oldest)
         if newer:
@@ -226,7 +227,7 @@ def main(argv: list[str] | None = None) -> int:
 
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("modules", nargs="*",
-                    help="edited modules, by name (libmvec) or path (pyrec_oop/utilities/libmvec.py)")
+                    help="edited modules, by name (libmvec) or path (pyrec/support/libmvec.py)")
     ap.add_argument("--changed", action="store_true",
                     help="select the modules whose entries are older than their own or a dependency's source")
     ap.add_argument("--cache-dir", type=Path,

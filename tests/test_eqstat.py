@@ -2,19 +2,19 @@
 on arrays recorded from YREC's solar sample case.
 
 As tests/test_eos06.py does for the OPAL 2006 block: each recorded call (scripts/record_calls.py --set eos2;
-build/record/eos2/dumps, a cache out of git) is replayed through pyrec's routine, with its module variables set from
-the dump, in plain Python and with the Numba kernels (accel.USE_NUMBA), and every output is compared with what the
+build/record/eos2/dumps, a cache out of git) is replayed through the translated routine, with its module variables set
+from the dump, in plain Python and with the Numba kernels (accel.USE_NUMBA), and every output is compared with what the
 Fortran gave: the scalar arguments the routine sets, the arrays it changes, and every module variable recorded (an
-output not recorded as changed must keep its input value; NaNs agree only at the same places). The two Python runs
-must agree with each other to the last bit. The large tables a dump leaves out (record_calls.py's ~VAR) are taken
-from the first recorded call of the same routine in the same model. With --f2py, each dump is also replayed through
-the Fortran file isolated by f2py (scripts/build_f2py.sh), which checks that the dump holds everything the routine
-reads.
+output not recorded as changed must keep its input value; NaNs agree only at the same places). The two Python runs must
+agree with each other to the last bit. The large tables a dump leaves out (record_calls.py's ~VAR) are taken from the
+first recorded call of the same routine in the same model. With --f2py, each dump is also replayed through the Fortran
+file isolated by f2py (scripts/build_f2py.sh), which checks that the dump holds everything the routine reads.
 
     python -m pytest tests/test_eqstat.py        # skips if build/record/eos2/dumps is absent
     python tests/test_eqstat.py [--f2py] [--coverage] [--bench] [NAME ...]
 
-The recordings (pyrec/tests/results.md, Nov 14, 2026, eqstat2 and its equations of state), from pyrec's folder:
+The recordings (docs/checks/replays-eos.md, `eqstat`, `eqstat2`, and the other equations of state), from pyrec's
+folder:
     L='~xz,t6list,esk,esk2,epl,tablex,tabley,smix,tablez,tablenv,dtable'
     X='+aeos06_mod+eeeos06_mod+eos06misc_mod+scveos_mod+debhu_mod+ccr_mod'
     python scripts/record_calls.py --set eos2 build 'setscv@2' scveos_mod debhu_mod ccr_mod "eqstat$X@50,113$L" \\
@@ -23,17 +23,17 @@ The recordings (pyrec/tests/results.md, Nov 14, 2026, eqstat2 and its equations 
         'mu@50,113' --models 0,23,30,60,100,150,200,240,270,289
     python scripts/record_calls.py --set eos2 run
     python scripts/record_calls.py --set eos2seq build 'eqsaha@100000,1' "eqstat2$X@100000,1$L" \
-        "eqstat$X@100000,1$L" --models 0,23
+        "eqstat$X@100000,1$L" --models 0,22,23
     python scripts/record_calls.py --set eos2seq run
-    python scripts/record_calls.py --set eos2st build "eqstat+*@100000,1$L" --models 0,23
+    python scripts/record_calls.py --set eos2st build "eqstat+*@100000,1$L" --models 0,22,23
     python scripts/record_calls.py --set eos2st run
 
 eqsaha keeps its solution (E, SAHEX1, SAHEX2; SAVE) as the next call's starting guess, which a dump cannot hold (nor
 f2py reach), so eqsaha, and eqstat2 and eqstat, which call it, are compared with the Fortran on eos2seq: every call
-from the start of the run (the setup, model 0, and the first model, 23), replayed in order from the DATA values. On
-the ten models of eos2, eqsaha and eqstat2 are run plain and with Numba from the same starting guess, and the two
-compared. eqstat is recorded on its own (eos2st) with every module its callees use (+*): it does not use comp_mod
-itself, so eos2's and eos2seq's recordings of it leave out the composition eqstat2 reads.
+from the start of the run (models 0, the setup; 22, the starting model's pass; 23, the first model), replayed in
+order from the DATA values. On the ten models of eos2, eqsaha and eqstat2 are run plain and with Numba from the same
+starting guess, and the two compared. eqstat is recorded on its own (eos2st) with every module its callees use (+*):
+it does not use comp_mod itself, so eos2's and eos2seq's recordings of it leave out the composition eqstat2 reads.
 """
 
 import glob
@@ -48,7 +48,7 @@ PYREC = os.path.dirname(HERE)
 PROJ = os.path.dirname(PYREC)
 BUILD = os.environ.get("BUILD", os.path.join(PROJ, "build"))
 DUMPS = os.path.join(BUILD, "record", "eos2", "dumps")
-SEQ = os.path.join(BUILD, "record", "eos2seq", "dumps")    # every call of the setup and of model 23, in order
+SEQ = os.path.join(BUILD, "record", "eos2seq", "dumps")    # every call of the setup and models 22 and 23, in order
 SEQ_EQSTAT = os.path.join(BUILD, "record", "eos2st", "dumps")   # the same for eqstat, with its callees' modules
 sys.path.insert(0, PYREC)
 sys.path.insert(0, os.path.join(PYREC, "scripts"))
@@ -57,14 +57,14 @@ sys.path.insert(0, HERE)
 import record_calls as rc  # noqa: E402
 from conftest import PLAIN, QUICK, quick_subset  # noqa: E402  (the quick tier: PYREC_QUICK=1)
 import test_eos06 as T  # noqa: E402
-from pyrec_oop import accel  # noqa: E402
-from pyrec_oop import layout  # noqa: E402
+from pyrec.support import accel  # noqa: E402
+from pyrec.support import layout  # noqa: E402
 
 LEAN = {"xz", "t6list", "esk", "esk2", "epl", "tablex", "tabley", "smix", "tablez", "tablenv", "dtable"}
 _EQ = ["t", "p", "dl", "d", "beta", "betai", "beta14", "rmu", "amu", "emu", "eta", "qdt", "qdp", "qcp", "dela",
        "qdtt", "qdtp", "qat", "qap", "qcpt", "qcpp", "ksaha"]
 _SCV = ["dl", "d", "qdt", "qdp", "qcp", "dela", "lcalc"]
-# Each routine: its source file, and what pyrec's function returns, in order (scalar arguments it sets).
+# Each routine: its source file, and what the translated function returns, in order (scalar arguments it sets).
 ROUTINES = {
     "setscv": ("setscv", []),
     "mu": ("mu", ["rmu", "amu", "emu"]),
@@ -105,7 +105,7 @@ def lean_inputs(path):
 # --- pyrec ---------------------------------------------------------------------------------------------------------
 
 def run_pyrec(name, d, use_numba):
-    """Call pyrec's routine on dump d (its module variables set beforehand); {name: value} of what it gave."""
+    """Call the translated routine on dump d (its module variables set beforehand); {name: value} of what it gave."""
     file, returns = ROUTINES[name]
     args, kind = arg_names(name)
     fun = getattr(layout.module(file), name)
@@ -182,7 +182,7 @@ def replay(name, use_numba, f2py=False, limit=None, folder=None, before=None):
     if folder is None and name in STATEFUL:
         folder = SEQ_EQSTAT if name == "eqstat" else SEQ
     if not f2py:
-        from pyrec_oop.eos import eqsaha
+        from pyrec._translated.eos import eqsaha
         eqsaha.sv[:] = (0.1, 0.0, 0.0)
     files = dumps_of(name, folder)
     files = files[:limit] if limit else quick_subset(files, prefix=folder in (SEQ, SEQ_EQSTAT))
@@ -295,7 +295,7 @@ try:
         (its DATA values, set before each call), compared with each other (the Fortran's guess is not recorded)."""
         if not accel.HAVE_NUMBA:
             pytest.skip("Numba is not installed")
-        from pyrec_oop.eos import eqsaha
+        from pyrec._translated.eos import eqsaha
 
         def reset(d):
             eqsaha.sv[:] = (0.1, 0.0, 0.0)
@@ -327,7 +327,7 @@ def coverage(names):
 
     def tracer(frame, event, arg):
         f = frame.f_code.co_filename
-        if "/pyrec_oop/" in f:  # the routines' modules, in pyrec_oop's folders
+        if "/pyrec/_translated/" in f:  # the routines' modules
             hit.setdefault(f, set()).add(frame.f_lineno)
             return tracer
         return None
@@ -355,8 +355,8 @@ def bench(folder=None):
     """Per-call times of eqstat2 (and eqstat) on the recorded inputs: plain Python and Numba (the Fortran is timed
     by tests/bench_eqstat.f, below)."""
     import time
-    from pyrec_oop.eos.eqstat2 import eqstat2
-    from pyrec_oop.eos import eqsaha
+    from pyrec._translated.eos.eqstat2 import eqstat2
+    from pyrec._translated.eos import eqsaha
     files = dumps_of("eqstat2", folder or SEQ)
     rows, model = [], None
     for f in files:

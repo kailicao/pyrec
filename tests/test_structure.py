@@ -1,14 +1,14 @@
-"""Tests of the structure (group 3) on arrays recorded from YREC's solar sample case.
+"""Tests of the structure on arrays recorded from YREC's solar sample case.
 
 Each recorded call (scripts/record_calls.py --set g3; build/record/g3, a cache out of git) is replayed through the
-Fortran file isolated by f2py (scripts/build_f2py.sh) and through pyrec's routine, with the module variables set
+Fortran file isolated by f2py (scripts/build_f2py.sh) and through the translated routine, with the module variables set
 from the dump: on its Numba path (accel.USE_NUMBA: the routine's own kernel, or its callees') where one runs
-(NUMBA_SIDE), else in plain Python (Numba first: back to plain Python only where the results
-do not match; --plain adds the plain path, and the comparison of the two to the last bit). Every output is compared
-with what the Fortran gave in the run (the scalar arguments it sets, the arrays it changes, every module variable
-recorded), NaN-safe (record_calls.diff), and pyrec with the f2py replay, output by output. Routines that write
-(crrect, convec, oversh, hpoint, splintd2, and those whose callees write) are replayed in record_calls.py's sandbox,
-their texts compared Fortran against pyrec.
+(NUMBA_SIDE), else in plain Python (Numba first: back to plain Python only where the results do not match; --plain adds
+the plain path, and the comparison of the two to the last bit). Every output is compared with what the Fortran gave in
+the run (the scalar arguments it sets, the arrays it changes, every module variable recorded), NaN-safe
+(record_calls.diff), and pyrec with the f2py replay, output by output. Routines that write (crrect, convec, oversh,
+hpoint, splintd2, and those whose callees write) are replayed in record_calls.py's sandbox, their texts compared Fortran
+against pyrec.
 
 State a dump cannot hold: eqsaha (through eqstat, called by coefft, physic, and hsubp) keeps its last solution as the
 next call's starting guess, and coefft keeps EG, engeb its rates and scalars, crrect, ovrot, and hpoint their own
@@ -19,9 +19,9 @@ f2py side may differ from the recording, and pyrec must then agree with the f2py
 The large tables a dump leaves out (~LEAN) are set from the first recorded call of the same routine in the same
 model, which holds them (fill()).
 
-meval is tested inside osplin, which calls it once per call, with slopes, search, cases, choose, and spline: f2py
-could not build it when the group was recorded (its local named END), fixed since (tests/results.md, Nov 15, 2026:
-the structure (group 3); the cleanups, the harness, and the test tiers).
+meval is tested inside osplin, which calls it once per call, with slopes, search, cases, choose, and spline: the group's
+recording holds no calls of its own, since f2py could not build its file (its local named END) when the group was
+recorded (docs/checks/replays-structure.md, The tests).
 
     python -m pytest tests/test_structure.py           # skips if build/record/g3/dumps is absent
     python tests/test_structure.py [names] [--max N] [--plain] [--bench]
@@ -32,7 +32,7 @@ coefft's calls from the solar model Test_solarGS98_base (set solar-coefft: two c
 by test_coefft_pulsation in a process of its own, since the f2py extension's SAVE'd state (eqsaha's starting guess)
 cannot be reset after the ZAMS calls. The recording: scripts/record_calls.py's docstring (PYREC_CASE).
 
-The recording (tests/results.md, Nov 15, 2026: the structure (group 3)), from build/test-cwd-g3/:
+The recording (docs/checks/replays-structure.md), from build/test-cwd-g3/:
     L='~xz,t6list,esk,esk2,epl,captalex06,cappa2,cappa,tablex,tabley,tablez,tablenv'
     python ../../pyrec/scripts/record_calls.py --set g3 build "coefft+*@2$L" "crrect+*@4$L" 'engeb@30,67' \\
         'reduce@20,97' 'hsolve@2' "hsubp+*@5$L" "oversh+*@3$L" "convec+*@3$L" "physic+*@2$L" 'viscos@2' \\
@@ -69,8 +69,8 @@ sys.path.insert(0, os.path.join(PYREC, "scripts"))
 
 import record_calls as rc  # noqa: E402
 from conftest import quick_subset  # noqa: E402
-from pyrec_oop import accel  # noqa: E402
-from pyrec_oop import layout  # noqa: E402
+from pyrec.support import accel  # noqa: E402
+from pyrec.support import layout  # noqa: E402
 
 rc.REC = GROUP                                        # replay()'s sandbox: build/record/<set>/replay
 rc.CASE = SETS[SET]                                   # the case whose namelists the sandbox links
@@ -83,14 +83,14 @@ IO = {"splintd2", "convec", "oversh", "ovrot", "crrect", "hpoint", "coefft", "hs
 KERNELS = {"spline", "cases", "choose", "search", "slopes", "splinc", "splintd2", "osplin", "reduce", "hsolve",
            "engeb", "coefft"}                                      # their own kernels (crrect: its two loops)
 NUMBA_SIDE = KERNELS | {"crrect", "hsubp", "physic", "hpoint"}  # these run their callees' kernels
-# What pyrec's function returns, in order, where record_calls.map_returns cannot match it to the scalar arguments
+# What the translated function returns, in order, where record_calls.map_returns cannot match it to the scalar arguments
 # ('result': a FUNCTION's value; the other names are the scalar arguments it sets).
 RETURNS = {
     "cases": ["e1", "e2", "v1", "v2", "w1", "w2", "z1", "z2", "y1", "y2"],
     "choose": ["ncase"],
     "search": ["lcn", "fnd"],
     "splintd2": ["y", "klo", "khi"],
-    "coefft": ["latmo", "lderiv", "lmix", "locond", "ksaha"],
+    "coefft": ["latmo", "lderiv", "lmix", "locond", "ksaha", "ieosnan"],
     "crrect": ["lfini", "large", "lnew", "lreset", "lsbc", "ftri", "istore", "bl", "teffl", "latmo", "lderiv", "lmix",
                "locond", "itdone"],
     "engeb": ["epp1", "epp2", "epp3", "ecn", "e3al", "pep", "pet", "sum1", "be7massfraction", "ealpca", "enu"],
@@ -175,8 +175,8 @@ def workdir():
 
 
 class Sandbox(rc.Sandbox):
-    """record_calls.py's sandbox, with condopacp's table at hand: the unit IcondOpacP is left closed and fort.<unit>
-    in the folder linked to the table (gfortran and pyrec's iounits_mod read an unopened unit N from fort.N), as in
+    """record_calls.py's sandbox, with condopacp's table at hand: the unit IcondOpacP is left closed and fort.<unit> in
+    the folder linked to the table (gfortran and the translated iounits_mod read an unopened unit N from fort.N), as in
     tests/test_envelope.py."""
 
     def __init__(self, side, units, ext=None):
@@ -223,14 +223,15 @@ def run(side, name, d):
         rc.map_returns = keep
 
 
-# pyrec's files whose SAVE'd locals (module-level names) a dump cannot hold.
+# Translated files whose SAVE'd locals (module-level names) a dump cannot hold.
 SAVED = ["eqsaha", "coefft", "engeb", "reduce", "crrect", "physic", "viscos", "ovrot", "hpoint", "hsubp", "osplin",
          "splinc"]
 _initial = None
 
 
 def reset_state():
-    """pyrec's SAVE'd state a dump cannot hold, back to its values at import, before each side's sequence."""
+    """The translated files' SAVE'd state a dump cannot hold, back to its values at import, before each side's
+    sequence."""
     global _initial
     mods = [layout.module(m) for m in SAVED]
     if _initial is None:
@@ -413,7 +414,7 @@ except ImportError:  # run as a script without pytest
 
 
 def check_resume(stage, point, limit=6):
-    from pyrec_oop.solver import coefft
+    from pyrec._translated.solver import coefft
     if not accel.HAVE_NUMBA:
         return
     coefft.test_stop = (point, stage)
@@ -483,7 +484,7 @@ def bench_one(name, nplain=2, limit=None):
     return len(ds), tot
 
 
-# Calls in the whole solar run (gcov; tests/results.md, Nov 14, 2026, The path), for the projection.
+# Calls in the whole solar run (gcov), for the projection.
 RUN_CALLS = {"coefft": 1121, "crrect": 1072, "engeb": 537458, "reduce": 640921, "hsolve": 911, "osplin": 10720,
              "splintd2": 460188, "hpoint": 268, "convec": 538, "oversh": 261, "hsubp": 113, "splinc": 804}
 

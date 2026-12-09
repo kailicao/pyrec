@@ -1,4 +1,4 @@
-"""Tests of the NPY path (pyrec_oop/io/npyio.py): binary table copies and recorded output (Nov 18, 2026).
+"""Tests of the NPY path (pyrec/support/npyio.py): binary table copies and recorded output.
 
     python -m pytest tests/test_npyio.py      # about 3 s; the table tests skip without the YREC clone's input
 
@@ -25,19 +25,20 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from pyrec_oop.eos import ccr_mod
-from pyrec_oop.io import constants_mod
-from pyrec_oop.eos import eos06misc_mod
-from pyrec_oop.io import iounits_mod
-from pyrec_oop.io import npyio
-from pyrec_oop.eos import readcoeos06
-from pyrec_oop.io import setups
-from pyrec_oop.io import stitch
-from pyrec_oop.io import wrtout
-from pyrec_oop.io.putmodel2 import putmodel2
+from pyrec._translated.eos import ccr_mod
+from pyrec._translated.io import constants_mod
+from pyrec._translated.eos import eos06misc_mod
+from pyrec._translated.io import iounits_mod
+from pyrec.support import npyio
+from pyrec._translated.eos import readcoeos06
+from pyrec._translated.io import setups
+from pyrec._translated.io import stitch
+from pyrec._translated.io import wrtout
+from pyrec._translated.io.putmodel2 import putmodel2
 
 # The YREC clone's tables (the project folder's layout: ../yrec beside the repository), or YREC_INPUT.
-YREC_INPUT = Path(os.environ.get("YREC_INPUT", Path(__file__).resolve().parents[2] / "yrec" / "input"))
+YREC_INPUT = Path(os.environ.get("YREC_INPUT",
+                                Path(os.environ.get("YREC", Path(__file__).resolve().parents[2] / "yrec")) / "input"))
 FERMI = YREC_INPUT / "eos/yale/FERMI.TAB"
 OPAL06 = YREC_INPUT / "eos/opal2006/EOSOPAL06Z0.016492"
 EOS_UNIT = 49    # IOPALE in YREC
@@ -299,10 +300,10 @@ def test_old_opened_read_only(tmp_path: Path) -> None:
     assert path.read_text() == " 1 2 3\n"
 
 
-# Fields and the values gfortran 13.2 reads from them with (F16.2) and list-directed (*) input (checked Nov 20, 2026,
-# by a program reading each string both ways): an exponent written without its letter, as Fortran writes one of three
-# digits; Q and D exponents; blanks ignored; implied decimals in a field without a decimal point, with an exponent or
-# without; IEEE infinity.
+# Fields and the values gfortran 13.2 reads from them with (F16.2) and list-directed (*) input (checked by a program
+# reading each string both ways): an exponent written without its letter, as Fortran writes one of three digits; Q and
+# D exponents; blanks ignored; implied decimals in a field without a decimal point, with an exponent or without; IEEE
+# infinity.
 _FORTRAN_REALS = [
     ('0.94922915-297', 2, '0x1.3dd8938be4f40p-987'), ('1.5+300', 2, '0x1.1eb2d66005835p+997'),
     ('1.5Q2', 2, '0x1.2c00000000000p+7'), ('15E1', 2, '0x1.8000000000000p+0'), ('15E1', 0, '0x1.2c00000000000p+7'),

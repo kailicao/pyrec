@@ -8,7 +8,7 @@ the suite takes about as long as its longest file when N is large enough.
     python3 scripts/run_suite.py -j <cores>                       # the full suite: every tests/test_*.py
     python3 scripts/run_suite.py --quick -j <cores>               # the quick tests (PYREC_QUICK=1)
     python3 scripts/run_suite.py --quick -j 2 test_npyio test_eos_util
-    python3 scripts/run_suite.py -j 8 --out suite-nov19 -- -x -k coefft   # pytest's arguments after --
+    python3 scripts/run_suite.py -j 8 --out suite-coefft -- -x -k coefft  # pytest's arguments after --
 
 Run it from a working folder under build/, as the tests always are (a Fortran routine writing to a unit no one opened
 writes fort.N in the working folder); the environment (PYREC_QUICK, PYREC_PLAIN, NUMBA_CACHE_DIR, PYTHONPATH, ...)
@@ -48,8 +48,8 @@ TESTS = REPO / "tests"
 TIME = "/usr/bin/time"
 THREAD_VARS = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMBA_NUM_THREADS")
 
-# Seconds per file in the full suite on an empty cache of Nov 19, 2026 (tests/results.md, that day's full suite; a
-# busy machine): the order the files start in, longest first. A file not listed starts last.
+# Seconds per file in the full suite on an empty cache of Nov 19, 2026 (a busy machine): the order the files start
+# in, longest first. A file not listed starts last.
 SECONDS = {
     "test_envelope": 1119, "test_eqstat": 721, "test_opacity": 355, "test_eos06": 178, "test_evolution": 113,
     "test_structure": 112, "test_step": 93, "test_setup_io": 39, "test_atmconv": 19, "test_evolution_util": 13,

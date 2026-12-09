@@ -1,4 +1,4 @@
-"""Tests of the atmosphere and convection families (Nov 18, 2026): fast, no whole run.
+"""Tests of the atmosphere and convection families: fast, no whole run.
 
 Run from the repository (they compile a few small kernels):
 
@@ -7,15 +7,17 @@ Run from the repository (they compile a few small kernels):
 Tests
 -----
 test_names : The base and default classes' names, and the NAMES tables.
-test_convection_grid_bits : Convection()(...) on random points against pyrec's tpgrad point by point, bit for bit,
-    with and without the derivatives, through the compiled loop and a plain subclass (with its warning).
-test_convection_plain_fallback : A point the kernel leaves (the cubic's stop) goes to `plain`, as in pyrec.
-test_generated_member_bindings : pyrec's chains generated for the default families: the integrands bound to their
+test_convection_grid_bits : Convection()(...) on random points against the translated tpgrad point by point, bit for
+    bit, with and without the derivatives, through the compiled loop and a plain subclass (with its warning).
+test_convection_plain_fallback : A point the kernel leaves (the cubic's stop) goes to `plain`, as in the translated
+    tpgrad.
+test_generated_member_bindings : The chains generated for the default families: the integrands bound to their
     generated copies in mmid, the convection's and opacity's kernels bound in qenv and coefft (no compile).
-test_families_switch : PYREC_FAMILIES=0 gives pyrec's own bindings; otherwise pyrec_oop's defaults.
-test_output_interior_lines : pyrec_oop.output.stitch against pyrec_oop.io.stitch.stitch, the interior lines' blocks,
+test_families_switch : PYREC_FAMILIES=0 gives the translated routines' own bindings; otherwise the families'
+    defaults.
+test_output_interior_lines : pyrec.output.stitch against pyrec._translated.io.stitch.stitch, the interior lines' blocks,
     bit for bit (no envelope, no atmosphere: no integration).
-test_mix_zones_stage : Convection.mix_zones on a State against pyrec's mixcz on the same arrays.
+test_mix_zones_stage : Convection.mix_zones on a State against the translated mixcz on the same arrays.
 
 """
 
@@ -28,24 +30,24 @@ import numpy as np
 import pytest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.dirname(HERE))                  # the repository: pyrec and pyrec_oop
+sys.path.insert(0, os.path.dirname(HERE))                  # the repository, for the package pyrec
 
-from pyrec_oop.io import constants_mod, nmlpar_mod  # noqa: E402
-from pyrec_oop.convection import dpmix_mod  # noqa: E402
-from pyrec_oop import families  # noqa: E402
-from pyrec_oop.convection import tpgrad as tpgrad_m  # noqa: E402
-from pyrec_oop.atmosphere import default as atm_m  # noqa: E402
-from pyrec_oop.convection import default as conv_m  # noqa: E402
-from pyrec_oop import physics  # noqa: E402
-from pyrec_oop.family import PlainFamilyWarning  # noqa: E402
+from pyrec._translated.io import constants_mod, nmlpar_mod  # noqa: E402
+from pyrec._translated.convection import dpmix_mod  # noqa: E402
+from pyrec.support import hook as families  # noqa: E402
+from pyrec._translated.convection import tpgrad as tpgrad_m  # noqa: E402
+from pyrec.physics import atmosphere as atm_m  # noqa: E402
+from pyrec.physics import convection as conv_m  # noqa: E402
+from pyrec import physics  # noqa: E402
+from pyrec.family import PlainFamilyWarning  # noqa: E402
 
 RNG = np.random.default_rng(20261118)
 
 
 @pytest.fixture
 def constants():
-    """constants_mod's values as setups sets them (the CGS values pyrec's setups uses; any values serve, since both
-    sides read the same), restored after."""
+    """constants_mod's values as setups sets them (the CGS values the translated setups uses; any values serve, since
+    both sides read the same), restored after."""
     c = constants_mod
     names = ("cln", "clsunl", "cgl", "cdelrl", "cmixl2", "cmixl3", "cc13")
     old = {n: getattr(c, n) for n in names}
@@ -106,7 +108,8 @@ def _stack(r) -> np.ndarray:
 def test_names():
     assert issubclass(atm_m.Atmosphere, physics.AtmosphereBase)
     assert issubclass(conv_m.Convection, physics.ConvectionBase)
-    assert not hasattr(physics, "Atmosphere") and not hasattr(physics, "Convection")
+    # Each default is defined once, in its own module; the folder gives it by name, loaded on first use.
+    assert physics.Atmosphere is atm_m.Atmosphere and physics.Convection is conv_m.Convection
     assert atm_m.Atmosphere.envelope_point is atm_m._qenv._qenv_k
     for name in physics.CONVECTION_INPUTS[:19]:
         assert name in conv_m.NAMES, name
@@ -133,8 +136,8 @@ def test_convection_grid_bits(constants, lderiv):
 
 
 def test_convection_plain_fallback(constants):
-    """A convective point with a positive dlnrho_dlnt (QDT): the kernel's status 1; pyrec's plain tpgrad then stops
-    (SystemExit, a negative square root), so the family's result is NaN there, as an unserved point."""
+    """A convective point with a positive dlnrho_dlnt (QDT): the kernel's status 1; the translated plain tpgrad then
+    stops (SystemExit, a negative square root), so the family's result is NaN there, as an unserved point."""
     p = {k: v[:3] for k, v in _points(3).items()}
     p["log_temperature"] = np.full(3, 4.0)
     p["temperature"] = np.full(3, 1.0e4)
@@ -147,8 +150,8 @@ def test_convection_plain_fallback(constants):
 
 def test_generated_member_bindings(tmp_path, monkeypatch):
     monkeypatch.setenv("NUMBA_CACHE_DIR", str(tmp_path))
-    from pyrec_oop.gen import make_chains
-    from pyrec_oop.opacity.default import Opacity
+    from pyrec.support.gen import make_chains
+    from pyrec.physics.opacity import Opacity
     a, cv = atm_m.Atmosphere(), conv_m.Convection()
     ns = make_chains(families.CHAINS, {"opacity_point": Opacity.point, "convection_point": cv.point,
                                        "atmosphere_point": a.atmosphere_point, "envelope_point": a.envelope_point})
@@ -157,7 +160,7 @@ def test_generated_member_bindings(tmp_path, monkeypatch):
     assert ns._qenv_k.py_func.__globals__["convection_point"] is conv_m.Convection.point
     assert ns._coefft_nb.py_func.__globals__["convection_point"] is conv_m.Convection.point
     assert ns._qenv_k.py_func.__globals__["opacity_point"] is Opacity.point
-    assert ns._qenv_k is not atm_m._qenv._qenv_k              # the generated copy, not pyrec's
+    assert ns._qenv_k is not atm_m._qenv._qenv_k              # the generated copy, not the translated one
 
 
 def test_families_switch(monkeypatch):
@@ -169,18 +172,18 @@ def test_families_switch(monkeypatch):
         assert hasattr(pa, name), name                         # what bsstep, envint, and mmid use
     assert hasattr(families._default("convection"), "kernel_args") and hasattr(families._default("convection"),
                                                                                "plain")
-    from pyrec_oop.io.stitch import stitch as pyrec_stitch
+    from pyrec._translated.io.stitch import stitch as pyrec_stitch
     assert families.stitch() is pyrec_stitch
     monkeypatch.setenv("PYREC_FAMILIES", "1")
     assert type(families._default("convection")) is conv_m.Convection
     assert type(families._default("atmosphere")) is atm_m.Atmosphere
-    from pyrec_oop.output import stitch as oop_stitch
-    assert families.stitch() is oop_stitch
+    from pyrec.output import stitch as output_stitch
+    assert families.stitch() is output_stitch
 
 
 def test_output_interior_lines(monkeypatch, constants):
-    from pyrec_oop.io import stitch as stitch_m
-    from pyrec_oop import output
+    from pyrec._translated.io import stitch as stitch_m
+    from pyrec import output
     m = 30
     n1 = m + 2
     arr = lambda: RNG.uniform(0.1, 1.0, n1)                   # noqa: E731
@@ -201,8 +204,8 @@ def test_output_interior_lines(monkeypatch, constants):
 
 
 def test_mix_zones_stage():
-    from pyrec_oop.convection import mixcz as mixcz_m
-    from pyrec_oop.state import State
+    from pyrec._translated.convection import mixcz as mixcz_m
+    from pyrec.state import State
     m = 40
     s = State(jmax=60)
     s.n_shells = m

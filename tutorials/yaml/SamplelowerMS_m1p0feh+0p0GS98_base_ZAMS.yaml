@@ -1,7 +1,7 @@
 # SamplelowerMS_m1p0feh+0p0GS98_base_ZAMS
 # yrec/sample_cases/lowerMS/SamplelowerMS_m1p0feh+0p0GS98_base_ZAMS.nml1
 # yrec/sample_cases/lowerMS/SamplelowerMS_m1p0feh+0p0GS98_base_ZAMS.nml2
-# Converted from YREC's namelists SamplelowerMS_m1p0feh+0p0GS98_base_ZAMS.nml1 and SamplelowerMS_m1p0feh+0p0GS98_base_ZAMS.nml2 by pyrec_oop.config.namelists_to_yaml:
+# Converted from YREC's namelists SamplelowerMS_m1p0feh+0p0GS98_base_ZAMS.nml1 and SamplelowerMS_m1p0feh+0p0GS98_base_ZAMS.nml2 by pyrec.config.namelists_to_yaml:
 # only the members they change from the defaults; 'unmapped' holds YREC's names the schema does not cover yet.
 run:
   kind: [3, 1]

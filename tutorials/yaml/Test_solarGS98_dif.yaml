@@ -1,7 +1,7 @@
 # Test_solarGS98_dif
 # yrec/testsuite/Test_solarGS98_dif.nml1
 # yrec/testsuite/Test_solarGS98_dif.nml2
-# Converted from YREC's namelists Test_solarGS98_dif.nml1 and Test_solarGS98_dif.nml2 by pyrec_oop.config.namelists_to_yaml:
+# Converted from YREC's namelists Test_solarGS98_dif.nml1 and Test_solarGS98_dif.nml2 by pyrec.config.namelists_to_yaml:
 # only the members they change from the defaults; 'unmapped' holds YREC's names the schema does not cover yet.
 run:
   end_age: [0.0, 4568000000.0]

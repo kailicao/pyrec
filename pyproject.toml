@@ -1,5 +1,5 @@
-# The package and its dependencies, with lower bounds at the oldest versions the recorded results came from (README,
-# Status: Cardinal's, Dec 3, 2026), and the lint settings (ruff). The translation keeps YREC's names (E741: l, I, O)
+# The package and its dependencies, with lower bounds at the oldest versions the recorded results came from
+# (docs/status.md, Tested with: Cardinal's), and the lint settings (ruff). The translation keeps YREC's names (E741: l, I, O)
 # and Kaili Cao's one-line statements (E701, E702); lines may run to 120 characters, as Fortran's lines run to 132.
 [build-system]
 requires = ["setuptools>=64"]
@@ -18,12 +18,18 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-yaml = ["pyyaml>=6.0.3"]    # pyrec_oop.config's YAML configurations
-test = ["pytest>=7.4.4"]    # the tests also need gfortran and YREC's clone (README, Testing)
+yaml = ["pyyaml>=6.0.3"]    # pyrec.config's YAML configurations
+test = ["pytest>=7.4.4"]    # the tests also need gfortran and YREC's clone (docs/conventions.md, Testing)
 tutorials = ["matplotlib", "jupyter", "pyyaml>=6.0.3"]    # the notebooks in tutorials/ (tutorials/README.md)
 
+[project.scripts]
+pyrec = "pyrec.__main__:main"    # the command, as python -m pyrec
+
 [tool.setuptools]
-packages = {find = {include = ["pyrec_oop*"]}}
+packages = {find = {include = ["pyrec*"]}}
+
+[tool.setuptools.package-data]
+pyrec = ["check/*.nml1", "check/*.nml2", "check/*.json"]    # the check after an install (pyrec.selfcheck)
 
 [tool.ruff]
 line-length = 120

@@ -6,7 +6,8 @@ For each case with both profiles: the Fortran's seconds in a routine and everyth
 share of the profiled time, times the Fortran's wall seconds of the speed table) beside pyrec's exclusive seconds of
 the same routine (profile_run.py: a kernel's callees are inside it), and pyrec's seconds over the Fortran's. gprof
 does not sample system calls, and -pg slows small routines, so the Fortran's column is an estimate. The routines
-compared are ROUTINES, those that took the most time in the speed search; add others as needed.
+compared are ROUTINES, those that took the most time in the speed measurements (docs/speed.md); add others as
+needed.
 """
 
 import os

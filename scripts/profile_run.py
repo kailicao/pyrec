@@ -1,21 +1,20 @@
 """Time a whole pyrec run by routine group, without a profiler's inflation of Python-heavy code.
 
 cProfile adds a fixed cost to every Python call, so it overstates the parts made of many small calls (the output's
-formatting: 50.7 s profiled against 39.8 s for the solar run; tests/results.md, Nov 15, 2026: the whole solar run).
-This script instead wraps only the Fortran routines' Python functions (a few thousand calls each in the solar run)
-with a perf_counter timer, installed at run time: Before the run starts, each routine's function is replaced by its
-timed wrapper in its own module and in every pyrec module that holds a reference to it (`from pyrec.x import x`), so
-that every caller in plain Python goes through the timer. Nothing in pyrec's files changes. Calls made inside Numba
-kernels are not seen: Their time stays with the routine that called the kernel (the EOS inside coefft's kernel is
-structure time).
+formatting: 50.7 s profiled against 39.8 s for the solar run). This script instead wraps only the Fortran routines'
+Python functions (a few thousand calls each in the solar run) with a perf_counter timer, installed at run time: Before
+the run starts, each routine's function is replaced by its timed wrapper in its own module and in every pyrec module
+that holds a reference to it (`from pyrec.x import x`), so that every caller in plain Python goes through the timer.
+Nothing in pyrec's files changes. Calls made inside Numba kernels are not seen: Their time stays with the routine that
+called the kernel (the EOS inside coefft's kernel is structure time).
 
-The object-oriented version (pyrec_oop, the default path) holds its own references to pyrec's routines (`from
-pyrec_oop.solver.crrect import crrect`, and class attributes such as `staticmethod(qatm)`): Unless `PYREC_FAMILIES=0`,
-its model, driver, and bridge are imported before the timers go in, and every loaded pyrec_oop module's namespace and
-classes are patched the same way (the family modules imported later take the timed functions from pyrec's modules, each
-timed routine's module being loaded first), so that the routines it calls are timed too; its own Python has two groups,
-`model (OOP)` (the Model's step, stages, and copy; the driver's kind-card loop and step) and `bridge (OOP)` (the State's
-load, store, bind, and rebind) (Nov 19, 2026; first used on Nov 18, from a wrapper).
+The `Model`'s path (the default) holds its own references to the translated routines (`from
+pyrec._translated.solver.crrect import crrect`, and class attributes such as `staticmethod(qatm)`): Unless
+`PYREC_FAMILIES=0`, the model, the driver, and the bridge are imported before the timers go in, and every loaded pyrec
+module's namespace and classes are patched the same way (the family modules imported later take the timed functions
+from the translated modules, each timed routine's module being loaded first), so that the routines it calls are timed
+too; its own Python has two groups, `model` (the Model's step, stages, and copy; the driver's kind-card loop and
+step) and `bridge` (the State's load, store, bind, and rebind).
 
 Times are exclusive: When a routine of one group calls a routine of another, the time of the call goes to the
 callee's group (crrect's call of surfbc is envelope time; wrtout's call of gettau too). Numba's compiling and cache
@@ -40,12 +39,13 @@ Functions
 install : Wrap the routines of GROUPS, and Numba's Dispatcher.compile, in a GroupTimer.
 wrapper_cost : The wrapper's cost a call, in seconds, measured on a no-op.
 report : The table, as Markdown text.
-main : The command line: install, run pyrec_oop.control.main.main(), write the table.
+main : The command line: install, run pyrec._translated.control.main.main(), write the table.
 
 Constants
 ---------
 GROUPS : The routines timed, by group: `module.function` (the pyrec module and the Fortran routine's function).
-OOP_GROUPS : The object-oriented layer's own methods timed, by group: (module, class, methods, method prefix).
+MODEL_GROUPS : The model's, the driver's, and the bridge's own methods timed, by group: (module, class, methods,
+    method prefix).
 COMPILE : The group of Numba's compiling and cache loading.
 OTHER : The group of what no wrapper covers.
 
@@ -61,10 +61,10 @@ import types
 from collections import defaultdict
 from pathlib import Path
 
-# The routines on the solar run's path (gcov; tests/results.md, Nov 14, 2026, The path), by group: the queue's groups,
-# with the rezoning split from the structure, the starting model and the table readers counted as setup, and the
-# writers as output (Nov 15, 2026); the settling of the test suite's diffusion cases, and op954d, the opacity's
-# interpolation in Z (Nov 20, 2026).
+# The routines on the solar run's path (gcov; docs/checks/replays.md, The replays of the solar path), by group: the
+# queue's groups, with the rezoning split from the structure, the starting model and the table readers counted as
+# setup, and the writers as output; the settling of the test suite's diffusion cases, and op954d, the opacity's
+# interpolation in Z.
 GROUPS = {
     "eos": ["eqbound06.eqbound06", "eqrelv.eqrelv", "eqsaha.eqsaha", "eqscve.eqscve", "eqscvg.eqscvg",
             "eqstat.eqstat", "eqstat2.eqstat2", "esac06.esac06", "gmass06.gmass06", "mu.mu", "oeqos06.oeqos06",
@@ -96,15 +96,15 @@ GROUPS = {
     "output": ["putmodel2.putmodel2", "putstore.putstore", "wrthead.wrthead", "wrtlst.wrtlst",
                "wrtout.wrtout"],
 }
-OOP_GROUPS = {
-    "model (OOP)": [("pyrec_oop.model", "Model", ["model", "copy"], "_stage_"),
-                    ("pyrec_oop.driver", "YRECDriver", ["run_kind", "_step"], None)],
-    "bridge (OOP)": [("pyrec_oop.bridge", "PyrecStorage", ["load", "store", "bind", "rebind"], None)],
+MODEL_GROUPS = {
+    "model": [("pyrec.model", "Model", ["model", "copy"], "_stage_"),
+                    ("pyrec.driver", "YRECDriver", ["run_kind", "_step"], None)],
+    "bridge": [("pyrec.support.bridge", "PyrecStorage", ["load", "store", "bind", "rebind"], None)],
 }
 
 COMPILE = "numba compile/load"  # Dispatcher.compile: the disk cache's loading, or compiling.
 OTHER = "other"  # main's own lines, unwrapped helpers, and what no wrapper covers.
-IMPORT = "import"  # Importing pyrec_oop.control.main (and with it Numba and every pyrec module).
+IMPORT = "import"  # Importing pyrec._translated.control.main (and with it Numba and every pyrec module).
 N_CALIBRATE = 200_000  # Calls of a no-op to measure the wrapper's cost.
 
 
@@ -123,8 +123,8 @@ class GroupTimer:
         Calls per group entered from another group (a group's calls in the table).
     compile_seconds : float
         Seconds in Numba's outermost "numba:compile" events.
-    oop_patched : int
-        The references to pyrec's routines replaced in pyrec_oop's modules and classes.
+    model_patched : int
+        The references to the translated routines replaced in pyrec's modules and classes.
 
     Methods
     -------
@@ -139,7 +139,7 @@ class GroupTimer:
         self.calls = defaultdict(int)
         self.entries = defaultdict(int)
         self.compile_seconds = 0.0
-        self.oop_patched = 0
+        self.model_patched = 0
         self._stack = [OTHER]
         self._last = time.perf_counter()
 
@@ -199,9 +199,9 @@ def install(timer: GroupTimer) -> list[str]:
     """Wrap the routines of GROUPS, and Numba's Dispatcher.compile, in a GroupTimer.
 
     Each routine's function is replaced, by identity, in every loaded pyrec module's namespace that holds it, and,
-    on the object-oriented path, in every loaded pyrec_oop module and its classes (functions and static methods);
-    the OOP layer's own methods (OOP_GROUPS) are timed as groups of their own. Only plain Python functions are
-    wrapped: A Numba dispatcher (a kernel) is left alone, since other kernels call it.
+    on the Model's path, in every loaded pyrec module and its classes (functions and static methods); the model's,
+    the driver's, and the bridge's own methods (MODEL_GROUPS) are timed as groups of their own. Only plain Python
+    functions are wrapped: A Numba dispatcher (a kernel) is left alone, since other kernels call it.
 
     Parameters
     ----------
@@ -214,17 +214,17 @@ def install(timer: GroupTimer) -> list[str]:
         The labels not wrapped, each with the reason.
 
     """
-    from pyrec_oop import layout  # where each YREC file's module is
+    from pyrec.support import layout  # where each YREC file's module is
 
     skipped = []
-    oop = os.environ.get("PYREC_FAMILIES", "1") != "0"
-    if oop:
+    model = os.environ.get("PYREC_FAMILIES", "1") != "0"
+    if model:
         try:
-            for name in ("pyrec_oop.model", "pyrec_oop.driver", "pyrec_oop.bridge"):
+            for name in ("pyrec.model", "pyrec.driver", "pyrec.support.bridge"):
                 importlib.import_module(name)
         except ImportError as err:
-            oop = False
-            skipped.append(f"pyrec_oop: {err}")
+            model = False
+            skipped.append(f"pyrec: {err}")
     for labels in GROUPS.values():  # a timed routine's module loaded now, so that a later import takes the wrapper
         for label in labels:
             try:
@@ -248,8 +248,8 @@ def install(timer: GroupTimer) -> list[str]:
                 for key, value in list(vars(m).items()):
                     if value is fn:
                         setattr(m, key, timed)
-    if oop:
-        timer.oop_patched = _install_oop(timer, wrapped)
+    if model:
+        timer.model_patched = _install_model(timer, wrapped)
 
     # Numba: Dispatcher.compile (load from the disk cache, or compile), and the compile events.
     try:
@@ -287,9 +287,10 @@ def install(timer: GroupTimer) -> list[str]:
     return skipped
 
 
-def _install_oop(timer: GroupTimer, wrapped: dict) -> int:
-    """The object-oriented layer: pyrec's routines replaced by their timed wrappers in every loaded pyrec_oop module
-    and class (functions and static methods), and the OOP layer's own methods (OOP_GROUPS) wrapped.
+def _install_model(timer: GroupTimer, wrapped: dict) -> int:
+    """The Model's path: the translated routines replaced by their timed wrappers in every loaded pyrec module and
+    class (functions and static methods), and the model's, the driver's, and the bridge's own methods (MODEL_GROUPS)
+    wrapped.
 
     Parameters
     ----------
@@ -307,7 +308,7 @@ def _install_oop(timer: GroupTimer, wrapped: dict) -> int:
 
     patched = 0
     for name, m in list(sys.modules.items()):
-        if not name.startswith("pyrec_oop.") or m is None:
+        if not name.startswith("pyrec.") or m is None:
             continue
         for key, value in list(vars(m).items()):
             if id(value) in wrapped:
@@ -321,7 +322,7 @@ def _install_oop(timer: GroupTimer, wrapped: dict) -> int:
                     elif id(cv) in wrapped:
                         setattr(value, ck, wrapped[id(cv)])
                         patched += 1
-    for group, specs in OOP_GROUPS.items():
+    for group, specs in MODEL_GROUPS.items():
         labels = GROUPS.setdefault(group, [])
         for mod, cls_name, names, prefix in specs:
             cls = getattr(sys.modules[mod], cls_name)
@@ -406,13 +407,13 @@ def report(timer: GroupTimer, total: float, import_s: float, cost: float, skippe
             continue
         sec, n = timer.seconds[label], timer.calls[label]
         lines.append(f"| {label} | {timer.group_of[label]} | {sec:.3f} | {n:,} | {sec / n * 1e6:,.1f} |")
-    if timer.oop_patched:
-        lines += ["", f"The object-oriented path: {timer.oop_patched} references to pyrec's routines timed in "
-                      "pyrec_oop's modules and classes."]
+    if timer.model_patched:
+        lines += ["", f"The Model's path: {timer.model_patched} references to the translated routines timed "
+                      "in the package's modules and classes."]
     if skipped:
         lines += ["", "Not wrapped: " + "; ".join(skipped) + "."]
     data = {"total": total, "compile_events": timer.compile_seconds, "wrapper_cost": cost,
-            "oop_groups": [g for g in OOP_GROUPS if g in GROUPS], "oop_patched": timer.oop_patched,
+            "model_groups": [g for g in MODEL_GROUPS if g in GROUPS], "model_patched": timer.model_patched,
             "groups": {g: {"seconds": groups[g], "entries": timer.entries.get(g, 0)} for g in order},
             "routines": {lab: {"group": timer.group_of[lab], "seconds": timer.seconds[lab],
                                "calls": timer.calls[lab]} for lab in timer.calls}}
@@ -420,7 +421,8 @@ def report(timer: GroupTimer, total: float, import_s: float, cost: float, skippe
 
 
 def main(argv: list[str] | None = None) -> None:
-    """The command line: install the timers, run pyrec_oop.control.main.main() on the namelists, write the table.
+    """The command line: install the timers, run pyrec._translated.control.main.main() on the namelists, write the
+    table.
 
     Parameters
     ----------
@@ -432,23 +434,23 @@ def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--out", type=Path, required=True, help="the Markdown table's file")
     ap.add_argument("--json", type=Path, help="the numbers' file")
-    ap.add_argument("nml", nargs=2, help="the run's two namelists, as pyrec_oop.control.main takes them")
+    ap.add_argument("nml", nargs=2, help="the run's two namelists, as pyrec._translated.control.main takes them")
     args = ap.parse_args(argv)
     cost = wrapper_cost()
     t_start = time.perf_counter()
 
     # Step 1: Import pyrec (Numba and every pyrec module), then install the timers.
     t0 = time.perf_counter()
-    import pyrec_oop.control.main
+    import pyrec._translated.control.main
     import_s = time.perf_counter() - t0
     timer = GroupTimer()
     skipped = install(timer)
 
-    # Step 2: The run, as `python -m pyrec_oop.control.main NML1 NML2` (parmin reads sys.argv); it ends with STOP.
-    sys.argv = ["pyrec_oop.control.main"] + args.nml
+    # Step 2: The run, as `python -m pyrec NML1 NML2` (parmin reads sys.argv); it ends with STOP.
+    sys.argv = ["pyrec"] + args.nml
     status = 0
     try:
-        pyrec_oop.control.main.main()
+        pyrec._translated.control.main.main()
     except SystemExit as stop:
         status = stop.code if isinstance(stop.code, int) else 0
     finally:

@@ -1,9 +1,9 @@
-"""accel.py's two changes to how Numba compiles pyrec's kernels (Dec 3, 2026): a kernel of a pyrec module still
-reads a negative constant index as Python does, and a kernel called by another gives its plain result."""
+"""accel.py's two changes to how Numba compiles pyrec's kernels: a kernel of a pyrec module still reads a negative
+constant index as Python does, and a kernel called by another gives its plain result."""
 import numpy as np
 import pytest
 
-from pyrec_oop import accel
+from pyrec.support import accel
 
 pytestmark = pytest.mark.skipif(not accel.HAVE_NUMBA, reason="Numba is not installed")
 
@@ -36,7 +36,7 @@ def test_constant_negative_index():
     assert _last_plus_nb(a, 3) == _last_plus(a, 3) == 12.0
     # This test's module is not pyrec's, so its kernels keep Numba's test; the pattern for pyrec's own is checked.
     assert accel._OWN_KERNEL.match("_ZN5pyrec6esac0610_esac06_nbB2v1")
-    assert accel._OWN_KERNEL.match("_ZN9pyrec_oop5shear18_stability_loop_nbB2v1")
+    assert accel._OWN_KERNEL.match("_ZN9pyrec5shear18_stability_loop_nbB2v1")
     assert accel._OWN_KERNEL.match("_ZN22_gen_coefft__abcdef0123")
     assert not accel._OWN_KERNEL.match("_ZN6pyrecx3foo1fB2v1")
     assert not accel._OWN_KERNEL.match("_ZN7cpython5pyrec6esac0610_esac06_nbB2v1")

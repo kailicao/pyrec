@@ -1,6 +1,6 @@
-"""Replay tests of the other equations of state (the test suite's family E): eqstat2's Saha and relativistic-gas
-branches (eqsaha, eqrelv) and the SCV equation of state (eqscve, eqscvg), on calls recorded from two of YREC's
-test-suite cases.
+"""Replay tests of the other equations of state, a feature of YREC's test suite beyond the solar path: eqstat2's Saha
+and relativistic-gas branches (eqsaha, eqrelv) and the SCV equation of state (eqscve, eqscvg), on calls recorded from
+two of YREC's test-suite cases.
 
 Each routine's recorded calls (scripts/record_calls.py) are replayed as one sequence, in the recorded order, through
 the Fortran file isolated by f2py (in a fresh process, from its DATA values) and through pyrec (from its state at
@@ -16,7 +16,7 @@ input changed by one part in 1e12 changes the kernels' outputs.
     PYREC_QUICK=1 python -m pytest tests/test_ts_eos.py -x -k eqsaha   # while iterating on one routine
     python tests/test_ts_eos.py [NAME ...]          # the differences, routine by routine
 
-The recordings (Nov 20, 2026; BUILD/record/<set>, a cache out of git), each from its working folder
+The recordings (BUILD/record/<set>, a cache out of git), each from its working folder
 BUILD/test-cwd-<set>/, with $RC standing for `python3 <pyrec>/scripts/record_calls.py`:
 
 Set ts-eos, from Test_m0p3feh+0p0GS98_yaleeos_ZAMS (LOPALE06 and LSCV off: the Yale EOS, eqsaha and eqrelv under
@@ -37,7 +37,7 @@ dumps, 38 MB; the build about 75 s, the run 10 s):
         --models 0,6,7,8,15,35,65,105,155,205,260
     $RC --set ts-eos-scv run
 
-Each recorded run's track is byte-identical to the case's plain Fortran run (checked Nov 20, 2026). The case's
+Each recorded run's track is byte-identical to the case's plain Fortran run. The case's
 eqstat2 calls neither SCV routine in ts-eos (LSCV off) nor eqrelv nor eqsaha in ts-eos-scv in the models recorded
 there, so each routine is replayed from the set that reaches it (SET_OF). The test also needs PYREC_CASE set as for
 the recording only for the sandbox's namelist links, which this file sets itself per set (CASE_OF).
@@ -93,7 +93,7 @@ sys.path.insert(0, os.path.join(PYREC, "tests"))
 
 import record_calls as rc  # noqa: E402
 from conftest import PLAIN, quick_subset  # noqa: E402
-from pyrec_oop import accel  # noqa: E402
+from pyrec.support import accel  # noqa: E402
 
 
 # Step 1: The family's constants (gen_tests.py's skeleton from precheck.py's report, completed by hand).
@@ -108,7 +108,7 @@ NUMBA_SIDE = KERNELS | set()
 COMPILABLE = set()
 # The Fortran file of a routine whose file has another name.
 STEM = {}
-# What pyrec's function returns, in order ('result': a FUNCTION's value), as tests/test_eqstat.py states them.
+# What the translated function returns, in order ('result': a FUNCTION's value), as tests/test_eqstat.py states them.
 _EQ = ["t", "p", "dl", "d", "beta", "betai", "beta14", "rmu", "amu", "emu", "eta", "qdt", "qdp", "qcp", "dela",
        "qdtt", "qdtp", "qat", "qap", "qcpt", "qcpp", "ksaha"]
 RETURNS = {
@@ -124,12 +124,12 @@ CONTROL = {"eqrelv": "in__tl", "eqsaha": "in__tl", "eqscvg": "in__tl", "eqscve":
            "eqstat2_scv": "in__tl"}
 # The integer arguments that are unit numbers (record_calls.replay's units=), opened to files by the sandbox.
 UNITS = {}
-CALLBACKS = {}                                        # {routine: {argument: (f2py's, pyrec's)}}: none here
+CALLBACKS = {}                                        # {routine: {argument: (f2py's, the translation's)}}: none here
 LEAN = ("aeos06_mod.esk", "aeos06_mod.esk2", "aeos06_mod.t6list", "aeos06_mod.xz", "eeeos06_mod.epl",
     "scveos_mod.smix", "scveos_mod.tablenv", "scveos_mod.tablex", "scveos_mod.tabley", "scveos_mod.tablez")
 # The routines whose calls depend on earlier calls (precheck: state.sequence_replay): a prefix in the quick tier.
 SEQUENCE = {"eqrelv", "eqsaha", "eqscvg", "eqscve", "eqstat2"}
-# pyrec's files whose SAVE'd locals (module-level names) a dump cannot hold, restored before each pyrec sequence.
+# Translated files whose SAVE'd locals (module-level names) a dump cannot hold, restored before each Python sequence.
 SAVED = ["eqrelv", "eqsaha", "eqscve", "eqscvg", "eqstat2", "esac06", "gmass06", "kspline", "quadeos06",
     "t6rinteos06"]
 
@@ -260,7 +260,7 @@ def workdir(name: str) -> None:
 
 # --- The two sides ---------------------------------------------------------------------------------------------------
 
-INITIAL = rc.InitialState(SAVED)                      # pyrec's SAVE'd state at import, before any call
+INITIAL = rc.InitialState(SAVED)                      # the translated files' SAVE'd state at import, before any call
 
 
 def sequence(side: str, name: str, files: list, prepare: Callable = None) -> list:

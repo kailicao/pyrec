@@ -1,8 +1,8 @@
 """Settings shared by pyrec's tests (pytest reads this file first; the test files import quick_subset from it).
 
-The quick tier (Nov 15, 2026): with the environment variable PYREC_QUICK=1, each test replays a subset of the
-recorded calls, about 50 per routine, instead of every call; unset (or 0), every call is replayed, as before. The
-subset is chosen by quick_subset():
+The quick tier: with the environment variable PYREC_QUICK=1, each test replays a subset of the recorded calls,
+about 50 per routine, instead of every call; unset (or 0), every call is replayed. The subset is chosen by
+quick_subset():
 
     from conftest import QUICK, quick_subset
     files = quick_subset(dumps_of(name))                 # calls independent of each other: a spread

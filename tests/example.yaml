@@ -1,4 +1,4 @@
-# A sketch of a run's configuration (pyrec_oop.config.SCHEMA): settings grouped by family.
+# A sketch of a run's configuration (pyrec.config.SCHEMA): settings grouped by family.
 # A list is a grid axis; a setting that is itself a list (vector) is an axis only as a list of lists.
 run:
   n_kind_cards: 1

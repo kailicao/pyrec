@@ -1,24 +1,24 @@
-"""Check C of the MIX and main restructuring (Nov 20, 2026): MIX's sequence, as YREC runs it, against pyrec's mix and
-the object-oriented version's composition operator, bit for bit, with the switches the two whole runs do not set.
+"""MIX's sequence, as YREC runs it, against the translated mix and the families' composition operator, bit for bit,
+with the switches the two whole runs do not set.
 
-A run of YREC's code path (pyrec's main with PYREC_FAMILIES=0, so that pyrec's main.step and crrect call mix) is
-stopped at its first calls of MIX: at level 1 in the 1 Msun ZAMS case, at levels 1, 3, and 4 in the solar model
-(Test_solarGS98_base). At each, pyrec's whole state (every module's arrays and scalars, the call's arrays) is saved,
-and for each variant of the switches (none; DPENV = 0.7; LSEMIC; LDIFY with GRSETT and with MICRODIFF; LMDOT with
-DMDT0 > 0; DPENV, LSEMIC, and LDIFY together) three versions run from that state:
+A run of YREC's code path (the translated main with PYREC_FAMILIES=0, so that the translated main.step and crrect call
+mix) is stopped at its first calls of MIX: at level 1 in the 1 Msun ZAMS case, at levels 1, 3, and 4 in the solar model
+(Test_solarGS98_base). At each, the translated code's whole state (every module's arrays and scalars, the call's arrays)
+is saved, and for each variant of the switches (none; DPENV = 0.7; LSEMIC; LDIFY with GRSETT and with MICRODIFF; LMDOT
+with DMDT0 > 0; DPENV, LSEMIC, and LDIFY together) three versions run from that state:
 
-- the reference, `_ref_mix`: MIX as pyrec ran it before the restructuring (pyrec-cand6's mix, with the network's
-  burn and the diffusion's settling, which its hooks called, written out), kept here frozen;
-- pyrec's `mix.mix`, as it is now;
-- pyrec_oop's `mixing.advance_composition` through YREC's families (Physics.yrec()), when the module exists.
+- the reference, `_ref_mix`: the translated MIX with the network's burn and the diffusion's settling, which its hooks
+  call, written out, kept here frozen;
+- the translated `mix.mix`;
+- `pyrec.mixing.advance_composition` through YREC's families (Physics.yrec()), when the module exists.
 
-Each leaves pyrec's state, the call's arrays, the returned values, and the lines written to the output units; the
-three must agree to the last bit (an exception, by its type and text). Then the state is put back, and the run goes
-on with pyrec's mix, until the calls checked are done. Python against Python: no Fortran runs.
+Each leaves the translated code's state, the call's arrays, the returned values, and the lines written to the output
+units; the three must agree to the last bit (an exception, by its type and text). Then the state is put back, and the
+run goes on with the translated mix, until the calls checked are done. Python against Python: no Fortran runs.
 
-The run happens in a child process (this file run as a script), so that pyrec's modules start fresh; the test reads
-its report. It needs YREC's clone beside the repository (`../yrec`: the sample case, the test suite, the inputs and
-start models) and takes about a minute or two.
+The run happens in a child process (this file run as a script), so that the package's modules start fresh; the test
+reads its report. It needs YREC's clone beside the repository (`../yrec`: the sample case, the test suite, the inputs
+and start models) and takes about a minute or two.
 
 Functions
 ---------
@@ -39,7 +39,7 @@ import numpy as np
 import pytest
 
 REPO = Path(__file__).resolve().parents[1]
-YREC = REPO.parent / 'yrec'
+YREC = Path(os.environ.get('YREC', REPO.parent / 'yrec'))
 CASES = {
     'zams': (YREC / 'sample_cases' / 'lowerMS' / 'SamplelowerMS_m1p0feh+0p0GS98_base_ZAMS', 4),
     'solar': (YREC / 'testsuite' / 'Test_solarGS98_base', 7),
@@ -57,15 +57,15 @@ VARIANTS = (
 LARGE = 400_000      # module arrays above this many elements (the tables) are read only: not saved
 
 
-# --- The reference: pyrec-cand6's MIX, frozen ---------------------------------------------------------------------
+# --- The reference: MIX with its hooks written out, frozen --------------------------------------------------------
 
 def _ref_settle(delts, hcomp, hd, hp, hr, hs, hs1, hstot, ht, lc, m, jenv):
-    """pyrec-cand6's mix._settle (mix.f lines 405-465), reading MIX's LCC from pyrec_oop.convection.mix."""
-    from pyrec_oop.io import constants_mod as c, iounits_mod, nmlpar_mod as nml
-    from pyrec_oop.utilities import libmvec
-    from pyrec_oop.convection import mix as M
-    from pyrec_oop.diffusion.grsett import grsett
-    from pyrec_oop.diffusion.microdiff import microdiff
+    """The reference's mix._settle (mix.f lines 405-465), reading MIX's LCC from pyrec._translated.convection.mix."""
+    from pyrec._translated.io import constants_mod as c, iounits_mod, nmlpar_mod as nml
+    from pyrec.support import libmvec
+    from pyrec._translated.convection import mix as M
+    from pyrec._translated.diffusion.grsett import grsett
+    from pyrec._translated.diffusion.microdiff import microdiff
     if hcomp[1, 1] < nml.xmin:
         nml.ldify = False
         return
@@ -97,13 +97,13 @@ def _ref_settle(delts, hcomp, hd, hp, hr, hs, hs1, hstot, ht, lc, m, jenv):
 
 def _ref_mix(delts, hcomp, hd, hl, hp, hr, hs, hs1, hs2, hstot, ht, itlvl, lc, m, ddage, jcore, jenv, mxzone, mxzon0,
              teffl, cmixl):
-    """pyrec-cand6's mix (mix.f lines 115-505), its hooks written out as the defaults ran them: the network's burn
+    """The reference mix (mix.f lines 115-505), its hooks written out as the defaults ran them: the network's burn
     (mix_burn with DDAGE = DELTS / CSECYR), the diffusion's settling (_ref_settle), the deuterium (mix_dburn)."""
-    from pyrec_oop import accel
-    from pyrec_oop.io import constants_mod as c, iounits_mod, nmlpar_mod as nml
-    from pyrec_oop.convection import mix as M
-    from pyrec_oop.convection.convec import convec
-    from pyrec_oop.convection.sconvec import sconvec
+    from pyrec.support import accel
+    from pyrec._translated.io import constants_mod as c, iounits_mod, nmlpar_mod as nml
+    from pyrec._translated.convection import mix as M
+    from pyrec._translated.convection.convec import convec
+    from pyrec._translated.convection.sconvec import sconvec
     nspec = 15 if nml.lexcom else 11
     ddage = delts / c.csecyr
     lcc = M.lcc
@@ -149,7 +149,7 @@ def _module_state() -> dict:
     """Every pyrec module's arrays (but the large tables) and scalars, copied."""
     out = {}
     for name, mod in list(sys.modules.items()):
-        if mod is None or not name.startswith('pyrec_oop.'):
+        if mod is None or not name.startswith('pyrec.'):
             continue
         for k, v in list(vars(mod).items()):
             if k.startswith('__'):
@@ -206,15 +206,15 @@ def _child(case: str, out: str) -> None:
     os.environ.update(YREC_INPUT=str(YREC / 'input'), YREC_START=str(start), YREC_OUTPUT=str(work),
                       PYREC_FAMILIES='0', PYREC_IO='text')
     os.chdir(work)
-    sys.argv = ['pyrec_oop.control.main', f'{stem}.nml1', f'{stem}.nml2']
+    sys.argv = ['pyrec', f'{stem}.nml1', f'{stem}.nml2']
 
-    from pyrec_oop.solver import crrect as crrect_m
-    from pyrec_oop.io import iounits_mod, nmlpar_mod as nml
-    from pyrec_oop.control import main as main_m
-    from pyrec_oop.convection import mix as mix_m
+    from pyrec._translated.solver import crrect as crrect_m
+    from pyrec._translated.io import iounits_mod, nmlpar_mod as nml
+    from pyrec._translated.control import main as main_m
+    from pyrec._translated.convection import mix as mix_m
     try:
-        from pyrec_oop import mixing
-        from pyrec_oop.physics import Physics
+        from pyrec import mixing
+        from pyrec.physics import Physics
         physics = Physics.yrec()
     except ImportError:
         mixing = physics = None
@@ -232,12 +232,12 @@ def _child(case: str, out: str) -> None:
     names = ('delts', 'hcomp', 'hd', 'hl', 'hp', 'hr', 'hs', 'hs1', 'hs2', 'hstot', 'ht', 'itlvl', 'lc', 'm',
              'ddage', 'jcore', 'jenv', 'mxzone', 'mxzon0', 'teffl', 'cmixl')
 
-    def oop(*args):
+    def families(*args):
         """The composition operator through YREC's families, on a State-like view of MIX's arguments, the zones
         written where MIX's caller keeps them (mxzone, mxzon0 as passed; MRZONE, MIX's own)."""
         from types import SimpleNamespace
-        from pyrec_oop.io import constants_mod
-        from pyrec_oop.solver import oldmod_mod
+        from pyrec._translated.io import constants_mod
+        from pyrec._translated.solver import oldmod_mod
         a = dict(zip(names, args))
         st = SimpleNamespace(
             composition=a['hcomp'], log_density=a['hd'], luminosity=a['hl'], log_pressure=a['hp'],
@@ -249,7 +249,7 @@ def _child(case: str, out: str) -> None:
         zones = mixing.advance_composition(st, physics, a['delts'], a['itlvl'], out)
         return a['delts'] / constants_mod.csecyr, zones.core_shell, zones.envelope_base_shell
 
-    versions = [('ref', _ref_mix), ('pyrec', current)] + ([('oop', oop)] if mixing is not None else [])
+    versions = [('ref', _ref_mix), ('pyrec', current)] + ([('families', families)] if mixing is not None else [])
 
     def intercept(*args):
         n = len(report)

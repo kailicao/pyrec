@@ -10,17 +10,16 @@ and the assembly of every compiled overload of every Numba dispatcher in the giv
   bounds : bounds checks: the "index is out of bounds" message constants (none with boundscheck=False).
   raises : exception exits of any kind (the excinfo stores that Numba writes before an error return).
   calls : calls of other compiled Numba functions left in the IR (not inlined), NRT and LLVM intrinsics excluded.
-
-Numba's wrappers for calls from Python (unboxing the arguments, once per call) are left out of every count.
   fma : fused multiply-adds in the assembly (vfmadd/vfmsub/vfnmadd/vfnmsub).
   packed : packed double-precision arithmetic in the assembly on ymm or zmm registers (vectorized loops).
   sigs : the number of compiled signatures of the dispatcher.
 
-The counts are of the function's whole compiled library: what it inlined is counted in it, and a callee compiled
-apart is counted in its own row. Overloads loaded from Numba's disk cache carry no IR, so the driver should run with
-an empty cache (NUMBA_CACHE_DIR pointing at a fresh folder, the default here: --fresh-cache).
+Numba's wrappers for calls from Python (unboxing the arguments, once per call) are left out of every count. The counts
+are of the function's whole compiled library: what it inlined is counted in it, and a callee compiled apart is counted
+in its own row. Overloads loaded from Numba's disk cache carry no IR, so the driver should run with an empty cache
+(NUMBA_CACHE_DIR pointing at a fresh folder, the default here: --fresh-cache).
 
-  python scripts/numba_audit.py --package pyrec_oop --out audit.md -m pyrec_oop.control.main NML1 NML2
+  python scripts/numba_audit.py --package pyrec --out audit.md -m pyrec NML1 NML2
   python scripts/numba_audit.py --package OTHER --out audit.md --script SCRIPT ARGS   # another package's script
 
 Functions

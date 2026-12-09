@@ -1,8 +1,8 @@
 """Unit tests of the EOS block's and eqstat2's chain's utility functions against the Fortran lines they translate.
 
-The OPAL 2006 EOS (esac06, rhoofp06, radsub06) and eqstat2's chain (eqstat2, eqsaha, eqrelv, mu) were reorganized in
-step (b) (Nov 15, 2026): each routine's small utility functions (its own copies, named with the routine as prefix)
-are tested here, before the routine-level replays of tests/test_eos06.py and tests/test_eqstat.py.
+In the OPAL 2006 EOS (esac06, rhoofp06, radsub06) and eqstat2's chain (eqstat2, eqsaha, eqrelv, mu), each routine's
+small utility functions (its own copies, named with the routine as prefix) are tested here, before the routine-level
+replays of tests/test_eos06.py and tests/test_eqstat.py.
 
 How a utility is tested (as tests/test_evolution_util.py): The Fortran lines it translates are copied from yrec/src
 at test time, by line range, into a subroutine with the routine's own declarations and DATA (its header, from its
@@ -47,22 +47,22 @@ import pytest
 HERE = os.path.dirname(os.path.abspath(__file__))
 PYREC = os.path.dirname(HERE)
 PROJ = os.path.dirname(PYREC)
-YREC_SRC = os.path.join(PROJ, "yrec", "src")
+YREC_SRC = os.path.join(os.environ.get("YREC", os.path.join(PROJ, "yrec")), "src")
 BUILD = os.environ.get("BUILD", os.path.join(PROJ, "build"))
 UNIT = os.path.join(BUILD, "test-cwd", "unit-eos")  # Compiled snippets, keyed by their source's hash.
 sys.path.insert(0, PYREC)
 
-from pyrec_oop.eos import aeos06_mod  # noqa: E402
-from pyrec_oop.eos import eqbound06 as eqbound06_m  # noqa: E402
-from pyrec_oop.eos import eqrelv as eqrelv_m  # noqa: E402
-from pyrec_oop.eos import eqsaha as eqsaha_m  # noqa: E402
-from pyrec_oop.eos import eqstat2 as eqstat2_m  # noqa: E402
-from pyrec_oop.eos import esac06 as esac06_m  # noqa: E402
-from pyrec_oop.eos import mu as mu_m  # noqa: E402
-from pyrec_oop.eos import oeqos06 as oeqos06_m  # noqa: E402
-from pyrec_oop.eos import radsub06 as radsub06_m  # noqa: E402
-from pyrec_oop.eos import rhoofp06 as rhoofp06_m  # noqa: E402
-from pyrec_oop.eos import setscv as setscv_m  # noqa: E402
+from pyrec._translated.eos import aeos06_mod  # noqa: E402
+from pyrec._translated.eos import eqbound06 as eqbound06_m  # noqa: E402
+from pyrec._translated.eos import eqrelv as eqrelv_m  # noqa: E402
+from pyrec._translated.eos import eqsaha as eqsaha_m  # noqa: E402
+from pyrec._translated.eos import eqstat2 as eqstat2_m  # noqa: E402
+from pyrec._translated.eos import esac06 as esac06_m  # noqa: E402
+from pyrec._translated.eos import mu as mu_m  # noqa: E402
+from pyrec._translated.eos import oeqos06 as oeqos06_m  # noqa: E402
+from pyrec._translated.eos import radsub06 as radsub06_m  # noqa: E402
+from pyrec._translated.eos import rhoofp06 as rhoofp06_m  # noqa: E402
+from pyrec._translated.eos import setscv as setscv_m  # noqa: E402
 
 FFLAGS = ["-ffixed-line-length-132", "-O3", "-w"]  # yrec/src/Makefile's release flags (warnings off).
 MODULES = ["aeos06_mod", "eeeos06_mod", "eos06misc_mod", "iounits_mod", "constants_mod", "comp_mod",

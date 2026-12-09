@@ -1,15 +1,15 @@
-"""Tests of the EOS family (OOP eos, Nov 18, 2026): names, State's saha_guess, the hook, and the default
-family against pyrec's eqstat bit for bit, without a whole run (pyrec's state set from the recorded qenv calls of
-pyrec's tests/test_envelope.py, tables included).
+"""Tests of the EOS family: names, State's saha_guess, the hook, and the default family against the translated eqstat
+bit for bit, without a whole run (the translated modules' state set from the recorded qenv calls of
+tests/test_envelope.py, tables included).
 
 Functions
 ---------
-test_names : EOSBase replaces Eos; NAMES maps every argument and result.
+test_names : EOSBase is the base class (no class Eos); NAMES maps every argument and result.
 test_state_saha_guess : State.saha_guess starts at YREC's DATA, copies deeply, survives the NPZ round trip.
-test_hook : families.py's EOS binding: the default family, pyrec's own binding, the plain calls routed.
+test_hook : hook.py's EOS binding: the default family, the translated routines' own binding, the plain calls routed.
 test_pyrec_binding : eqstat2._eos_point (the guess an argument) against eqstat2._eqstat2_k (gs.ssv), on recorded calls.
-test_family_vs_eqstat : EOS() and a plain-Python subclass on a small grid around recorded calls, against pyrec's eqstat
-    point by point (the guess carried alike).
+test_family_vs_eqstat : EOS() and a plain-Python subclass on a small grid around recorded calls, against the translated
+    eqstat point by point (the guess carried alike).
 
 Run from the repository (the kernels compile on first use; BUILD as for tests/test_envelope.py):
 
@@ -33,14 +33,16 @@ sys.path.insert(0, os.path.join(PYREC, "scripts"))
 import record_calls as rc  # noqa: E402
 import test_envelope as te  # noqa: E402
 
-from pyrec_oop.eos import eos06misc_mod, eqsaha, eqstat, eqstat2, esac06, scveos_mod  # noqa: E402
-from pyrec_oop import families  # noqa: E402
-from pyrec_oop import physics  # noqa: E402
-from pyrec_oop.eos.default import EOS, NAMES  # noqa: E402
-from pyrec_oop.family import PlainFamilyWarning  # noqa: E402
-from pyrec_oop.state import State, name_table  # noqa: E402
+from pyrec._translated.eos import eos06misc_mod, eqsaha, eqstat, eqstat2, esac06, scveos_mod  # noqa: E402
+from pyrec.support import hook as families  # noqa: E402
+from pyrec import physics  # noqa: E402
+from pyrec.physics.eos import EOS, NAMES  # noqa: E402
+from pyrec.family import PlainFamilyWarning  # noqa: E402
+from pyrec.state import State, name_table  # noqa: E402
 
 CALLS = (0, 7, 23, 51)        # recorded qenv calls (several models)
+needs_dumps = pytest.mark.skipif(not te.dumps_of("qenv"),
+                                 reason="no recordings in build/record/g2/dumps (record_calls.py)")
 
 
 @pytest.fixture(autouse=True, scope="module")
@@ -49,7 +51,7 @@ def _pyrec_modules_restored():
     put every pyrec module's variables back after this file, so that later test files see pyrec's defaults."""
     saved = {}
     for name, mod in list(sys.modules.items()):
-        if name.startswith("pyrec_oop.") and mod is not None:
+        if name.startswith("pyrec.") and mod is not None:
             saved[name] = {k: (v.copy() if isinstance(v, np.ndarray) else v) for k, v in vars(mod).items()
                            if not k.startswith("__")}
     yield
@@ -72,7 +74,7 @@ class PlainEOS(EOS):
 
 
 def _set_from(i):
-    """pyrec's module state of recorded qenv call i (tables included); returns (tl, pl, x, z)."""
+    """The translated modules' state of recorded qenv call i (tables included); returns (tl, pl, x, z)."""
     d = te.fill(te.load(te.dumps_of("qenv")[i]), "qenv")
     rc.set_pyrec(d)
     y = d["in__y"]
@@ -132,11 +134,12 @@ def test_state_saha_guess(tmp_path):
     assert State.from_npz(p).equals(s)
 
 
+@needs_dumps
 def test_hook():
     old = dict(families._installed)
     try:
         families._installed.pop("eos", None)
-        assert type(families.eos()) is EOS                   # the default when pyrec_oop imports
+        assert type(families.eos()) is EOS                   # the default when pyrec imports
         assert families.PyrecEOS.point is eqstat2._eos_point
         ea = families.eos_chain_args()
         assert len(ea) == 4 and ea[2] is eqsaha.sv and len(ea[1]) == len(eqstat.eos_args()) and ea[3].shape == (16,)
@@ -148,8 +151,8 @@ def test_hook():
                 return super().plain(*args)
 
         families.install(eos=Counting())
-        from pyrec_oop.solver import physic                     # their eqstat is families.eqstat now
-        from pyrec_oop.convection import sconvec                     # their eqstat is families.eqstat now
+        from pyrec._translated.solver import physic                     # their eqstat is families.eqstat now
+        from pyrec._translated.convection import sconvec                     # their eqstat is families.eqstat now
         assert physic.eqstat is families.eqstat and sconvec.eqstat is families.eqstat
         _set_from(0)
         f = np.zeros(4)
@@ -162,6 +165,7 @@ def test_hook():
         families._chains = None
 
 
+@needs_dumps
 def test_pyrec_binding():
     for i in CALLS:
         tl, pl, x, z = _set_from(i)
@@ -184,6 +188,7 @@ def test_pyrec_binding():
         assert res[0] == res[1], i
 
 
+@needs_dumps
 @pytest.mark.parametrize("i", CALLS)
 def test_family_vs_eqstat(i):
     tl, pl, x, z = _set_from(i)
@@ -204,7 +209,7 @@ def test_family_vs_eqstat(i):
     assert va.tobytes() == vb.tobytes() and a.ionization.tobytes() == b.ionization.tobytes()
     assert va.tobytes() == ref.tobytes()
     assert a.ionization.tobytes() == ref_ion.tobytes()
-    assert g_a.tobytes() == eqsaha.sv.tobytes()            # the State's guess ends where pyrec's does
+    assert g_a.tobytes() == eqsaha.sv.tobytes()            # the State's guess ends where eqsaha's does
     # A full composition passed in (as coefft passes the shell's column): the default reads X and Z only.
     comp = np.zeros((16,) + PL.shape)
     comp[1], comp[2], comp[3], comp[4] = x, 1.0 - x - z - 1e-5, z, 1e-5

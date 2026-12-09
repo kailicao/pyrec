@@ -1,24 +1,24 @@
-"""The step test (Nov 15, 2026, step 7 of the plan to the milestone): pyrec's main.step() advances one model from
-the Fortran's recorded state, and the state it leaves is compared with the Fortran's after the same model.
+"""The step test: the translated main.step() advances one model from the Fortran's recorded state, and the state it
+leaves is compared with the Fortran's after the same model.
 
-The recording (scripts/record_calls.py build --main-state; build/record/step7, a cache out of git) holds, at models
-30, 150, and 285 of YREC's solar sample case, main.f's locals and every variable of the modules main.f and its
-callees USE, at the top of the model loop's pass that computes the model and at its end (label 100). For each model:
-every module variable is set from the dump (the recorded run's folder in strings replaced by the sandbox's), a
-main.State is filled from main.f's locals, step() runs once in record_calls.py's sandbox (the output units opened to
-files there, the screen captured), and every State field and every module variable is compared with what the
-Fortran left (record_calls.diff: NaN-safe; RTOL below), and the step's screen lines are looked for, as one block, in
-the recorded run's screen output.
+The recording (scripts/record_calls.py build --main-state; build/record/step7, a cache out of git) holds, at models 30,
+150, and 285 of YREC's solar sample case, main.f's locals and every variable of the modules main.f and its callees USE,
+at the top of the model loop's pass that computes the model and at its end (label 100). For each model: every module
+variable is set from the dump (the recorded run's folder in strings replaced by the sandbox's), a main.MainLocals is
+filled from main.f's locals, step() runs once in record_calls.py's sandbox (the output units opened to files there, the
+screen captured), and every MainLocals field and every module variable is compared with what the Fortran left
+(record_calls.diff: NaN-safe; RTOL below), and the step's screen lines are looked for, as one block, in the recorded
+run's screen output.
 
-What a dump cannot hold: the routines' SAVE'd locals (eqsaha's starting guess, coefft's EG, engeb's rates, crrect's
-and hpoint's saved values, ...). pyrec's start from their values at import, or from the previous model tested in the
-same process, while the Fortran's carry the run's history; a difference that the recordings of single routines do
-not show may come from them.
+What a dump cannot hold: the routines' SAVE'd locals (eqsaha's starting guess, coefft's EG, engeb's rates, crrect's and
+hpoint's saved values, ...). The translated routines' start from their values at import, or from the previous model
+tested in the same process, while the Fortran's carry the run's history; a difference that the recordings of single
+routines do not show may come from them.
 
     PYREC_QUICK=1 python -m pytest tests/test_step.py   # from a working folder under build/; skips without dumps
     python tests/test_step.py [30 150 285]              # a report of the largest differences
 
-The recording, from build/test-cwd-step7/ (tests/results.md, Nov 15, 2026: the step test):
+The recording, from build/test-cwd-step7/ (docs/checks/replays.md, The step test):
     python ../../pyrec/scripts/record_calls.py --set step7 build ctol_mod --main-state --models 30,150,285
     python ../../pyrec/scripts/record_calls.py --set step7 run --no-compress
 """
@@ -43,7 +43,7 @@ sys.path.insert(0, os.path.join(PYREC, "scripts"))
 
 import record_calls as rc  # noqa: E402
 from conftest import quick_subset  # noqa: E402
-from pyrec_oop import layout  # noqa: E402
+from pyrec.support import layout  # noqa: E402
 
 rc.REC = GROUP                                        # the sandbox: build/record/step7/replay
 
@@ -53,7 +53,7 @@ RTOL = 0.0      # the aim: the Fortran's state to the last bit
 # Elements set from a SAVE'd local the dump cannot hold, compared apart and reported, not failed: {module variable:
 # (how many leading elements, their name)}. ATMOR(1) is envint's first DELTR, (TAUN - TAUP)/(...) with TAUP, OP,
 # and DP left by envint's previous call (suspected bug 3 on envint's page; envint.py: taup, op, dp); every other
-# element, and everything else, must agree (first found by this test, Nov 15, 2026: step7.md).
+# element, and everything else, must agree (first found by this test).
 KNOWN = {"atmstruct_mod.atmor": (1, "(1)")}
 
 
@@ -71,8 +71,8 @@ def load(path: str) -> dict:
 
 
 def set_modules(d: dict, run_dir: str) -> None:
-    """Every module variable of dump d into pyrec's modules (record_calls.set_pyrec), the recorded run's folder in
-    strings replaced by run_dir (so that nothing is written into the recorded run)."""
+    """Every module variable of dump d into the translated modules (record_calls.set_pyrec), the recorded run's folder
+    in strings replaced by run_dir (so that nothing is written into the recorded run)."""
     rec = rc.recorded_run()
     fixed = {}
     for k, v in d.items():
@@ -84,10 +84,10 @@ def set_modules(d: dict, run_dir: str) -> None:
 
 
 def state_from(d: dict):
-    """A main.State filled from dump d's main.f locals (arrays copied into the State's, with Fortran's shapes
+    """A main.MainLocals filled from dump d's main.f locals (arrays copied into its own, with Fortran's shapes
     padded)."""
-    from pyrec_oop.control import main as pm
-    s = pm.State()
+    from pyrec._translated.control import main as pm
+    s = pm.MainLocals()
     missing = []
     for f in dataclasses.fields(s):
         key = f"in__{f.name}"
@@ -106,7 +106,7 @@ def state_from(d: dict):
         else:
             setattr(s, f.name, rc._str(v))
     if missing:
-        raise KeyError(f"State fields not in the dump: {missing}")
+        raise KeyError(f"MainLocals fields not in the dump: {missing}")
     return s
 
 
@@ -118,7 +118,7 @@ def run_step(model: int, perturb=None):
     """step() once from the state before `model`: (outcome, {name: (abs, rel)} for every compared value, the
     screen text, the number of screen lines not found in the recorded run's screen). perturb(d), if given, changes
     the dump's inputs first (the control: the comparison must then fail)."""
-    from pyrec_oop.control import main as pm
+    from pyrec._translated.control import main as pm
     d = load(dump_of(model))
     if perturb is not None:
         perturb(d)
@@ -207,10 +207,10 @@ if pytest is not None:
 
     @skip
     def test_fields_recorded():
-        """Every State field is one of main.f's recorded locals."""
-        from pyrec_oop.control import main as pm
+        """Every MainLocals field is one of main.f's recorded locals."""
+        from pyrec._translated.control import main as pm
         d = load(dump_of(MODELS[0]))
-        assert [f.name for f in dataclasses.fields(pm.State) if f"in__{f.name}" not in d] == []
+        assert [f.name for f in dataclasses.fields(pm.MainLocals) if f"in__{f.name}" not in d] == []
 
 
 if __name__ == "__main__":

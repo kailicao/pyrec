@@ -1,10 +1,10 @@
-"""Unit tests of pyrec's E-format helpers against gfortran's own output.
+"""Unit tests of the translated routines' E-format helpers against gfortran's own output.
 
 Fortran's Ew.d edit descriptor writes a mantissa in [0.1, 1) under the default scale factor 0P (0.12345E+01) and one
-digit before the point under 1P (1.2345E+00); Python's `{:w.dE}` equals 1PEw.d only. Each output file that writes a
-0P field has its own helper (each routine its own copy), and wrtout.py has one with a scale
-argument. The final review of Nov 15 (tests/results.md) checked all of them against gfortran on 4,017 values
-under 12 widths (48,204 fields); this file is that check as a test.
+digit before the point under 1P (1.2345E+00); Python's `{:w.dE}` equals 1PEw.d only. Each output file that writes a 0P
+field has its own helper (each routine its own copy), and wrtout.py has one with a scale argument. This file checks all
+of them against gfortran on 4,017 values under 12 widths (48,204 fields) (docs/checks/replays-setup-output.md, Fortran's
+E fields without `1P`).
 
 How: A small Fortran program reads the values (raw doubles, stream access) and writes each under every format, one
 field a line; it is compiled with gfortran at test time (the test is skipped without gfortran). Each helper must give
@@ -44,12 +44,12 @@ import pytest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 
-from pyrec_oop.io import calcad, parmin, putmodel2, putstore, starin, stitch, wrtmod  # noqa: E402
-from pyrec_oop.atmosphere import envint  # noqa: E402
-from pyrec_oop.timestep import htimer  # noqa: E402
-from pyrec_oop.control import main  # noqa: E402
-from pyrec_oop.eos import readcoeos06  # noqa: E402
-from pyrec_oop.io import wrtout  # noqa: E402
+from pyrec._translated.io import calcad, parmin, putmodel2, putstore, starin, stitch, wrtmod  # noqa: E402
+from pyrec._translated.atmosphere import envint  # noqa: E402
+from pyrec._translated.timestep import htimer  # noqa: E402
+from pyrec._translated.control import main  # noqa: E402
+from pyrec._translated.eos import readcoeos06  # noqa: E402
+from pyrec._translated.io import wrtout  # noqa: E402
 
 SEED = 20261115
 N_RANDOM = 4000
@@ -57,7 +57,7 @@ N_RANDOM = 4000
 # the leading 0 (w = d + 6) of a negative value.
 FORMATS = ((16, 8), (23, 16), (12, 4), (13, 5), (14, 6), (11, 3), (16, 9), (10, 3), (9, 2), (24, 16), (7, 1), (11, 5))
 
-# The 0P helpers, one per output file (tests/results.md, Nov 15, 2026: the final review).
+# The 0P helpers, one per output file (docs/checks/replays-setup-output.md, Fortran's E fields without `1P`).
 E0_HELPERS = {
     "stitch._e0": stitch._e0,
     "putmodel2._e0": putmodel2._e0,
@@ -162,9 +162,9 @@ def test_e0_helpers(name, gfortran_fields):
 
 
 def test_wrtout_e(gfortran_fields):
-    """wrtout._e under 1P on every field, and under 0P where the field holds the leading 0 (w >= d + 7: the narrow
-    0P field, where gfortran drops the 0 and wrtout writes '*'s, is not on wrtout's path; tests/results.md, Nov 15,
-    2026: the final review)."""
+    """wrtout._e under 1P on every field, and under 0P where the field holds the leading 0 (w >= d + 7: the narrow 0P
+    field, where gfortran drops the 0 and wrtout writes '*'s, is not on wrtout's path;
+    docs/checks/replays-setup-output.md)."""
     x = values()
     bad = []
     for w, d in FORMATS:
@@ -199,9 +199,9 @@ def test_e0_column():
 
 
 def test_e0_block():
-    """_e0_block (the shell table's 0PE16.8 columns at once, Nov 20, 2026) equals _e0(x, 16, 8) field by field, zeros
-    of both signs and roundings up to the next decade included; it declines (None) for an exponent of three digits
-    or a result beyond E+99, which _e0's other branches write."""
+    """_e0_block (the shell table's 0PE16.8 columns at once) equals _e0(x, 16, 8) field by field, zeros of both signs
+    and roundings up to the next decade included; it declines (None) for an exponent of three digits or a result beyond
+    E+99, which _e0's other branches write."""
     rng = np.random.default_rng(20261120)
     x = values()
     x = x[np.abs(x) < 9.0e97]
@@ -218,11 +218,11 @@ def test_e0_block():
 
 
 def test_format60_kernel():
-    """putmodel2's kernel for the shell table (Dec 2, 2026) writes each field as the %-formats and _e0 do: F18.14,
-    F12.9, 1PE24.16, and 0PE16.8, on random values, zeros of both signs, exact ties (dyadic values and odd halves of
-    the last digit), and the values beside each power of ten; it declines (False, None) only what they write
-    differently or it does not cover. Whole tables too, against FORMAT_60 row by row."""
-    from pyrec_oop import accel
+    """putmodel2's kernel for the shell table writes each field as the %-formats and _e0 do: F18.14, F12.9, 1PE24.16,
+    and 0PE16.8, on random values, zeros of both signs, exact ties (dyadic values and odd halves of the last digit), and
+    the values beside each power of ten; it declines (False, None) only what they write differently or it does not
+    cover. Whole tables too, against FORMAT_60 row by row."""
+    from pyrec.support import accel
     if not accel.USE_NUMBA:
         pytest.skip("the kernel needs Numba")
     rng = np.random.default_rng(20261202)
@@ -245,7 +245,7 @@ def test_format60_kernel():
                 assert not math.isfinite(x) or abs(x) >= 9.999999999999999e16 or abs(x) < 1.1e-99, x
             if putmodel2._e_field(out, 0, 0, 16, 8, False, x, t):
                 assert text(16) == putmodel2._e0(x, 16, 8), x
-            else:                                            # exponents of three digits are written (Dec 3, 2026)
+            else:                                            # exponents of three digits are written
                 assert not math.isfinite(x) or abs(x) >= 9.9999999e7, x
 
     edge = [0.0, 0.5, 1.5, 2.5, 0.125, 1e-14, 5e-15, 1.5e-14, 2.5e-14, 4.9999999999999996e-15, 5e-10, 1e-16,
@@ -282,9 +282,9 @@ def test_format60_kernel():
             return "\n".join([putmodel2.FORMAT_60 % row for row in rows])
 
         assert putmodel2._format60(m, hs, hr, hl, hp, ht, hd, omega, lc, hcomp) == table()
-    # Shells the kernel declines are written by the %-format, line by line, and the kernel resumes (Dec 3, 2026):
-    # exponents of three digits (a helium-burning core's abundances), in single shells, in a run of shells, and in
-    # the first and last shells.
+    # Shells the kernel declines are written by the %-format, line by line, and the kernel resumes: exponents of three
+    # digits (a helium-burning core's abundances), in single shells, in a run of shells, and in the first and last
+    # shells.
     hl[3] = 1.0e-120
     hcomp[4:16, 10:60] *= 1.0e-130
     hcomp[7, 1] = 3.0e-111
@@ -296,8 +296,8 @@ def test_format60_kernel():
 
 def test_list_real():
     """iounits_mod.list_real against gfortran 13.2's list-directed WRITE of REAL(8) values (`write(*,*) 'X', v`),
-    recorded on OSC's Cardinal cluster (Nov 20, 2026); 200,000 random values also matched there."""
-    from pyrec_oop.io.iounits_mod import list_real
+    recorded on OSC's Cardinal cluster; 200,000 random values also matched there."""
+    from pyrec._translated.io.iounits_mod import list_real
     cases = [(10.862256063373710, '   10.862256063373710     '), (-10395705.381181145, '  -10395705.381181145     '),
              (0.0, '   0.0000000000000000     '), (-1.0, '  -1.0000000000000000     '),
              (0.1, '  0.10000000000000001     '), (0.099999, '   9.9999000000000005E-002'),

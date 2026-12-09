@@ -1,4 +1,5 @@
-"""Tests of the rotation routines the 2 Msun case never calls, on calls recorded from Test_m0p8..._cus_TAMS.
+"""Tests of the rotation routines that tests/test_ts_rotation.py's 2 Msun case never calls, on calls recorded from
+Test_m0p8..._cus_TAMS.
 
 The case: a rotating 0.8 Msun model (models 26-788) with a convective envelope, the custom wind law (AWIND = "CUS",
 so mwind and mcowind call amcalc), deuterium (midmod calls dburnm), and settling of helium and metals (rotmix calls
@@ -6,7 +7,7 @@ the microdiff routines). The machinery is tests/test_ts_rotation.py's (set ts-ro
 
     python -m pytest tests/test_ts_rotwind.py       # from build/test-cwd-ts-rotwind/; skips without recordings
 
-The recording (Nov 20, 2026, on OSC's Cardinal: the build 1 min 2 s, the run 2 min 58 s with the conversion; 87
+The recording (on OSC's Cardinal: the build 1 min 2 s, the run 2 min 58 s with the conversion; 87
 dumps, 14 MB; the recorded run's .track, .last, .store, .snu, and .full the same as a plain run's), from
 build/test-cwd-ts-rotwind/:
     export PYREC_CASE=testsuite/Test_m0p8feh+0p0GS98_rotp8p0d0p1mag1e4cus_TAMS
@@ -61,7 +62,7 @@ sys.path.insert(0, os.path.join(PYREC, "tests"))
 
 import record_calls as rc  # noqa: E402
 from conftest import PLAIN, quick_subset  # noqa: E402
-from pyrec_oop import accel  # noqa: E402
+from pyrec.support import accel  # noqa: E402
 
 rc.REC = GROUP                                        # replay()'s sandbox: build/record/ts-rotwind/replay
 rc.CASE = CASE                                        # the case whose namelists the sandbox links
@@ -78,7 +79,7 @@ CONTROLS = []
 COMPILABLE = set(ORDER) - KERNELS
 # The Fortran file of a routine whose file has another name.
 STEM = {}
-# What pyrec's function returns, in order ('result': a FUNCTION's value), read from its source by the generator.
+# What the translated function returns, in order ('result': a FUNCTION's value), read from its source by the generator.
 RETURNS = {
     "intmom": ["him", "qiwm"],
     "amcalc": ["structfactor"],
@@ -101,11 +102,11 @@ RETURNS = {
     "qgauss": ["g0g", "ginvg", "sphig"],
     "wtime": ["deltsw", "dwmax"],
     "hpoint": ["m", "lreset", "jcore", "jenv", "sjtot", "skerot"],
-    "coefft": ["latmo", "lderiv", "lmix", "locond", "ksaha"],
+    "coefft": ["latmo", "lderiv", "lmix", "locond", "ksaha", "ieosnan"],
 }
 # The integer arguments that are unit numbers (record_calls.replay's units=), opened to files by the sandbox.
 UNITS = {}
-CALLBACKS = {}                                        # TODO: {routine: {argument: (f2py's, pyrec's)}}
+CALLBACKS = {}                                        # TODO: {routine: {argument: (f2py's, the translation's)}}
 LEAN = ("aeos06_mod.esk", "aeos06_mod.esk2", "aeos06_mod.t6list", "aeos06_mod.xz",
     "alot06all_mod.captalex06", "eeeos06_mod.epl", "llot95a_mod.cappa2", "llot95_mod.cappa", "scveos_mod.tablenv",
     "scveos_mod.tablex", "scveos_mod.tabley", "scveos_mod.tablez")
@@ -113,7 +114,7 @@ LEAN = ("aeos06_mod.esk", "aeos06_mod.esk2", "aeos06_mod.t6list", "aeos06_mod.xz
 SEQUENCE = {"getrot", "mwind", "rotmix", "midmod", "setupv", "getqua", "vcirc", "getfc", "getgrid", "rotgrid",
     "tridia", "eq2mod", "mixcom", "mixgrid", "ndifcom", "checkj", "seculr", "liburn2", "bsrotmix", "bursmix",
     "getw", "trapzd", "fpft", "hpoint", "coefft"}
-# pyrec's files whose SAVE'd locals (module-level names) a dump cannot hold, restored before each pyrec sequence.
+# Translated files whose SAVE'd locals (module-level names) a dump cannot hold, restored before each Python sequence.
 SAVED = ["amcalc", "bsrotmix", "bursmix", "ccoeft", "checkc", "checkj", "codiff", "coefft", "ctridi",
     "dburnm", "dcoeft", "eq2mod", "fpft", "func", "getfc", "getgrid", "getqua", "getrot", "getw", "hpoint",
     "intmom", "liburn2", "mcowind", "midmod", "mixcom", "mixgrid", "momi", "mwind", "ndifcom", "qgauss", "rotgrid",
@@ -125,7 +126,7 @@ SAVED = ["amcalc", "bsrotmix", "bursmix", "ccoeft", "checkc", "checkj", "codiff"
     "model_to_equal", "op952d", "op953d", "op954d", "op95xtab", "oversh", "ovrot", "physic", "polint", "qatm",
     "qenv", "quadeos06", "rates", "ratext", "reduce", "setup_grsett", "simeqc", "sneut", "splinc", "surfp",
     "t6rinteos06", "taucal", "tauintnew", "thdiff", "tridiag_gs", "viscos"]
-# Calls in the whole solar run (gcov; tests/results.md, Nov 14, 2026, The path), for the benchmarks' projection.
+# Calls in the whole solar run (gcov), for the benchmarks' projection.
 RUN_CALLS = {'shape': 290, 'intmom': 290, 'momi': 290, 'solid': 290, 'wczimp': 290, 'getrot': 290,
     'amcalc': 290, 'mwind': 290, 'rotmix': 290, 'dburnm': 290, 'midmod': 14500, 'setupv': 290, 'getqua': 290,
     'vcirc': 290, 'getfc': 290, 'codiff': 290, 'getgrid': 290, 'rotgrid': 290, 'mcowind': 290, 'dcoeft': 290,
@@ -238,7 +239,7 @@ def workdir() -> None:
 
 # --- The two sides ---------------------------------------------------------------------------------------------------
 
-INITIAL = rc.InitialState(SAVED)                      # pyrec's SAVE'd state at import, before any call
+INITIAL = rc.InitialState(SAVED)                      # the translated files' SAVE'd state at import, before any call
 
 
 def sequence(side: str, name: str, files: list) -> list:

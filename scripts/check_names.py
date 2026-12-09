@@ -1,7 +1,7 @@
-"""The OOP version's name tables checked for one name per variable (the design pages: one name per variable).
+"""The families' name tables checked for one name per variable (a rule of pyrec-map's design pages).
 
 Reads every family module's `NAMES` table (parsed with `ast`, as export_names.py does) and State's field metadata
-(`pyrec_oop.state`, imported: NumPy only), and lists:
+(`pyrec.state`, imported: NumPy only), and lists:
 
 1. a YREC name with two or more descriptive names in one module (State counts as a module);
 2. a YREC name with two or more descriptive names across the modules;
@@ -16,7 +16,7 @@ A YREC name is keyed with its routine where a table maps a routine's arguments p
 `X0 (qenv)` or `X0 (qenv: log P)` is X0 in QENV; entries for several routines are separated by `; `. Array
 elements with a number (`SDEL(2, :)`, `Y(1)`) are keys of their own; `HCOMP(:, J)` is HCOMP.
 
-  python scripts/check_names.py [--check]           # from the repository (--oop: another pyrec_oop/)
+  python scripts/check_names.py [--check]           # from the repository (--package: another pyrec/)
 
 With --check, exits 1 if 1, 2, or 3 lists anything (5 is reported; 4 is information).
 
@@ -39,7 +39,7 @@ from pathlib import Path
 
 from export_names import MODULES, family_names
 
-from module_paths import OopDir  # a family's module, pyrec_oop/<family>/default.py
+from module_paths import PackageDir  # a family's module, pyrec/physics/<family>.py
 
 # YREC's sources: its clone beside the repository, or the environment variable YREC (as record_calls.py).
 YREC_SRC = Path(os.environ.get("YREC", Path(__file__).resolve().parents[2] / "yrec")) / "src"
@@ -91,38 +91,38 @@ def parts(value: str) -> list[str]:
     return [(entries(p) or [("", "")])[0][1] for p in _split_top(value.strip(), "; ")]
 
 
-def raw(oop: Path) -> dict:
+def raw(package: Path) -> dict:
     """{module: {descriptive name: the table's YREC entry}}, State's included."""
-    out = {stem: family_names(OopDir(oop) / f"{stem}.py") for stem, _, _ in MODULES}
-    sys.path.insert(0, str(oop.parent))
-    from pyrec_oop.state import State
+    out = {stem: family_names(PackageDir(package) / f"{stem}.py") for stem, _, _ in MODULES}
+    sys.path.insert(0, str(package.parent))
+    from pyrec.state import State
     out["state"] = {name: meta["yrec"] for name, meta in State.fields()}
     return out
 
 
-def tables(oop: Path) -> dict:
+def tables(package: Path) -> dict:
     """{module: {descriptive name: [(yrec, routine), ...]}}, the families' tables and State's ('state')."""
     out = {}
     for stem, _, _ in MODULES:
-        out[stem] = {k: entries(v) for k, v in family_names(OopDir(oop) / f"{stem}.py").items()}
-    sys.path.insert(0, str(oop.parent))
-    from pyrec_oop.state import State
+        out[stem] = {k: entries(v) for k, v in family_names(PackageDir(package) / f"{stem}.py").items()}
+    sys.path.insert(0, str(package.parent))
+    from pyrec.state import State
     out["state"] = {name: entries(meta["yrec"]) for name, meta in State.fields()}
     return out
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("--oop", type=Path, default=Path(__file__).resolve().parents[1] / "pyrec_oop",
-                        help="the OOP package (pyrec_oop/; default: the repository's)")
+    parser.add_argument("--package", type=Path, default=Path(__file__).resolve().parents[1] / "pyrec",
+                        help="the package (pyrec/; default: the repository's)")
     parser.add_argument("--check", action="store_true", help="exit 1 on a name with two names")
     args = parser.parse_args()
-    t = tables(args.oop.resolve())
+    t = tables(args.package.resolve())
 
     def key(y, r):
         return f"{y} ({r})" if r else y
 
-    names_raw = raw(args.oop.resolve())
+    names_raw = raw(args.package.resolve())
     packed = []
     within_y, within_d, across_y, across_d, kept = [], [], defaultdict(set), defaultdict(set), []
     for mod, names in t.items():

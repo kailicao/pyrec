@@ -1,7 +1,7 @@
 # Test_m1p0feh+0p0GS98_base_HeIgnite
 # yrec/testsuite/Test_m1p0feh+0p0GS98_base_HeIgnite.nml1
 # yrec/testsuite/Test_m1p0feh+0p0GS98_base_HeIgnite.nml2
-# Converted from YREC's namelists Test_m1p0feh+0p0GS98_base_HeIgnite.nml1 and Test_m1p0feh+0p0GS98_base_HeIgnite.nml2 by pyrec_oop.config.namelists_to_yaml:
+# Converted from YREC's namelists Test_m1p0feh+0p0GS98_base_HeIgnite.nml1 and Test_m1p0feh+0p0GS98_base_HeIgnite.nml2 by pyrec.config.namelists_to_yaml:
 # only the members they change from the defaults; 'unmapped' holds YREC's names the schema does not cover yet.
 run:
   models_per_kind_card: [20000]

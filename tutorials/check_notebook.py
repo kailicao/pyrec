@@ -2,7 +2,7 @@
 
 Working: no cell ended in an error, and the comparison cell lists every output file as "same" or "same but paths"
 (no "DIFFERS" or "MISSING"). An "EXTRA" file (one pyrec's run folder has and the Fortran's has not, such as a .last
-the case writes into the start tree, which pyrec_oop.run copies back and bugcheck_run.sh deletes with the tree) does not
+the case writes into the start tree, which pyrec.run copies back and bugcheck_run.sh deletes with the tree) does not
 fail the notebook; it is named in the last column. Prints one line,
 "<case>\tworking|not\t<errors>\t<files same>\t<files not>\t<first problem>",
 and exits 0 for a working notebook, 1 otherwise.

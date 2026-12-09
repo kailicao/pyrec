@@ -1,16 +1,14 @@
-"""Tests of the envelope, the atmosphere, and the starting model (group 2) on arrays recorded from YREC's
-solar sample case.
+"""Tests of the envelope, the atmosphere, and the starting model on arrays recorded from YREC's solar sample case.
 
 Each recorded call (scripts/record_calls.py --set g2; build/record/g2, a cache out of git) is replayed through the
-Fortran file isolated by f2py (scripts/build_f2py.sh) and through pyrec's routine, with the module variables set
+Fortran file isolated by f2py (scripts/build_f2py.sh) and through the translated routine, with the module variables set
 from the dump: on its Numba path (accel.USE_NUMBA: the routine's own kernel, or its callees') where one runs
-(NUMBA_SIDE), else in plain Python (Numba first: back to plain Python only where the results
-do not match; --plain adds the plain path, and the comparison of the two to the last bit);
-every output is compared with what the Fortran gave in the run: the scalar arguments it sets, the arrays it changes,
-and every module variable recorded (an output not recorded as changed must keep its input value), NaN-safe
-(record_calls.diff). pyrec is also compared with the f2py replay, output by output. Routines that write (envint,
-gettau, surfbc, stitch, rscale, getmodel2, starin) are replayed in record_calls.py's sandbox, their texts compared
-Fortran against pyrec.
+(NUMBA_SIDE), else in plain Python (Numba first: back to plain Python only where the results do not match; --plain adds
+the plain path, and the comparison of the two to the last bit); every output is compared with what the Fortran gave in
+the run: the scalar arguments it sets, the arrays it changes, and every module variable recorded (an output not recorded
+as changed must keep its input value), NaN-safe (record_calls.diff). pyrec is also compared with the f2py replay, output
+by output. Routines that write (envint, gettau, surfbc, stitch, rscale, getmodel2, starin) are replayed in
+record_calls.py's sandbox, their texts compared Fortran against pyrec.
 
 State a dump cannot hold: eqsaha (called through eqstat by qatm, qenv, and the envelope) keeps its last solution as
 the next call's starting guess (SAVE), as test_eqstat.py explains, and ratext keeps its extrapolation tableau between
@@ -26,7 +24,7 @@ tables change between models.
     python -m pytest tests/test_envelope.py           # skips if build/record/g2/dumps is absent
     python tests/test_envelope.py [names] [--m151] [--max N] [--plain] [--bench]
 
-The recordings (tests/results.md, Nov 14, 2026: the envelope and the starting model (group 2)), from build/test-cwd-g2/:
+The recordings (docs/checks/replays-envelope.md, The recordings), from build/test-cwd-g2/:
     L='~xz,t6list,esk,esk2,epl,captalex06,cappa2,cappa,tablex,tabley,tablez,tablenv'
     python ../../pyrec/scripts/record_calls.py --set g2 build 'kspline@200,97' 'ksplint@200,97' 'tpgrad@200,17' \\
         "qatm+*@60,37$L" "qenv+*@60,29$L" "envint+*@6$L" 'ratext:envint@1200' 'hra@1' "gettau+*@3$L" \\
@@ -66,12 +64,12 @@ sys.path.insert(0, os.path.join(PYREC, "scripts"))
 
 import record_calls as rc  # noqa: E402
 from conftest import PLAIN, quick_subset  # noqa: E402  (the quick tier: PYREC_QUICK=1)
-from pyrec_oop import accel  # noqa: E402
-from pyrec_oop import layout  # noqa: E402
+from pyrec.support import accel  # noqa: E402
+from pyrec.support import layout  # noqa: E402
 
 rc.REC = GROUP                                        # replay()'s sandbox: build/record/g2/replay
 
-# Each routine: what pyrec's function returns, in order ('result': a FUNCTION's value; the other names are the
+# Each routine: what the translated function returns, in order ('result': a FUNCTION's value; the other names are the
 # scalar arguments it sets), and whether it is replayed in the sandbox (it writes, or reads files).
 ROUTINES = {
     "kspline": ([], False),
@@ -185,7 +183,7 @@ def ext_of(stem):
 
 
 def replay_pyrec(name, d):
-    """pyrec's side of record_calls.replay(), its returns named by ROUTINES: (got, texts)."""
+    """The Python side of record_calls.replay(), its returns named by ROUTINES: (got, texts)."""
     returns, io = ROUTINES[name]
     routines = _routines[name]
     args, _ = rc.args_of(d, routines, name)
@@ -241,12 +239,11 @@ IFIRST = 12                                                                     
 
 
 class Sandbox(rc.Sandbox):
-    """record_calls.py's sandbox, with the two files the replays read at hand. A routine replayed in the sandbox runs
-    in a fresh folder, where condopacp's first call (SAVE'd table, read from the unit IcondOpacP) would find no
-    table, and getmodel2 (through starin) its start model on IFIRST, which the run's parmin opened; and the sandbox
-    would open those units for writing. Here they are left closed, and fort.<unit> in the folder is linked to the
-    file (a link, so the texts read back skip it): gfortran and pyrec's iounits_mod both read an unopened unit N from
-    fort.N."""
+    """record_calls.py's sandbox, with the two files the replays read at hand. A routine replayed in the sandbox runs in
+    a fresh folder, where condopacp's first call (SAVE'd table, read from the unit IcondOpacP) would find no table, and
+    getmodel2 (through starin) its start model on IFIRST, which the run's parmin opened; and the sandbox would open
+    those units for writing. Here they are left closed, and fort.<unit> in the folder is linked to the file (a link, so
+    the texts read back skip it): gfortran and the translated iounits_mod both read an unopened unit N from fort.N."""
 
     def __init__(self, side, units, ext=None):
         super().__init__(side, [u for u in units if u not in (unit_condopacp(), IFIRST)], ext=ext)
@@ -262,7 +259,7 @@ class Sandbox(rc.Sandbox):
         iounits_mod (getmodel2) opens fort.<unit> implicitly, with ACTION='READWRITE' where the file is writable, and
         the base class does not know to close it; a later replay's OPEN(..., ACTION='READ') of the same file on that
         unit (shim.f's F2PY_OPEN_OLD) then stops the process ("Cannot change ACTION parameter in OPEN statement"; the
-        cluster's clone of Nov 20, 2026, whose start models are writable). libgfortran's units are the process's,
+        a clone whose start models are writable). libgfortran's units are the process's,
         shared by every extension."""
         r = super().__exit__(*exc)
         if self.ext is not None:
@@ -273,8 +270,8 @@ class Sandbox(rc.Sandbox):
 rc.Sandbox = Sandbox
 
 
-# pyrec's files whose SAVE'd locals (module-level names) a dump cannot hold: eqsaha's starting guess; envint's TAUP,
-# OP, and DP (the atmosphere's first step reads the last call's), and the others' work arrays and flags.
+# Translated files whose SAVE'd locals (module-level names) a dump cannot hold: eqsaha's starting guess; envint's
+# TAUP, OP, and DP (the atmosphere's first step reads the last call's), and the others' work arrays and flags.
 SAVED = ["eqsaha", "envint", "qatm", "ratext", "mmid", "gettau", "surfbc", "stitch", "starin"]
 # The routines whose replays carry SAVE'd state from call to call (theirs or eqsaha's): in the quick tier, a prefix.
 SEQUENTIAL = {"qatm", "qenv", "envint", "ratext", "gettau", "surfbc", "stitch", "starin"}
@@ -282,8 +279,9 @@ _initial = None
 
 
 def reset_state():
-    """pyrec's SAVE'd state a dump cannot hold, back to its values at import (the DATA values; the f2py extension
-    starts from its own, zero for SAVE'd locals without DATA, as pyrec's are), before each side's sequence."""
+    """The translated files' SAVE'd state a dump cannot hold, back to its values at import (the DATA values; the f2py
+    extension starts from its own, zero for SAVE'd locals without DATA, as the translated files' are), before each
+    side's sequence."""
     global _initial
     mods = [layout.module(m) for m in SAVED]
     if _initial is None:
@@ -296,7 +294,7 @@ def reset_state():
     if PRIME: prime_condopacp()
 
 
-# Whether pyrec's side reads condopacp's table before a sequence (prime_condopacp). The envelope's points lie below
+# Whether the Python side reads condopacp's table before a sequence (prime_condopacp). The envelope's points lie below
 # log rho = -6, where condopacpint does not call condopacp, so in a fresh process the table is never read during
 # envint's calls and every derivative call of the chain's kernels stops at stage 1 (getopac.fast_path: the table not
 # read) and runs as plain code; in the run, coefft reads it in the first model. test_chain_stops runs without it.
@@ -306,8 +304,8 @@ PRIME = True
 def prime_condopacp():
     """Read condopacp's table as its first call does, leaving HUNT's guesses where that call leaves them before its
     search (the table's middle), so that the state is the one the plain code would have after reading it."""
-    from pyrec_oop.opacity import condopacp
-    from pyrec_oop.io import iounits_mod
+    from pyrec._translated.opacity import condopacp
+    from pyrec._translated.io import iounits_mod
     if condopacp.krun == 12345: return
     workdir()
     unit = iounits_mod.icondopacp
@@ -409,11 +407,11 @@ def replay(name, folder=None, limit=None, sides=None):
 
 
 def chain_outputs(ncalls=2, stop=(-1, 0), prime=True, loops=True):
-    """pyrec's outputs (Numba) for envint's first ncalls recorded calls, in order, with qenv.test_stop = stop, the
-    loops as kernels or step by step (envint.LOOP_KERNELS = loops)."""
+    """The translated routines' outputs (Numba) for envint's first ncalls recorded calls, in order, with
+    qenv.test_stop = stop, the loops as kernels or step by step (envint.LOOP_KERNELS = loops)."""
     global PRIME
-    from pyrec_oop.opacity import condopacp
-    from pyrec_oop.atmosphere import envint, qenv
+    from pyrec._translated.opacity import condopacp
+    from pyrec._translated.atmosphere import envint, qenv
     ext_of("envint")
     PRIME = prime
     envint.LOOP_KERNELS = loops
@@ -699,7 +697,7 @@ def bench_fortran(name, ds, nrep):
     return float(out[-2])
 
 
-# Calls in the whole solar run (gcov; tests/results.md, Nov 14, 2026, The path), for the projection.
+# Calls in the whole solar run (gcov), for the projection.
 RUN_CALLS = {"kspline": 7349060, "ksplint": 7349060, "tpgrad": 885107, "qatm": 604892, "qenv": 241683,
              "ratext": 231095, "envint": 410}
 

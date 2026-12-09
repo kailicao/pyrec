@@ -14,15 +14,16 @@ seconds, set by the largest kernel (the envelope's integration loop, with its wh
 run loads its kernels instead of compiling them, with the same results. A run never needs it: Without it, the first
 run compiles what it uses.
 
-On main, fill the cache where the runs will find it (the same NUMBA_CACHE_DIR): The families' generated chains
-(pyrec_oop.gen) write their sources inside the cache, and Numba names a source folder's cache by that folder's path, so
-a filled cache copied or moved elsewhere compiles the chains again. legacy has no generated chains.
+Fill the cache where the runs will find it (the same NUMBA_CACHE_DIR): The families' generated chains
+(pyrec.support.gen) write their sources inside the cache (in ~/.cache/pyrec/generated when NUMBA_CACHE_DIR is not
+set), and Numba names a source folder's cache by that folder's path, so a filled cache copied or moved elsewhere
+compiles the chains again.
 
 The signatures are scripts/warmup-signatures.pkl, recorded by `record` (one case, run as `python -m
-pyrec_oop.control.main NML1 NML2` on main, `python -m pyrec.main NML1 NML2` on legacy, in this process, its compiled
-kernels' signatures written at exit) and joined by `merge`. They hold Numba's types, so they serve the Numba version
-they were recorded with (the file says which); with another, the kernels whose signatures no longer load or compile are
-left to the first run, and the script says how many. Recorded again when the kernels' arguments change.
+pyrec NML1 NML2` in this process, its compiled kernels' signatures written at exit) and joined by
+`merge`. They hold Numba's types, so they serve the Numba version they were recorded with (the file says which);
+with another, the kernels whose signatures no longer load or compile are left to the first run, and the script says
+how many. Recorded again when the kernels' arguments change.
 """
 
 import importlib
@@ -36,20 +37,19 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 DEFAULT = HERE / "warmup-signatures.pkl"
 sys.path.insert(0, str(HERE.parent))  # this repository's pyrec, when it is not installed
-# The branch's package: pyrec_oop on main (its run pyrec_oop.control.main), pyrec on legacy (pyrec.main).
-PKG = "pyrec_oop" if (HERE.parent / "pyrec_oop" / "control" / "main.py").exists() else "pyrec"
-MAIN = "pyrec_oop.control.main" if PKG == "pyrec_oop" else "pyrec.main"
+PKG = "pyrec"
+MAIN = "pyrec"
 
 
 def _prefixes() -> tuple[str, ...]:
-    return PKG, "_gen_"  # _gen_: the families' generated chains (pyrec_oop.gen), on the branch that has them
+    return PKG, "_gen_"  # _gen_: the families' generated chains (pyrec.support.gen)
 
 
 def _chains() -> None:
     """The families' generated chain modules, written (and put on sys.path) as a run writes them; nothing where the
     branch has no families."""
     try:
-        families = importlib.import_module(f"{PKG}.families")
+        families = importlib.import_module(f"{PKG}.support.hook")
     except ImportError:
         return
     if hasattr(families, "chains"):
@@ -98,7 +98,7 @@ def merge(out: str, inputs: list[str]) -> None:
 
 def _work(items):
     importlib.import_module(PKG)  # SVML off, and accel's compile changes in place, before any kernel compiles
-    importlib.import_module(f"{PKG}.accel")
+    importlib.import_module(f"{PKG}.support.accel")
     _chains()
     done, failed = [], 0
     for (modname, qual), sigs in items:

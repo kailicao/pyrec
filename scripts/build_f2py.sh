@@ -1,6 +1,6 @@
 #!/bin/bash
 # build_f2py.sh FILE [OBJDIR]: one of YREC's source files, isolated as a Python extension with f2py, for testing its
-# Python translation on the same arrays (pyrec/tests/results.md, Nov 14, 2026).
+# Python translation on the same arrays (docs/checks/replays.md, Isolating a file with f2py).
 #
 #   FILE    a source file of YREC's src/ (esac06.f, or esac06), a routine file or a module file (*_mod.f)
 #   OBJDIR  the objects to link against (default: BUILD/f2py/obj, built here from the clone if missing, -O3 -fPIC,
@@ -11,9 +11,10 @@
 #     FUNCTION's value) and every array argument intent(inout) (changed in place: pass Fortran-ordered arrays of the
 #     right dtype, or f2py refuses them);
 #   - a routine with alternate returns (CALL X(..., *99)) through a shim <name>_alt, which returns alt (0: normal
-#     return, k: the k-th alternate return taken), as pyrec's alt1 does;
+#     return, k: the k-th alternate return taken), as the translated routines' alt1 does;
 #   - the variables of every module FILE uses (and of FILE itself, for a module file), read and set as
-#     <ext>.<module>.<name> (arrays are writable views, Fortran-ordered, 0-based in Python where pyrec's are 1-based).
+#     <ext>.<module>.<name> (arrays are writable views, Fortran-ordered, 0-based in Python where the translated
+#     routines' are 1-based).
 # What f2py cannot reach: SAVE'd locals (98 of the 100 routine files on the solar path have a blanket SAVE) and DATA
 # initializers of locals; they are state only the Fortran sees, so a test calls the routines in the recorded order.
 # The routine's own object and all it calls come from OBJDIR/libyrec.a, linked statically: each extension has its own
@@ -21,7 +22,7 @@
 # The clone is ../../yrec beside this repository (the project folder's layout), or $YREC if set; it is only read.
 # Every extension also holds four helpers for tests of routines that use units: f2py_open(unit, name) opens a unit
 # to a file (STATUS='REPLACE'), f2py_open_old(unit, name) opens one to an existing file for reading (a unit the run
-# opened for the routine to read: IFIRST, IcondOpacP; Nov 15, 2026), f2py_close(unit) closes it, and
+# opened for the routine to read: IFIRST, IcondOpacP), f2py_close(unit) closes it, and
 # f2py_flush(unit) flushes it (6, the screen, before standard output is read back), so that what the routine wrote
 # can be read.
 #
@@ -73,7 +74,7 @@ if [ ! -f "$O/libyrec.a" ]; then
   # The objects are built in a fresh folder from real copies of the sources (cp -L: a source given as a link, as in
   # record_calls.py's parse trees, is copied as its content), then moved into OBJDIR, whose links (left by an older
   # build) are removed first and whose files are replaced, never written in place: no copy can write through a link
-  # into the clone (Nov 20, 2026: a copy onto such links had added USE lines to four of the clone's files).
+  # into the clone.
   [ -L "$O" ] && { echo "build_f2py.sh: $O is a link; refused (the objects' folder must be a real folder)" >&2; exit 9; }
   RY=$(realpath "$Y"); RO=$(realpath -m "$O")
   case "$RO/" in "$RY"/*) echo "build_f2py.sh: $O lies inside the clone $Y; refused" >&2; exit 9 ;; esac
@@ -181,7 +182,7 @@ for l in s:
     if m: args = {a.strip() for a in m.group(3).split(",")} - {"alt"}
     if m and m.group(2).endswith("_bn"):
         # f2py renames a routine whose name it reserves (shape.f's SHAPE to shape_bn) and would call the Fortran
-        # symbol shape_bn_, which does not exist: fortranname keeps the Python name and calls SHAPE (Nov 20, 2026).
+        # symbol shape_bn_, which does not exist: fortranname keeps the Python name and calls SHAPE.
         out.append(l); out.append(" " * (len(l) - len(l.lstrip()) + 4) + "fortranname " + m.group(2)[:-3]); continue
     elif re.match(r"\s*end (subroutine|function)", l): args = None
     elif args is not None and "::" in l and "intent(" not in l:

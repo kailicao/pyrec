@@ -1,6 +1,6 @@
-"""Replay tests of helium burning (the test suite's family H): ytime, gtpurz with xrng4, splint, and locate, op954d,
-and the helium-burning branches of rates, engeb, and eqburn, on calls recorded from YREC's test-suite case
-Test_m3p0feh+0p0GS98_std25_ZAHB (the 3 M_sun TAMS model, 1033, run to Y_c = 1e-4).
+"""Replay tests of helium burning, a feature of YREC's test suite beyond the solar path: ytime, gtpurz with xrng4,
+splint, and locate, op954d, and the helium-burning branches of rates, engeb, and eqburn, on calls recorded from YREC's
+test-suite case Test_m3p0feh+0p0GS98_std25_ZAHB (the 3 M_sun TAMS model, 1033, run to Y_c = 1e-4).
 
 As tests/test_ts_eos.py: each routine's recorded calls are replayed as one sequence through the f2py-isolated Fortran
 (a fresh process) and through pyrec (from its state at import), on the Numba path (USE_NUMBA on; the plain code where
@@ -12,7 +12,7 @@ outputs.
     python -m pytest tests/test_ts_heburn.py        # skips if the recordings are absent
     python tests/test_ts_heburn.py [NAME ...]       # the differences, routine by routine
 
-The recording (Nov 20, 2026; BUILD/record/ts-heburn, a cache out of git), from BUILD/test-cwd-ts-heburn/, with $RC
+The recording (BUILD/record/ts-heburn, a cache out of git), from BUILD/test-cwd-ts-heburn/, with $RC
 standing for `python3 <pyrec>/scripts/record_calls.py` (models 1033-3885 of the case; the recorded run's track
 byte-identical to the case's plain Fortran run):
     export PYREC_CASE=testsuite/Test_m3p0feh+0p0GS98_std25_ZAHB
@@ -50,7 +50,7 @@ sys.path.insert(0, os.path.join(PYREC, "tests"))
 
 import record_calls as rc  # noqa: E402
 from conftest import PLAIN, quick_subset  # noqa: E402
-from pyrec_oop import accel  # noqa: E402
+from pyrec.support import accel  # noqa: E402
 
 
 # Step 1: The family's constants (gen_tests.py's skeleton from precheck.py's report, completed by hand).
@@ -65,7 +65,7 @@ NUMBA_SIDE = set(ORDER)
 COMPILABLE = set()
 # The Fortran file of a routine whose file has another name.
 STEM = {}
-# What pyrec's function returns, in order ('result': a FUNCTION's value); engeb's as tests/test_structure.py and
+# What the translated function returns, in order ('result': a FUNCTION's value); engeb's as tests/test_structure.py and
 # eqburn's as tests/test_evolution.py state them.
 RETURNS = {
     "engeb": ["epp1", "epp2", "epp3", "ecn", "e3al", "pep", "pet", "sum1", "be7massfraction", "ealpca", "enu"],
@@ -81,11 +81,11 @@ RETURNS = {
 CONTROL = {"engeb": "in__tl", "rates": "in__tl", "eqburn": "in__ht"}
 # The integer arguments that are unit numbers (record_calls.replay's units=), opened to files by the sandbox.
 UNITS = {}
-CALLBACKS = {}                                        # {routine: {argument: (f2py's, pyrec's)}}: none here
+CALLBACKS = {}                                        # {routine: {argument: (f2py's, the translation's)}}: none here
 LEAN = ("llot95a_mod.cappa2",)
 # The routines whose calls depend on earlier calls (precheck: state.sequence_replay): a prefix in the quick tier.
 SEQUENCE = {"engeb", "ytime", "gtpurz", "op954d", "rates", "eqburn"}
-# pyrec's files whose SAVE'd locals (module-level names) a dump cannot hold, restored before each pyrec sequence.
+# Translated files whose SAVE'd locals (module-level names) a dump cannot hold, restored before each Python sequence.
 SAVED = ["engeb", "eqburn", "gtpurz", "locate", "op954d", "rates", "splint", "ytime", "cspline", "sneut"]
 
 def have_dumps(name: str) -> bool:
@@ -214,7 +214,7 @@ def workdir(name: str) -> None:
 
 # --- The two sides ---------------------------------------------------------------------------------------------------
 
-INITIAL = rc.InitialState(SAVED)                      # pyrec's SAVE'd state at import, before any call
+INITIAL = rc.InitialState(SAVED)                      # the translated files' SAVE'd state at import, before any call
 
 
 def sequence(side: str, name: str, files: list, prepare: Callable = None) -> list:

@@ -1,18 +1,18 @@
 """Tests of the OPAL 2006 equation of state (the EOS block) on arrays recorded from YREC's solar sample case.
 
-Each recorded call (scripts/record_calls.py; build/record/dumps, a cache out of git) is replayed through pyrec's
-routine, with its module variables set from the dump, in plain Python and with the Numba kernels (accel.USE_NUMBA),
-and every output is compared with what the Fortran gave: the routine's value, its alternate return, the scalar
-arguments it sets, the arrays it changes, and every module variable recorded (an output not recorded as changed must
-keep its input value). The two Python runs must agree with each other to the last bit. The tables the routines read
-are set once, from the recorded call of seteos06 (the state after readcoeos06), and the large ones a dump leaves out
-(record_calls.py's ~VAR) are taken from there. With --f2py, each dump is also replayed through the Fortran file
-isolated by f2py (scripts/build_f2py.sh), which checks that the dump holds everything the routine reads.
+Each recorded call (scripts/record_calls.py; build/record/dumps, a cache out of git) is replayed through the translated
+routine, with its module variables set from the dump, in plain Python and with the Numba kernels (accel.USE_NUMBA), and
+every output is compared with what the Fortran gave: the routine's value, its alternate return, the scalar arguments it
+sets, the arrays it changes, and every module variable recorded (an output not recorded as changed must keep its input
+value). The two Python runs must agree with each other to the last bit. The tables the routines read are set once, from
+the recorded call of seteos06 (the state after readcoeos06), and the large ones a dump leaves out (record_calls.py's
+~VAR) are taken from there. With --f2py, each dump is also replayed through the Fortran file isolated by f2py
+(scripts/build_f2py.sh), which checks that the dump holds everything the routine reads.
 
     python -m pytest tests/test_eos06.py        # skips if build/record/dumps is absent
     python tests/test_eos06.py [--f2py] [--coverage] [--max N]   # a table of the largest differences
 
-The recordings are made by (pyrec/tests/results.md, Nov 14, 2026, the EOS block):
+The recordings are made by (docs/checks/replays-eos.md, OPAL 2006):
     python scripts/record_calls.py build 'seteos06@1' aeos06_mod eeeos06_mod eos06misc_mod \\
         'esac06@200,149~xz,t6list,esk,esk2,epl' 't6rinteos06@40,1999~xz,t6list,esk2' 'quadeos06:t6rinteos06@12' \\
         'gmass06@50,601' 'radsub06@50,113' 'rhoofp06+eeeos06_mod@50,113~xz,t6list,esk,esk2,epl' \\
@@ -42,11 +42,11 @@ sys.path.insert(0, os.path.join(PYREC, "scripts"))
 
 import record_calls as rc  # noqa: E402
 from conftest import PLAIN, quick_subset  # noqa: E402  (the quick tier: PYREC_QUICK=1)
-from pyrec_oop import accel  # noqa: E402
-from pyrec_oop import layout  # noqa: E402
+from pyrec.support import accel  # noqa: E402
+from pyrec.support import layout  # noqa: E402
 
-# Each routine: its source file, and what pyrec's function returns, in order ('result': a FUNCTION's value; 'alt':
-# the alternate return; the other names are scalar arguments the routine sets).
+# Each routine: its source file, and what the translated function returns, in order ('result': a FUNCTION's
+# value; 'alt': the alternate return; the other names are scalar arguments the routine sets).
 ROUTINES = {
     "seteos06": ("esac06", []),
     "esac06": ("esac06", ["alt"]),
@@ -124,7 +124,7 @@ _base_set = set()
 
 
 def set_state(d, base=True):
-    """Set pyrec's modules from dump d (its inputs), after the tables (once per process)."""
+    """Set the translated modules from dump d (its inputs), after the tables (once per process)."""
     if base and "tables" not in _base_set:
         for k, v in tables().items():
             set_module(*k.split("."), v)
@@ -135,7 +135,7 @@ def set_state(d, base=True):
 
 
 def run_pyrec(name, d, use_numba):
-    """Call pyrec's routine on dump d; {name: value} of everything it gave, unpadded."""
+    """Call the translated routine on dump d; {name: value} of everything it gave, unpadded."""
     file, returns = ROUTINES[name]
     args, kind, alt = arg_names(name)
     fun = getattr(layout.module(file), name)
@@ -267,8 +267,8 @@ def replay_seteos06(use_numba=False, f2py=False):
         got = {k[4:]: np.array(getattr(getattr(ext, k[4:].split(".")[0]), k[4:].split(".")[1]))
                for k in d if k.startswith("in__") and "." in k}
     else:
-        from pyrec_oop.io import iounits_mod
-        from pyrec_oop.eos.esac06 import seteos06
+        from pyrec._translated.io import iounits_mod
+        from pyrec._translated.eos.esac06 import seteos06
         set_state(d, base=False)
         iounits_mod.iopale = iopale
         iounits_mod.open(iopale, EOSFILE, status="OLD")
@@ -281,7 +281,7 @@ def replay_quadeos06(use_numba=False, f2py=False):
     """quadeos06 keeps its abscissa factors between calls (SAVE): its calls, recorded inside t6rinteos06's, are
     replayed in order, each window starting with a call that fills the cache (ic = 0). The Numba version is the
     kernel the other kernels call, given the cache as arrays."""
-    from pyrec_oop.eos import quadeos06 as qm
+    from pyrec._translated.eos import quadeos06 as qm
     worst = {}
     files = quick_subset(dumps_of("quadeos06"), prefix=True)       # windows in order, from the first
     if f2py:
@@ -318,8 +318,8 @@ def chained_failure(name, side):
     alternate return at label 65: the module scalars must then keep what the Fortran leaves (the second call's
     indices, the first call's esact). The module scalars start at a sentinel (-7). Returns {name: value}, or None
     if no recorded call has the two densities' stencils apart."""
-    from pyrec_oop.eos import aeos06_mod
-    from pyrec_oop.eos import rhoofp06 as rmod
+    from pyrec._translated.eos import aeos06_mod
+    from pyrec._translated.eos import rhoofp06 as rmod
     for f in dumps_of(name)[1:40]:
         d = load(f)
         set_state(d)
@@ -424,7 +424,7 @@ try:
     @pytest.mark.parametrize("use_numba", paths)
     def test_nan_control(use_numba):
         """The control: a NaN put into the tables must make the replay of esac06 fail."""
-        from pyrec_oop.eos import aeos06_mod
+        from pyrec._translated.eos import aeos06_mod
         keep = aeos06_mod.xz
         real = set_state
 
@@ -467,7 +467,7 @@ def coverage(names):
 
     def tracer(frame, event, arg):
         f = frame.f_code.co_filename
-        if "/pyrec_oop/" in f:  # the routines' modules, in pyrec_oop's folders
+        if "/pyrec/_translated/" in f:  # the routines' modules
             hit.setdefault(f, set()).add(frame.f_lineno)
             return tracer
         return None
@@ -591,11 +591,11 @@ def bench_fortran(kind, rows, comp, nrep):
 
 def bench_python(kind, rows, comp, d, use_numba, nrep):
     import time
-    from pyrec_oop.convection import comp_mod
-    from pyrec_oop.io import constants_mod
-    from pyrec_oop.eos.eqbound06 import eqbound06
-    from pyrec_oop.eos.esac06 import esac06
-    from pyrec_oop.eos.oeqos06 import oeqos06
+    from pyrec._translated.convection import comp_mod
+    from pyrec._translated.io import constants_mod
+    from pyrec._translated.eos.eqbound06 import eqbound06
+    from pyrec._translated.eos.esac06 import esac06
+    from pyrec._translated.eos.oeqos06 import oeqos06
     set_state(d)
     constants_mod.cgas, comp_mod.xenv, comp_mod.zenv, comp_mod.amuenv = comp
     accel.USE_NUMBA = use_numba

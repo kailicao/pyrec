@@ -1,12 +1,12 @@
-"""Tests of the opacities (group 1) on arrays recorded from YREC's solar sample case.
+"""Tests of the opacities on arrays recorded from YREC's solar sample case.
 
-Each recorded call (scripts/record_calls.py; build/record/g1, a cache out of git) is replayed through pyrec's
-routine, with its module variables set from the dump, in plain Python and with the Numba kernels (accel.USE_NUMBA),
-and through the Fortran file isolated by f2py (scripts/build_f2py.sh); every output is compared with what the
-Fortran gave in the run: the scalar arguments it sets, the arrays it changes, and every module variable recorded (an
-output not recorded as changed must keep its input value). NaNs agree only at the same places (record_calls.diff).
-The two Python runs must agree with each other to the last bit. The table readers (setupopac and what it calls)
-are replayed in record_calls.py's sandbox (their files opened by name, their text compared Fortran against pyrec).
+Each recorded call (scripts/record_calls.py; build/record/g1, a cache out of git) is replayed through the translated
+routine, with its module variables set from the dump, in plain Python and with the Numba kernels (accel.USE_NUMBA), and
+through the Fortran file isolated by f2py (scripts/build_f2py.sh); every output is compared with what the Fortran gave
+in the run: the scalar arguments it sets, the arrays it changes, and every module variable recorded (an output not
+recorded as changed must keep its input value). NaNs agree only at the same places (record_calls.diff). The two Python
+runs must agree with each other to the last bit. The table readers (setupopac and what it calls) are replayed in
+record_calls.py's sandbox (their files opened by name, their text compared Fortran against pyrec).
 
 The tables a dump leaves out (~captalex06,cappa2,cappa: constant after setup) are set from setupopac's recorded
 call. condopacp reads Potekhin's table at its first call (SAVE'd locals, out of reach of a dump), from the unit
@@ -17,7 +17,7 @@ assumed-size argument the recording skips: its calls (recorded inside condopacp'
     python -m pytest tests/test_opacity.py          # skips if build/record/g1/dumps is absent
     python tests/test_opacity.py [names] [--bench]  # a table of the largest differences; timings
 
-The recordings (tests/results.md, Nov 14, 2026: the opacities (group 1)):
+The recordings (docs/checks/replays-opacity.md, The recordings):
     python scripts/record_calls.py --set g1 build 'setupopac+*@1' 'readalex06@1' 'll95tbl+*@1' 'op95ztab@1' \\
         'op95xtab@5' 'rdzlaol@1' 'zsulaol@1' 'cspline@100' 'surfopac+*@5' 'interp@50,331' 'intrp2@50,3' \\
         'inter3@50,1' 'op952d@50,59' 'op953d@50,3~cappa' 'alex06tab@5~captalex06' \\
@@ -56,8 +56,8 @@ sys.path.insert(0, os.path.join(PYREC, "scripts"))
 
 import record_calls as rc  # noqa: E402
 from conftest import PLAIN, quick_subset  # noqa: E402  (the quick tier: PYREC_QUICK=1)
-from pyrec_oop import accel  # noqa: E402
-from pyrec_oop import layout  # noqa: E402
+from pyrec.support import accel  # noqa: E402
+from pyrec.support import layout  # noqa: E402
 
 rc.REC = GROUP                                         # replay()'s sandbox: build/record/g1/replay
 
@@ -153,8 +153,9 @@ def ext_of(stem):
         if stem == "condopacpint":                     # its extension does not expose iounits_mod (no USE)
             m = getattr(_ext[stem], "iounits_mod", None)
             if m is None:
-                raise RuntimeError("build condopacpint's extension with iounits_mod (tests/results.md, Nov 14, 2026)")
+                raise RuntimeError("build condopacpint's extension with iounits_mod")
             m.icondopacp = unit_condopacp()            # the recording of condopacpint does not hold it
+            layout.module("iounits_mod").icondopacp = unit_condopacp()     # nor for the translated side
     return _ext[stem]
 
 
@@ -174,15 +175,15 @@ def run(side, name, d, use_numba=False):
     return rc.replay("pyrc", stem, name, d, routines=_routines[stem], io=io)
 
 
-# What pyrec's function returns, in order, where replay()'s matching of the returned tuple to the scalar arguments
-# (all of them, or those the recording shows changed) cannot tell: a subset of the scalars, some of which may keep
-# their input value in a call.
+# What the translated function returns, in order, where replay()'s matching of the returned tuple to the scalar
+# arguments (all of them, or those the recording shows changed) cannot tell: a subset of the scalars, some of which may
+# keep their input value in a call.
 RETURNS = {"cinterp3": ["vf", "df", "d2", "xh"], "condopacp": ["ck", "drk", "dtk"],
            "condopacpint": ["oc", "ocl", "qodc", "qotc", "lcondo"]}
 
 
 def replay_named(stem, name, d):
-    """pyrec's side of replay() (io=False), its returns named by RETURNS."""
+    """The Python side of replay() (io=False), its returns named by RETURNS."""
     args, _ = rc.args_of(d, _routines[stem], name)
     vals = [d[f"in__{x}"] for x in args]
     rc.set_pyrec(d)
@@ -264,11 +265,11 @@ def _key(v):
 # --- hunt: its table is condopacp's (an assumed-size argument the recording skips) ------------------------------------
 
 def condopacp_tables():
-    """condopacp's table (at, ar, az, akap), read by pyrec's first call: {n: grid} for hunt."""
-    from pyrec_oop.opacity import condopacp as cm
+    """condopacp's table (at, ar, az, akap), read by the translated routine's first call: {n: grid} for hunt."""
+    from pyrec._translated.opacity import condopacp as cm
     workdir()
     if cm.krun != 12345:
-        from pyrec_oop.io import iounits_mod
+        from pyrec._translated.io import iounits_mod
         iounits_mod.icondopacp = unit_condopacp()
         accel.USE_NUMBA = False
         cm.condopacp(1.0, 6.0, 0.0, 0.0, 0.0, 0.0)
@@ -278,7 +279,7 @@ def condopacp_tables():
 def replay_hunt(folder=None):
     """hunt on every recorded call, from its recorded guess and from guesses 0, 1, n/2, n, n+1 (the answer does not
     depend on the guess for a strictly monotonic table): the Fortran (f2py), plain Python, and Numba."""
-    from pyrec_oop.opacity import condopacp as cm
+    from pyrec._translated.opacity import condopacp as cm
     ext = ext_of("condopacp")
     grids = condopacp_tables()
     files = quick_subset(dumps_of("hunt", folder))
@@ -356,8 +357,8 @@ try:
     @pytest.mark.parametrize("use_numba", (False, True) if PLAIN or not accel.HAVE_NUMBA else (True,))
     def test_nan_control(use_numba):
         """The control: a NaN put into condopacp's table, or a change of 1e-12 in the OPAL table, must show."""
-        from pyrec_oop.opacity import condopacp as cm
-        from pyrec_oop.opacity import llot95_mod
+        from pyrec._translated.opacity import condopacp as cm
+        from pyrec._translated.opacity import llot95_mod
         if use_numba and not accel.HAVE_NUMBA:
             pytest.skip("Numba is not installed")
         condopacp_tables()
@@ -518,14 +519,14 @@ def bench_fortran(name, rows, d, nrep):
 
 
 def bench_python(name, rows, d, use_numba, nrep):
-    from pyrec_oop.opacity import condopacp as cm
+    from pyrec._translated.opacity import condopacp as cm
     accel.USE_NUMBA = False
     if d is not None:
         rc.set_pyrec(d)
     condopacp_tables()
     accel.USE_NUMBA = use_numba
     if name == "getopac":
-        from pyrec_oop.opacity.getopac import getopac
+        from pyrec._translated.opacity.getopac import getopac
         args = [(r[0], r[1], r[2], r[3], np.array([0.0, r[4], r[5], r[6]])) for r in rows]
         t0 = time.perf_counter()
         for _ in range(nrep):
@@ -535,7 +536,7 @@ def bench_python(name, rows, d, use_numba, nrep):
         for _ in range(nrep):
             for zi, tg, rg in rows: cm.condopacp(zi, tg, rg, 0.0, 0.0, 0.0)
     elif name == "op953d":
-        from pyrec_oop.opacity.op953d import op953d
+        from pyrec._translated.opacity.op953d import op953d
         t0 = time.perf_counter()
         for _ in range(nrep):
             for _r in rows: op953d(0.0, 0.0, 0.0, 0.0)
@@ -555,7 +556,7 @@ def bench_python(name, rows, d, use_numba, nrep):
     return t
 
 
-# Calls in the whole solar run (gcov; tests/results.md, Nov 14, 2026, The path), for the projection.
+# Calls in the whole solar run (gcov), for the projection.
 RUN_CALLS = {"getopac": 1490409, "op953d": 49378}   # cinterp3 and hunt run inside condopacp's kernel
 
 

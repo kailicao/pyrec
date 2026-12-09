@@ -1,6 +1,6 @@
-"""Fast tests of the netcomp group's families (no whole run): the network's evaluation without a model against pyrec's
-engeb point by point, bit for bit; the composition and shear modules; the stage methods' mapping of State's fields
-onto pyrec's routines; the names. The bits of composition and shear against physic on a real model are checked on
+"""Fast tests of the network family (no whole run): the network's evaluation without a model against the translated
+engeb point by point, bit for bit; the composition and shear modules; the stage methods' mapping of State's fields onto
+the translated routines; the names. The bits of composition and shear against physic on a real model are checked on
 whole runs (which set the tables), not here.
 
 Run from the repository (it compiles the network's grid chain on a cold cache):
@@ -18,27 +18,28 @@ import warnings
 import numpy as np
 import pytest
 
-from pyrec_oop import accel, families
-from pyrec_oop.io import constants_mod, nmlpar_mod
-from pyrec_oop.network import cross_mod, engeb
-from pyrec_oop.mass_loss import ovrtrn_mod
-from pyrec_oop.network import neutrino as neutrino_m
-from pyrec_oop.convection import mix as pmix
-from pyrec_oop import composition, physics, shear
-from pyrec_oop.diffusion.default import Diffusion
-from pyrec_oop.family import PlainFamilyWarning
-from pyrec_oop.mass_loss.default import MassLoss
-from pyrec_oop.network.default import NAMES as NET_NAMES
-from pyrec_oop.network.default import Network
-from pyrec_oop.rotation.default import Rotation
-from pyrec_oop.state import State
+from pyrec.support import accel, hook as families
+from pyrec._translated.io import constants_mod, nmlpar_mod
+from pyrec._translated.network import cross_mod, engeb
+from pyrec._translated.mass_loss import ovrtrn_mod
+from pyrec._translated.network import neutrino as neutrino_m
+from pyrec._translated.convection import mix as pmix
+from pyrec.physics import composition, shear
+from pyrec import physics
+from pyrec.physics.diffusion import Diffusion
+from pyrec.family import PlainFamilyWarning
+from pyrec.physics.mass_loss import MassLoss
+from pyrec.physics.network import NAMES as NET_NAMES
+from pyrec.physics.network import Network
+from pyrec.physics.rotation import Rotation
+from pyrec.state import State
 
 JMAX = 40
 
 
 @pytest.fixture
 def physics_constants(monkeypatch):
-    """The constants and cross sections pyrec's setup would set (setups, remap), for a run-free evaluation."""
+    """The constants and cross sections the translated setup would set (setups, remap), for a run-free evaluation."""
     monkeypatch.setattr(constants_mod, "cln", math.log(10.0))
     monkeypatch.setattr(constants_mod, "cc13", 1.0 / 3.0)
     monkeypatch.setattr(constants_mod, "cc23", 2.0 / 3.0)
@@ -107,7 +108,7 @@ def test_plain_network_warns_and_matches(physics_constants, monkeypatch):
 
 def test_network_serves_and_saved_state():
     d = Network().kernel_args()
-    # The kernel computes the neutrino losses above TCUT(5) since Nov 20, 2026: it serves every point.
+    # The kernel computes the neutrino losses above TCUT(5): it serves every point.
     assert Network.serves(float(d.tcut[5]), d) and Network.serves(float(d.tcut[5]) + 0.01, d)
     s = State(jmax=JMAX)
     s.network_saved[:] = np.arange(18.0)
@@ -167,10 +168,10 @@ def _recorder(log):
 
 
 def test_stage_methods_map_state_fields(monkeypatch):
-    import pyrec_oop.mass_loss.default as mlm
-    import pyrec_oop.network.default as netm
-    import pyrec_oop.rotation.default as rotm
-    from pyrec_oop.io import nmlpar_mod
+    import pyrec.physics.mass_loss as mlm
+    import pyrec.physics.network as netm
+    import pyrec.physics.rotation as rotm
+    from pyrec._translated.io import nmlpar_mod
 
     log = []
     rec = _recorder(log)
@@ -238,7 +239,7 @@ def test_network_size_is_data():
         Diffusion()(State(jmax=JMAX), None, 1.0, mixing=np.zeros(JMAX + 1))
 
 
-# --- The neutrino losses above TCUT(5) in engeb's kernel (Nov 20, 2026) ----------------------------------------------
+# --- The neutrino losses above TCUT(5) in engeb's kernel -------------------------------------------------------------
 
 _PROJ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 _NU_FILES = ("neutrino", "nulosses", "sneut", "ifermi12", "zfermim12")
@@ -278,7 +279,7 @@ def test_network_above_tcut5_matches_plain_engeb(physics_constants, monkeypatch,
 def test_neutrino_kernel_matches_fortran():
     """neutrino._neutrino_nb against YREC's NEUTRINO (with NULOSSES, SNEUT, IFERMI12, ZFERMIM12), compiled with
     gfortran -O3 as the Makefile's release build, on random points, bit for bit."""
-    src = [os.path.join(_PROJ, "yrec", "src", f + ".f") for f in _NU_FILES]
+    src = [os.path.join(os.environ.get("YREC", os.path.join(_PROJ, "yrec")), "src", f + ".f") for f in _NU_FILES]
     if not all(os.path.isfile(f) for f in src):
         pytest.skip("YREC's sources not beside the repository")
     key = hashlib.sha1(b"".join(open(f, "rb").read() for f in src)).hexdigest()[:12]

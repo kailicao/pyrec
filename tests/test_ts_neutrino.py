@@ -1,5 +1,5 @@
-"""Replay tests of the neutrino losses (the test suite's family N): neutrino, nulosses (with azbar), sneut,
-ifermi12, and zfermim12, and engeb's neutrino branch, on calls recorded from YREC's test-suite case
+"""Replay tests of the neutrino losses, a feature of YREC's test suite beyond the solar path: neutrino, nulosses (with
+azbar), sneut, ifermi12, and zfermim12, and engeb's neutrino branch, on calls recorded from YREC's test-suite case
 Test_m3p0feh+0p0GS98_std25_ZAHB, which passes log T = 7.5 (TCUT(5)) with LNULOS1 on.
 
 As tests/test_ts_eos.py: each routine's recorded calls are replayed as one sequence through the f2py-isolated Fortran
@@ -11,7 +11,7 @@ an input changed by one part in 1e12 changes engeb's kernel's outputs.
     python -m pytest tests/test_ts_neutrino.py      # skips if the recordings are absent
     python tests/test_ts_neutrino.py [NAME ...]     # the differences, routine by routine
 
-The recording (Nov 20, 2026; BUILD/record/ts-neutrino, a cache out of git), from BUILD/test-cwd-ts-neutrino/, with
+The recording (BUILD/record/ts-neutrino, a cache out of git), from BUILD/test-cwd-ts-neutrino/, with
 $RC standing for `python3 <pyrec>/scripts/record_calls.py` (models 1033-3885 of the case; the recorded run's track
 byte-identical to the case's plain Fortran run):
     export PYREC_CASE=testsuite/Test_m3p0feh+0p0GS98_std25_ZAHB
@@ -48,7 +48,7 @@ sys.path.insert(0, os.path.join(PYREC, "tests"))
 
 import record_calls as rc  # noqa: E402
 from conftest import PLAIN, quick_subset  # noqa: E402
-from pyrec_oop import accel  # noqa: E402
+from pyrec.support import accel  # noqa: E402
 
 
 # Step 1: The family's constants (gen_tests.py's skeleton from precheck.py's report, completed by hand).
@@ -63,7 +63,8 @@ NUMBA_SIDE = set(ORDER)
 COMPILABLE = set()
 # The Fortran file of a routine whose file has another name.
 STEM = {"azbar": "nulosses"}
-# What pyrec's function returns, in order ('result': a FUNCTION's value); engeb's as tests/test_structure.py states.
+# What the translated function returns, in order ('result': a FUNCTION's value);
+# engeb's as tests/test_structure.py states.
 RETURNS = {
     "azbar": ["abar", "zbar"],
     "ifermi12": ["result"],
@@ -77,11 +78,11 @@ RETURNS = {
 CONTROL = {"engeb": "in__tl"}
 # The integer arguments that are unit numbers (record_calls.replay's units=), opened to files by the sandbox.
 UNITS = {}
-CALLBACKS = {}                                        # {routine: {argument: (f2py's, pyrec's)}}: none here
+CALLBACKS = {}                                        # {routine: {argument: (f2py's, the translation's)}}: none here
 LEAN = ()
 # The routines whose calls depend on earlier calls (precheck: state.sequence_replay): a prefix in the quick tier.
 SEQUENCE = {"sneut", "nulosses", "neutrino", "engeb"}
-# pyrec's files whose SAVE'd locals (module-level names) a dump cannot hold, restored before each pyrec sequence.
+# Translated files whose SAVE'd locals (module-level names) a dump cannot hold, restored before each Python sequence.
 SAVED = ["engeb", "ifermi12", "nulosses", "sneut", "zfermim12"]
 
 def have_dumps(name: str) -> bool:
@@ -210,7 +211,7 @@ def workdir(name: str) -> None:
 
 # --- The two sides ---------------------------------------------------------------------------------------------------
 
-INITIAL = rc.InitialState(SAVED)                      # pyrec's SAVE'd state at import, before any call
+INITIAL = rc.InitialState(SAVED)                      # the translated files' SAVE'd state at import, before any call
 
 
 def sequence(side: str, name: str, files: list, prepare: Callable = None) -> list:

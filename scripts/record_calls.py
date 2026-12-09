@@ -1,6 +1,6 @@
 """Record what YREC's routines take and give at chosen models of a run, and test Python translations on the same arrays.
 
-A prototype (Nov 14, 2026; pyrec/tests/results.md). Three steps, each a subcommand:
+A prototype (docs/checks/replays.md). Three steps, each a subcommand:
 
   build    An instrumented copy of YREC's src/ in BUILD/record/src (the clone is only read). Each target routine X is
            renamed X_ORIG in its file, and a generated wrapper X (rec_wrappers.f) dumps, when the call is chosen, its
@@ -28,36 +28,35 @@ which are skipped with a warning.
 
 --set NAME (before the subcommand) keeps a second recording beside the first, in BUILD/record/NAME/.
 
-Added Nov 19, 2026: the environment variable PYREC_CASE names another case than the ZAMS sample case (its namelists'
-path in the clone, without .nml1/.nml2), for the recording and for the replays' sandbox. The solar model's calls of
+The environment variable PYREC_CASE names another case than the ZAMS sample case (its namelists' path in the clone,
+without .nml1/.nml2), for the recording and for the replays' sandbox. The solar model's calls of
 coefft with the pulsation output (tests/test_structure.py, set solar-coefft), from build/test-cwd-solar-coefft/:
   export PYREC_CASE=testsuite/Test_solarGS98_base
   L='~xz,t6list,esk,esk2,epl,captalex06,cappa2,cappa,tablex,tabley,tablez,tablenv'
   python ../../pyrec/scripts/record_calls.py --set solar-coefft build "coefft+*@2$L" --models 23,30,100,300,700,1200
   python ../../pyrec/scripts/record_calls.py --set solar-coefft run
 
-Added Nov 15, 2026 (tests/results.md, the step test): `build --main-state` also dumps main.f's locals and every
-variable of the modules main.f and its callees USE, before and after the model loop's pass at each of --models
-(main_m<model>_0000001.npz), for pyrec's main.step() (tests/test_step.py):
+`build --main-state` also dumps main.f's locals and every variable of the modules main.f and its callees USE, before
+and after the model loop's pass at each of --models (main_m<model>_0000001.npz), for the translated main.step()
+(tests/test_step.py; docs/checks/replays.md, The step test):
   python scripts/record_calls.py --set step7 build ctol_mod --main-state --models 30,150,285
   python scripts/record_calls.py --set step7 run --no-compress
 
-Added Nov 15, 2026 (tests/results.md, the cleanups, the harness, and the test tiers): `run --no-compress` (the .npz
-files uncompressed: faster to write and read for large recordings, more disk); `build --callbacks ARG=ROUTINE` (a
-routine with an EXTERNAL argument, bsstep's deriv: without it the routine is recorded and its f2py extension
-skipped, with a note; with it the extension takes a Python function for the argument, of ROUTINE's signature); in
-replay(), the f2py routine's optional arguments by keyword (an adjustable array's size), the units YREC reads left
-out of those opened for writing and opened to their files for reading (input_units, input_files), `callbacks=` and
-`returns=`; and replay_sequence(), InitialState, and compare_sequences() for routines whose SAVE'd state carries
-over between calls.
+The harness also offers `run --no-compress` (the .npz files uncompressed: faster to write and read for large
+recordings, more disk); `build --callbacks ARG=ROUTINE` (a routine with an EXTERNAL argument, bsstep's deriv: without
+it the routine is recorded and its f2py extension skipped, with a note; with it the extension takes a Python function
+for the argument, of ROUTINE's signature); in replay(), the f2py routine's optional arguments by keyword (an
+adjustable array's size), the units YREC reads left out of those opened for writing and opened to their files for
+reading (input_units, input_files), `callbacks=` and `returns=`; and replay_sequence(), InitialState, and
+compare_sequences() for routines whose SAVE'd state carries over between calls.
 
-A target is NAME[:PARENT][+MODULE...][@NCALLS[,STRIDE]][~VAR,...] (Nov 14, 2026, for the EOS block):
+A target is NAME[:PARENT][+MODULE...][@NCALLS[,STRIDE]][~VAR,...]:
   NAME        a routine (its file is found in src/: seteos06 is in esac06.f) or a module file (*_mod)
   +MODULE     a module NAME does not USE, dumped with each call as if it did (the state of NAME's callees: the EOS
               tables for oeqos06); its f2py extension is built to expose it too
   +*          every module USEd by NAME's callees, directly or not, and not by NAME (pyrec-map's callgraph.json):
-              without it, a callee's module variables keep the f2py extension's and pyrec's defaults in a replay
-              (wrtlst's callee putmodel2 reads constants_mod's clsun, set by parmin)
+              without it, a callee's module variables keep the f2py extension's and the translated modules'
+              defaults in a replay (wrtlst's callee putmodel2 reads constants_mod's clsun, set by parmin)
   @N,S        this target's own --ncalls, and a stride: every S-th call in the model is chosen, up to N of them, so
               that the calls recorded spread over the whole model (for a child target, N is its window)
   ~VAR,...    large variables (the EOS tables, workspaces) dumped only in the first recorded call of each model (of
@@ -77,7 +76,7 @@ import subprocess
 import sys
 
 import numpy as np
-from pyrec_oop import layout
+from pyrec.support import layout
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PYREC = os.path.dirname(HERE)
@@ -91,14 +90,14 @@ CASE = os.environ.get("PYREC_CASE", "sample_cases/lowerMS/SamplelowerMS_m1p0feh+
 CODES = {"real*8": "r8", "double precision": "r8", "real": "r4", "real*4": "r4", "integer": "i4",
          "integer*4": "i4", "integer*8": "i8", "logical": "l4", "logical*4": "l4"}
 DTYPES = {"r8": "<f8", "r4": "<f4", "i4": "<i4", "i8": "<i8", "l4": "<i4"}
-NW = 64     # the width of a name in a dump ("module.variable"); dumps written before Nov 14, 2026 used
-            # 32, which cut nmlbypass_mod.tol_czbase_fine_width; they start with 'meta', the wider ones with 'metw'.
+NW = 64     # the width of a name in a dump ("module.variable"); a dump of width 32 (which cuts
+            # nmlbypass_mod.tol_czbase_fine_width) starts with 'meta', a wider one with 'metw'.
 
 
 # --- Signatures (from build_f2py.sh's files) ----------------------------------------------------------------------
 
 F2PY_NAME = {}       # {routine: the extension's name for it}: f2py renames a routine whose name it reserves (shape
-                     # to shape_bn; Nov 20, 2026), so the wrappers use the Fortran's name and a replay the extension's
+                     # to shape_bn), so the wrappers use the Fortran's name and a replay the extension's
 
 
 def parse_pyf(path):
@@ -322,7 +321,7 @@ def wrapper(t, rid, routines, modules, plain):
 def no_shape(lines):
     """A wrapper's lines without the intrinsic SHAPE, which the wrapper of a routine named SHAPE (shape.f) cannot call
     (gfortran: "Unexpected use of subroutine name 'shape'"): SIZE(SHAPE(x)) as RANK(x), SHAPE(x) as the extents
-    UBOUND(x)-LBOUND(x)+1 (the same values for the explicit-shape arrays recorded; Nov 20, 2026)."""
+    UBOUND(x)-LBOUND(x)+1 (the same values for the explicit-shape arrays recorded)."""
     joined = []
     for line in "\n".join(lines).split("\n"):
         if line.startswith("     &") and joined: joined[-1] += line[6:]
@@ -347,7 +346,7 @@ def snapshot(mod, modules, rid):
     return "\n".join(s)
 
 
-# --- main()'s state (Nov 15, 2026, step 7: pyrec's main.State and step(), tests/test_step.py) -----------------------
+# --- main()'s state (the translated main.MainLocals and step(), tests/test_step.py) ---------------------------------
 #
 # build --main-state dumps, at each of --models, main.f's locals and every variable of the modules main.f and its
 # callees USE, at the top of the model loop's pass that computes the model (as printed) and again at its end (label
@@ -456,7 +455,7 @@ def rename(text, name, kind):
     i = next(k for k, l in enumerate(lines) if pat.match(l) and l[:1] not in "cC*!")
     lines[i] = pat.sub(rf"\g<1>{name.upper()}_ORIG", lines[i])
     # Its closing END SUBROUTINE <name> (or END FUNCTION <name>), where it names the routine (liburn.f's
-    # SAFEDIVEXP; group 4's finding: tests/results.md, Nov 15, 2026).
+    # SAFEDIVEXP).
     end = re.compile(rf"^(\s+end\s*(?:subroutine|function)\s+){name}\b", re.I)
     k = next((k for k in range(i + 1, len(lines)) if lines[k][:1] not in "cC*!"
               and (end.match(lines[k]) or re.match(r"^\s+end\s*(?:subroutine|function)?\s*$", lines[k], re.I))), None)
@@ -735,7 +734,7 @@ def args_of(dump, routines, name):
     return [a for a in args if not re.fullmatch(r"e__e\w*", a)], kind
 
 
-# --- Replays: a sandbox for files, units, and the screen (Nov 14, 2026) -----------------------------------------
+# --- Replays: a sandbox for files, units, and the screen --------------------------------------------------------
 #
 # A routine that reads or writes files is replayed in a sandbox: a fresh folder per side (BUILD/record/[SET/]replay/
 # f2py or pyrc, names of equal length), made the working directory, with yrec8.nml1/yrec8.nml2 linked to the case's
@@ -827,7 +826,7 @@ class Sandbox:
     def _open(self, u, path):
         if self.ext is not None: self.ext.f2py_open(u, path)
         else:
-            from pyrec_oop.io import iounits_mod
+            from pyrec._translated.io import iounits_mod
             iounits_mod.open(u, path, status="REPLACE")
 
     @staticmethod
@@ -835,22 +834,22 @@ class Sandbox:
         """The unit numbers of input_units() as the side's iounits_mod holds them now (set from the dump)."""
         if ext is not None: mod = getattr(ext, "iounits_mod", None)
         else:
-            from pyrec_oop.io import iounits_mod as mod
+            from pyrec._translated.io import iounits_mod as mod
         if mod is None: return set()
         return {int(getattr(mod, n, 0) or 0) for n in input_units()} - {0}
 
     def _open_old(self, u, path):
         """A unit the run opened for the routine to read, opened to its file for reading (as parmin opens IFIRST and
-        IcondOpacP); an extension built before Nov 15, 2026 has no f2py_open_old, and the unit then stays closed (as
-        before: rebuild it with build_f2py.sh)."""
+        IcondOpacP); an extension built without f2py_open_old leaves the unit closed (rebuild it with
+        build_f2py.sh)."""
         if self.ext is not None:
             if hasattr(self.ext, "f2py_open_old"): self.ext.f2py_open_old(u, path)
             elif not getattr(Sandbox, "_warned", False):
                 Sandbox._warned = True
-                print("note: an f2py extension without f2py_open_old (built before Nov 15, 2026): its input units "
+                print("note: an f2py extension without f2py_open_old (an older build): its input units "
                       "stay closed", file=sys.stderr)
         else:
-            from pyrec_oop.io import iounits_mod
+            from pyrec._translated.io import iounits_mod
             import builtins
             iounits_mod.close(u)
             iounits_mod._units[u] = builtins.open(path)          # read only: the clone's files are never written
@@ -864,7 +863,7 @@ class Sandbox:
             except AttributeError: pass
             for u in sorted(opened - {0, 5, 6}): self.ext.f2py_close(u)
         else:
-            from pyrec_oop.io import iounits_mod
+            from pyrec._translated.io import iounits_mod
             for u in list(iounits_mod._units): iounits_mod.close(u)
         os.dup2(self.saved_fd, 1); os.close(self.saved_fd); self.screen.close()
         os.chdir(self.cwd); sys.argv = self.argv
@@ -891,10 +890,10 @@ _INPUT_UNITS = None
 
 def input_units():
     """{iounits_mod variable: (its file's namelist variable, the file that opens it), or (None, None)}: the units YREC
-    reads, from the clone's source (Nov 15, 2026; g2.md's finding 3): opened with STATUS='OLD' (parmin's IFIRST and
-    IcondOpacP) or read, and never written. The sandbox leaves them out of the units it opens for writing, and opens
-    each to its file for reading where the case's namelist names one and another file than the replayed routine's
-    opens it (input_files): a routine that opens its own table (rdzlaol) finds the unit closed, as in the run."""
+    reads, from the clone's source: opened with STATUS='OLD' (parmin's IFIRST and IcondOpacP) or read, and never
+    written. The sandbox leaves them out of the units it opens for writing, and opens each to its file for reading
+    where the case's namelist names one and another file than the replayed routine's opens it (input_files): a
+    routine that opens its own table (rdzlaol) finds the unit closed, as in the run."""
     global _INPUT_UNITS
     if _INPUT_UNITS is not None: return _INPUT_UNITS
     src = os.path.join(YREC, "src")
@@ -970,9 +969,9 @@ def text_diff(a, b):
 
 
 def map_returns(r, args, vals, d):
-    """pyrec's returned scalars matched to the scalar arguments they set (README, Conventions: set scalars are
-    returned, as a tuple in argument order): all scalar arguments if the counts agree, else those the recording shows
-    changed; None if neither count agrees (the caller reports it)."""
+    """pyrec's returned scalars matched to the scalar arguments they set (docs/conventions.md, Structure: set
+    scalars are returned, as a tuple in argument order): all scalar arguments if the counts agree, else those the
+    recording shows changed; None if neither count agrees (the caller reports it)."""
     scalars = [x for i, x in enumerate(args) if not np.ndim(vals[i])]
     if len(r) == len(scalars): return dict(zip(scalars, r))
     changed = [x for x in scalars if f"out__{x}" in d]
@@ -1055,7 +1054,7 @@ def replay(side, stem, name, d, units=(), ext=None, routines=None, io=True, call
     return got, (sb.texts if sb else {})
 
 
-# --- Sequences: routines with SAVE'd state (Nov 15, 2026; g2.md's finding 4) -------------------------------------
+# --- Sequences: routines with SAVE'd state -----------------------------------------------------------------------
 #
 # A routine whose SAVE'd locals carry over between calls (eqsaha's starting guess, envint's last step, ratext's
 # tableau) cannot be replayed call by call: a dump does not hold that state, nor can f2py reach it. Each side instead

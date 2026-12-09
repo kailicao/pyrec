@@ -1,5 +1,5 @@
 """Write the binary copies of the YREC text tables a case reads, or check them against the text (the NPY path's
-inputs; pyrec_oop/io/npyio.py).
+inputs; pyrec/support/npyio.py).
 
 A run reads each table from its binary copy (PYREC_TABLES_IO=npy, the default) in the tables folder (`PYREC_TABLES`,
 default ``~/.cache/pyrec/tables``), and writes the copy itself when it is missing, so this script is optional: It
@@ -12,7 +12,7 @@ recording output, with the case's output files sent to a temporary folder.
 
 The namelists' placeholders are filled from `YREC_INPUT` and `YREC_START` when set, else from the YREC clone
 (--yrec, default ../yrec beside this repository: the project folder's layout); `YREC_OUTPUT` is a temporary folder.
-The copies' names, and the readers covered, are in npyio's and the README's notes (Conventions: The NPY path).
+The copies' names, and the readers covered, are in npyio's notes and docs/conventions.md (The NPY path).
 
 Functions
 ---------
@@ -57,12 +57,13 @@ def main(argv: list[str] | None = None) -> None:
 
         # Step 2: The setup, as main() runs it (Fortran lines 351–363), on the NPY path without recording; the
         # screen's text is dropped.
-        from pyrec_oop.io import iounits_mod, npyio
-        from pyrec_oop.io.parmin import parmin
-        from pyrec_oop.io.setups import setups
-        from pyrec_oop.control.version import setversion
+        from pyrec._translated.io import iounits_mod
+        from pyrec.support import npyio
+        from pyrec._translated.io.parmin import parmin
+        from pyrec._translated.io.setups import setups
+        from pyrec._translated.control.version import setversion
         npyio.start("check" if args.check else "npy", record=False)
-        sys.argv = ["pyrec_oop.control.main"] + nml
+        sys.argv = ["pyrec"] + nml
         with contextlib.redirect_stdout(io.StringIO()):
             yrecver, githash = setversion("", "")
             iounits_mod.iowr = 9

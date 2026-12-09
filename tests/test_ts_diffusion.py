@@ -1,7 +1,7 @@
-"""Replay tests of diffusion and settling (the test suite's family D): the microdiff files (microdiff, its setup,
-mesh changes, run, and coefficients; thdiff with ludcmp and lubksb; the Lax-Wendroff and implicit steps), op954d,
-mix's diffusion branch, and getopal95's 4D path, on calls recorded from YREC's test-suite case Test_solarGS98_dif
-(LDIFY, LDIFZ, and LDIFLI on).
+"""Replay tests of diffusion and settling, a feature of YREC's test suite beyond the solar path: the microdiff files
+(microdiff, its setup, mesh changes, run, and coefficients; thdiff with ludcmp and lubksb; the Lax-Wendroff and implicit
+steps), op954d, mix's diffusion branch, and getopal95's 4D path, on calls recorded from YREC's test-suite case
+Test_solarGS98_dif (LDIFY, LDIFZ, and LDIFLI on).
 
 As tests/test_ts_eos.py: each routine's recorded calls are replayed as one sequence through the f2py-isolated Fortran
 (a fresh process) and through pyrec (from its state at import), with USE_NUMBA on (the plain code where a routine has
@@ -12,7 +12,7 @@ side exactly. The controls: an input changed by one part in 1e12 changes the ker
     python -m pytest tests/test_ts_diffusion.py     # skips if the recordings are absent
     python tests/test_ts_diffusion.py [NAME ...]    # the differences, routine by routine
 
-The recording (Nov 20, 2026; BUILD/record/ts-diffusion, a cache out of git), from BUILD/test-cwd-ts-diffusion/, with
+The recording (BUILD/record/ts-diffusion, a cache out of git), from BUILD/test-cwd-ts-diffusion/, with
 $RC standing for `python3 <pyrec>/scripts/record_calls.py` (models 21-1208 of the case; the recorded run's track
 byte-identical to the case's plain Fortran run):
     export PYREC_CASE=testsuite/Test_solarGS98_dif
@@ -51,7 +51,7 @@ sys.path.insert(0, os.path.join(PYREC, "tests"))
 
 import record_calls as rc  # noqa: E402
 from conftest import PLAIN, quick_subset  # noqa: E402
-from pyrec_oop import accel  # noqa: E402
+from pyrec.support import accel  # noqa: E402
 
 
 # Step 1: The family's constants (gen_tests.py's skeleton from precheck.py's report, completed by hand).
@@ -69,7 +69,8 @@ NUMBA_SIDE = set(ORDER)
 COMPILABLE = set()
 # The Fortran file of a routine whose file has another name.
 STEM = {}
-# What pyrec's function returns, in order ('result': a FUNCTION's value); mix's as tests/test_evolution.py states.
+# What the translated function returns, in order ('result': a FUNCTION's value);
+# mix's as tests/test_evolution.py states.
 RETURNS = {
     "microdiff_setup": ["dt", "stot", "ibegin", "iend", "lallcz"],
     "microdiff_mte": ["dr", "npt"],
@@ -84,14 +85,14 @@ CONTROL = {"getopal95": "in__tl", "op954d": "in__op95interp_mod.bt", "ludcmp": "
            "microdiff_cod": "in__etem"}
 # The integer arguments that are unit numbers (record_calls.replay's units=), opened to files by the sandbox.
 UNITS = {}
-CALLBACKS = {}                                        # {routine: {argument: (f2py's, pyrec's)}}: none here
+CALLBACKS = {}                                        # {routine: {argument: (f2py's, the translation's)}}: none here
 LEAN = ("aeos06_mod.esk", "aeos06_mod.esk2", "aeos06_mod.t6list", "aeos06_mod.xz",
     "alot06all_mod.captalex06", "eeeos06_mod.epl", "llot95a_mod.cappa2", "llot95_mod.cappa", "scveos_mod.tablenv",
     "scveos_mod.tablex", "scveos_mod.tabley", "scveos_mod.tablez")
 # The routines whose calls depend on earlier calls (precheck: state.sequence_replay): a prefix in the quick tier.
 SEQUENCE = {"microdiff_mte", "ludcmp", "thdiff", "microdiff_cod", "tridiag_gs", "microdiff_run",
     "microdiff_etm", "microdiff", "op954d", "mix", "getopal95"}
-# pyrec's files whose SAVE'd locals (module-level names) a dump cannot hold, restored before each pyrec sequence.
+# Translated files whose SAVE'd locals (module-level names) a dump cannot hold, restored before each Python sequence.
 SAVED = ["get_imp_diffco", "getopal95", "lax_wendrof1", "lax_wendrof2", "lubksb", "ludcmp", "microdiff",
     "microdiff_cod", "microdiff_etm", "microdiff_mte", "microdiff_run", "microdiff_setup", "mix", "op954d",
     "thdiff", "tridiag_gs", "alex06tab", "condopacp", "convec", "cspline", "eqburn", "eqrelv", "eqsaha", "eqscve",
@@ -225,7 +226,7 @@ def workdir(name: str) -> None:
 
 # --- The two sides ---------------------------------------------------------------------------------------------------
 
-INITIAL = rc.InitialState(SAVED)                      # pyrec's SAVE'd state at import, before any call
+INITIAL = rc.InitialState(SAVED)                      # the translated files' SAVE'd state at import, before any call
 
 
 def sequence(side: str, name: str, files: list, prepare: Callable = None) -> list:

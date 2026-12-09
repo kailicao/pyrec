@@ -1,16 +1,15 @@
-"""Unit tests of group 3's utility functions against the Fortran lines they translate.
+"""Unit tests of the structure routines' utility functions against the Fortran lines they translate.
 
-Group 3 (the structure: engeb, spline, crrect, ...) got its per-routine utility functions in the light
-reorganization of Nov 15, 2026 (each routine its own copies, named with the routine as prefix).
-Each is tested here as tests/test_evolution_util.py tests group 4's: the Fortran lines it translates are copied
-from yrec/src by line range into a subroutine with the routine's own declarations and DATA, compiled with gfortran's
-release flags, and run on random inputs over the ranges the solar run meets and on the edges of each branch; the
-Python utility (plain) and its Numba kernel (`_<name>_nb`) must agree with the Fortran to the last bit. The
-routine-level replays (every recorded call) are in tests/test_structure.py.
+In the structure (engeb, spline, crrect, ...), each routine has its own utility functions (its own copies, named
+with the routine as prefix). Each is tested here as tests/test_evolution_util.py tests the evolution's: the Fortran
+lines it translates are copied from yrec/src by line range into a subroutine with the routine's own declarations and
+DATA, compiled with gfortran's release flags, and run on random inputs over the ranges the solar run meets and on the
+edges of each branch; the Python utility (plain) and its Numba kernel (`_<name>_nb`) must agree with the Fortran to the
+last bit. The routine-level replays (every recorded call) are in tests/test_structure.py.
 
     python -m pytest tests/test_structure_util.py      # gfortran on the path
 
-The snippets are compiled in build/test-cwd-g3/unit (test_evolution_util's machinery, with the modules group 3's
+The snippets are compiled in build/test-cwd-g3/unit (test_evolution_util's machinery, with the modules the structure's
 routines USE added).
 
 Functions
@@ -37,9 +36,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 import test_evolution_util as teu  # noqa: E402
-from pyrec_oop.solver import crrect as crrect_m  # noqa: E402
-from pyrec_oop.network import engeb as engeb_m  # noqa: E402
-from pyrec_oop.utilities import spline as spline_m  # noqa: E402
+from pyrec._translated.solver import crrect as crrect_m  # noqa: E402
+from pyrec._translated.network import engeb as engeb_m  # noqa: E402
+from pyrec._translated.utilities import spline as spline_m  # noqa: E402
 
 UNIT = os.path.join(teu.BUILD, "test-cwd-g3", "unit")  # Compiled snippets, keyed by their source's hash.
 MODULES = teu.MODULES + ["fluxes_mod", "debhu_mod", "ctol_mod", "comp_mod"]  # Group 3's USEs added.
@@ -50,7 +49,7 @@ JSON = teu.JSON  # dimensions_mod's JSON (the Fortran arrays' length).
 
 ENGEB_HEAD = (13, 462)  # engeb.f: USE DIMENSIONS_MOD ... SAVE.
 SPLINE_HEAD = (6, 48)  # spline.f: IMPLICIT NONE ... the declarations (no USE).
-CRRECT_HEAD = (26, 109)  # crrect.f: USE DIMENSIONS_MOD ... SAVE.
+CRRECT_HEAD = (26, 110)  # crrect.f: USE DIMENSIONS_MOD ... SAVE.
 
 needs_gfortran = teu.needs_gfortran
 _check = teu._check
@@ -254,12 +253,12 @@ def _crrect_rows(rng) -> list:
 
 @needs_gfortran
 def test_crrect_largest() -> None:
-    """crrect_largest against crrect.f lines 214–240 (loops 30 and 40): HMAX and NHMAX."""
+    """crrect_largest against crrect.f lines 226–252 (loops 30 and 40): HMAX and NHMAX."""
     rng = np.random.default_rng(RNG_SEED + 30)
     rows = _crrect_rows(rng)
     args = {"M": ("INTEGER", ""), "HHB": ("REAL*8", "4,JSON"), "HL": ("REAL*8", "JSON"), "HMAX": ("REAL*8", "4"),
             "NHMAX": ("INTEGER", "4"), "TEST": ("REAL*8", "")}
-    fort = fortran_mixed("crrect.f", CRRECT_HEAD, [(214, 240)], args, ["M", "HHB", "HL"], ["HMAX", "NHMAX"], rows,
+    fort = fortran_mixed("crrect.f", CRRECT_HEAD, [(226, 252)], args, ["M", "HHB", "HL"], ["HMAX", "NHMAX"], rows,
                          [("d", 4), ("i", 4)])
     for f in (crrect_m.crrect_largest, crrect_m._crrect_largest_nb):
         for r, want in zip(rows, fort):
@@ -276,7 +275,7 @@ def test_crrect_largest() -> None:
 
 @needs_gfortran
 def test_crrect_apply() -> None:
-    """crrect_apply against crrect.f lines 282–291 (loop 90): the damped corrections added to HP, HPP, HT, HTT, HR,
+    """crrect_apply against crrect.f lines 294–303 (loop 90): the damped corrections added to HP, HPP, HT, HTT, HR,
     and HL."""
     rng = np.random.default_rng(RNG_SEED + 31)
     rows, py = [], []
@@ -290,7 +289,7 @@ def test_crrect_apply() -> None:
     names = ["HP", "HPP", "HT", "HTT", "HR", "HL"]
     args = {"M": ("INTEGER", ""), "FACT": ("REAL*8", ""), "HHB": ("REAL*8", "4,JSON"),
             **{n: ("REAL*8", "JSON") for n in names}, "TEMP": ("REAL*8", "")}
-    fort = fortran("crrect.f", CRRECT_HEAD, [(282, 291)], args, ["M", "FACT", "HHB", *names], names, rows)
+    fort = fortran("crrect.f", CRRECT_HEAD, [(294, 303)], args, ["M", "FACT", "HHB", *names], names, rows)
 
     def run(f):
         out = []

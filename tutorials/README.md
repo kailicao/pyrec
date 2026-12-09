@@ -1,14 +1,14 @@
 # PyREC's tutorial notebooks
 
-Each notebook runs one case of YREC's test suite from its YAML configuration, checks every output file against a run of YREC's Fortran, and draws the plots that the case teaches with. The notebooks are stored unexecuted.
+Each notebook runs one case, one of YREC's 51 test-suite cases or its 1 M☉ sample case, from its YAML configuration, checks every output file against a run of YREC's Fortran, and draws the plots that the case teaches with. The notebooks are stored unexecuted.
 
 ## What is here
 
-- `CASE.ipynb`: the 52 notebooks, one for each case of the suite that has a YAML file, in the order of their numbers below.
-- `yaml/`: the cases' configurations, converted from YREC's namelists by `pyrec_oop.config.namelists_to_yaml`, keeping only what each case changes from the defaults, so that a notebook shows what its case chooses.
+- `CASE.ipynb`: the 52 notebooks, one for each of the 51 test-suite cases and one for the sample case (1.1), in the order of their numbers below.
+- `yaml/`: the cases' configurations, converted from YREC's namelists by `pyrec.config.namelists_to_yaml`, keeping only what each case changes from the defaults, so that a notebook shows what its case chooses.
 - `tutorial_utils.py`: the common parts:
   - running a case (`run_case`, the only place that knows how a run starts);
-  - the run's tracks for the plots (`history_track`: each column from `pyrec_oop.run`'s history where it has it, from the `.track` file otherwise);
+  - the run's tracks for the plots (`history_track`: each column from `pyrec.run`'s history where it has it, from the `.track` file otherwise);
   - reading the `.track` file (`read_track`) and the `.store` profiles (`read_store_profiles`);
   - comparing two run folders (`compare_outputs`);
   - the plots (`plot_hr`, `plot_vs_age`, `plot_xy`, `plot_central_abundances`, `plot_convection`, `plot_timestep`, `plot_profile`, `last_values`).
@@ -81,9 +81,9 @@ The notebooks need Jupyter and Matplotlib beside pyrec: `pip install -e ".[tutor
 jupyter nbconvert --to notebook --execute --output-dir executed Test_solarGS98_base.ipynb
 ```
 
-The first cell puts the pyrec to run on the path: `$TUTORIAL_PYREC`, or else this repository. `run_case` runs it through `pyrec_oop.run(config)` and returns the run's `Model` with its files. The run goes into `runs/CASE/pyrec/`, or into `$TUTORIAL_RUNS/CASE/pyrec/`.
+The first cell chooses the pyrec to run: `$TUTORIAL_PYREC` if it is set, else the installed package, else this repository, put on the path. `run_case` runs it through `pyrec.run(config)` and returns the run's `Model` with its files. The run goes into `runs/CASE/pyrec/`, or into `$TUTORIAL_RUNS/CASE/pyrec/`.
 
-The comparison reads the Fortran's run from `runs/CASE/fortran/`. With `TUTORIAL_RUN_FORTRAN=1`, it makes that run first, using the executable `$YREC_EXE` (or else `$BUILD/release/yrec`) and pyrec-map's `scripts/bugcheck_run.sh` (`$BUGCHECK_RUN`). Without a Fortran run, the comparison cell says "No Fortran run in runs/CASE/fortran" and compares nothing; pyrec's run and the plots are unaffected.
+The comparison reads the Fortran's run from `runs/CASE/fortran/`. With `TUTORIAL_RUN_FORTRAN=1`, it makes that run first, using the executable `$YREC_EXE` (or else `$BUILD/release/yrec`) and `scripts/bugcheck_run.sh` (`$BUGCHECK_RUN`) of pyrec-map, the documentation site's repository. Without a Fortran run, the comparison cell says "No Fortran run in runs/CASE/fortran" and compares nothing; pyrec's run and the plots are unaffected.
 
 With `TUTORIAL_DRY=1`, the notebook skips the run and plots a stored run of the case instead (`find_output`, which searches `$TUTORIAL_OUTPUTS` first).
 
