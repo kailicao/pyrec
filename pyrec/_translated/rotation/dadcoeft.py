@@ -421,7 +421,7 @@ def dadcoeft(dr: float, dt: float, ei: np.ndarray, ew: np.ndarray, ntot: int, wi
             nstep = 2 * nstep
             if ncut > 5:
                 print(" TIMESTEP CUT MORE THAN 5 TIMES - RUN STOPPED")
-                raise SystemExit("111")
+                raise SystemExit(111)    # STOP 111
             else:
                 print(" TIMESTEP CUT #", ncut, " IN DADCOEFT")
             continue  # GOTO 5

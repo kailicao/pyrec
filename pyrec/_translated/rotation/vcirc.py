@@ -36,7 +36,7 @@ wm = np.zeros(JSON + 1)
 vmup = np.zeros(JSON + 1)
 vmu2 = np.zeros(JSON + 1)
 
-# The speed of light, used by TKHS (YREC's fix of vcirc.f bug 2: its DATA statement was commented out, so CC was
+# The speed of light, used by TKHS (YREC's pull request #76: its DATA statement was commented out, so CC was
 # undefined).
 CC = 2.99792458e10
 

@@ -23,12 +23,14 @@ from typing import ClassVar
 import numpy as np
 
 from pyrec.support import accel
+from pyrec._translated.convection import comp_mod
 from pyrec._translated.eos import debhu_mod
 from pyrec._translated.eos import eos06misc_mod
 from pyrec._translated.eos import eqstat as _eqstat
 from pyrec._translated.io import nmlpar_mod
 from pyrec._translated.eos import scveos_mod
 from pyrec._translated.eos.eqstat2 import _eqstat2_kv
+from pyrec.family import needs_setup
 from pyrec.physics import EOSBase
 
 # The family's names -> YREC's (eqstat.f's arguments; scveos_mod, eos06misc_mod, debhu_mod; eqsaha.f's SAVE), for
@@ -54,16 +56,16 @@ NAMES = {
 
 
 class EOS(EOSBase):
-    """YREC's default equation of state (eqstat.f without numerical derivatives, i.e. eqstat2.f once).
+    """YREC's equation of state: the Saha equations below TSCUT and the relativistic degenerate gas above it, blended
+    between, with the SCV tables (LSCV) and then OPAL 2006 (LOPALE06) in their place where they cover the point. A point
+    outside every table keeps YREC's own result. `point` is eqstat2's kernel, with the Saha guess passed in.
+    The site's page The families, section `eos`, has its regions, settings, options, and known bugs."""
 
-    Its tables and settings live in the translated modules, which the translated setup fills; kernel_args() is
-    eqstat.eos_args() (the constants and settings, then esac06's arrays and eqstat2's as named tuples). `point` is
-    eqstat2's kernel, unchanged, with eqsaha's starting guess passed in (saha_guess). It serves every call unless
-    LNUMDERIV asks for numerical second derivatives (`serves`); the rest, and every call outside the compiled chains, is
-    the translated plain eqstat (`plain`). The search guesses (hints) are scveos_mod's IDTSCV, IDP and eos06misc_mod's
-    K3, L2.
-
-    """
+    # Its tables and settings live in the translated modules, which the translated setup fills; kernel_args() is
+    # eqstat.eos_args() (the constants and settings, then esac06's arrays and eqstat2's as named tuples). `point` serves
+    # every call unless LNUMDERIV asks for numerical second derivatives (`serves`); the rest, and every call outside the
+    # compiled chains, is the translated plain eqstat (`plain`). The search guesses (hints) are scveos_mod's IDTSCV, IDP
+    # and eos06misc_mod's K3, L2.
 
     # The translated routines (file.f:routine) each method wraps, for the generated tree and the site.
     WRAPS: ClassVar[dict[str, tuple[str, ...]]] = {"point": ("eqstat2.f:eqstat2",), "update_hints": (),
@@ -98,7 +100,14 @@ class EOS(EOSBase):
             hints[3] = st[3]
 
     def kernel_args(self) -> tuple:
+        needs_setup(type(self).__name__)
         return _eqstat.eos_args()
+
+    def check_mixture(self) -> None:
+        if comp_mod.amuenv == 0.0:
+            raise RuntimeError(f"{type(self).__name__}: no surface mixture, which the Yale EOS reads; set "
+                               "run.envelope_x and run.envelope_z in the configuration given to pyrec.setup (or "
+                               "unmapped.rsclx and rsclz, for a card that rescales)")
 
     def hints_in(self) -> np.ndarray:
         return np.array([scveos_mod.idtscv, scveos_mod.idp, eos06misc_mod.k3, eos06misc_mod.l2], dtype=np.int64)

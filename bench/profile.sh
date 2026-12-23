@@ -11,7 +11,7 @@ one() {
   local c=$1 n f p
   n=$(key "$D" "$c"); f=$(reference "$D" "$c") || return; p=$W/p-$n
   runner "$W/prof-$n.sh" python3 "$PYREC/scripts/profile_run.py" --out "$T/$c.md"
-  bash "$RUN" "$W/prof-$n.sh" "$D/$c.nml1" "$D/$c.nml2" "$p" > /dev/null 2>&1
+  bash "$RUN" "$W/prof-$n.sh" "$D/$c.nml1" "$(nml2 "$D" "$c")" "$p" > /dev/null 2>&1
   { cat "$p/status.txt"; $CMP "$f" "$p"; } > "$T/$c.txt"
   echo "$(date '+%F %T %Z') $c: $(cat "$p/status.txt"); $(grep -c '^same' "$T/$c.txt") files same, $(grep -c -E '^(DIFFERS|MISSING)' "$T/$c.txt") not"
 }

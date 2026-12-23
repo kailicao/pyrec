@@ -28,6 +28,7 @@ YRECControl : main.f's controls at the top of each step.
 
 Functions
 ---------
+warn_of_unspent_deuterium : The warning for a star whose deuterium burns without being used up (LEXCOM off).
 yrec_output : WRTOUT, the step's output.
 
 """
@@ -36,6 +37,9 @@ from __future__ import annotations
 
 import os
 import sys
+import warnings
+
+import numpy as np
 
 from pyrec._translated.io import iounits_mod as io
 from pyrec._translated.io import nmlpar_mod as nml
@@ -51,6 +55,37 @@ from pyrec.physics import Physics
 # at its creation, so that the schema's own settings (run.retry_failed_step) reach the running Model; None: the
 # defaults (a run from the namelists).
 RUN_CONFIG: Config | None = None
+
+# The user's additions to the run under way (pyrec.runner sets them around the translated main, as RUN_CONFIG):
+# {'families': {name: family}, 'controls': [...], 'hooks': [...], 'stops': [...]}; None: YREC's families alone.
+RUN_EXTRAS: dict | None = None
+
+
+def warn_of_unspent_deuterium(deuterium: float, extended_cno: bool) -> None:
+    """Warn when the star's center holds deuterium that burns (engeb: above 1e-11 by mass) and that nothing uses up,
+    since MIX follows it with network.extended_cno (LEXCOM) alone: The star then never leaves the birthline. A star
+    past it has none at its center, whatever its surface keeps."""
+
+    if not extended_cno and deuterium > 1.0e-11:
+        warnings.warn('the starting model holds deuterium, and network.extended_cno (LEXCOM) is off: as in YREC, the '
+                      'deuterium burns but is never used up, and a star that has not yet burned it never reaches the '
+                      'main sequence; set extended_cno: true', stacklevel=2)
+
+
+def _with_families(physics: Physics, numerics: Numerics, families: dict) -> None:
+    """Each family named in `families` put in place of YREC's default, on `physics` or `numerics` (by its name: an
+    unknown name is refused, naming the families there are)."""
+
+    if not families:
+        return
+    p, n = physics.families(), numerics.families()
+    for name, family in families.items():
+        if name in p:
+            setattr(physics, name, family)
+        elif name in n:
+            setattr(numerics, name, family)
+        else:
+            raise ValueError(f"run: no family {name!r} (physics: {', '.join(p)}; numerics: {', '.join(n)})")
 
 # YREC's name (main.f's locals) -> the State field.
 _F = {yrec: name for name, yrec in bridge.MAIN_FIELDS}
@@ -143,10 +178,27 @@ class YRECControl:
         # What main.f keeps outside the State for a retry (yrec_retry): the end-of-card flags as they were before the
         # final-age test above, and the start of the step's JCZ and LMDOT.
         model.yrec_retry_saved = (self.lsound_before, self.lpulse_before, deuter_mod.jcz, nml.lmdot)
+        model.retry_structure = [(a, a.copy()) for a in _mixing_reads()] if _mixes(model.physics.convection) else []
         # Label 15 (after STARIN, which runs only after a failure: YRECDriver._failed): LPUNCH; LNEWFIT reset before
         # mass loss (Fortran lines 747, 770).
         st.computed = True
         st.new_fitting_point = False
+
+
+def _mixes(convection) -> bool:
+    """Whether a convection family adds mixing coefficients of its own (YREC's adds none)."""
+
+    from pyrec.physics import ConvectionBase
+    return any(getattr(type(convection), name) is not getattr(ConvectionBase, name)
+               for name in ('mixing_coefficients', 'mixing_coefficients_before_burning'))
+
+
+def _mixing_reads() -> tuple[np.ndarray, ...]:
+    """The last structure's arrays, by shell, which such a family reads before the step's own structure exists."""
+
+    from pyrec._translated.io import pulse1_mod
+    from pyrec._translated.solver import scrtch_mod
+    return scrtch_mod.sdel, scrtch_mod.so, scrtch_mod.scp, scrtch_mod.svel, pulse1_mod.pqdt
 
 
 def yrec_retry(model: Model) -> None:
@@ -157,6 +209,13 @@ def yrec_retry(model: Model) -> None:
     from pyrec._translated.network import deuter_mod
     st = model.state
     sound_mod.lsound, nml.lpulse, deuter_mod.jcz, nml.lmdot = model.yrec_retry_saved
+    # Not main.f's, and empty in a run of YREC's own mixing: the failed structure's arrays, on its rezoned shells,
+    # put back to the last good one's for the family that mixes by them.
+    for array, start in model.retry_structure:
+        array[:] = start
+    # LSOUND and LPULSE are State fields too (a copy carries them): set there as well, since the next stage's
+    # storage.load writes the State's values over the modules'.
+    st.sound_output_now, st.pulse_output_now = sound_mod.lsound, nml.lpulse
     io.write(io.ishort, f" MODEL{io.iw(st.model_number + 1, 7)} FAILED TO CONVERGE; RETRY{io.iw(model.retries, 2)} "
                         f"WITH TIME STEP{st.timestep / constants_mod.csecyr:12.4E} YR")
     st.computed = True
@@ -170,7 +229,7 @@ def yrec_output(model: Model) -> None:
     g = lambda y: _g(st, y)   # noqa: E731
     nk, modeln, dage, hcomp = st.kind_card, st.pass_number, g('dage'), g('hcomp')
     # The last model of the last run, flagged for the pulsation model (WRTMOD) by the same tests that end the run:
-    # its model count, its end age, and its central D, X, and Y (YREC's fix of wrtmod.f bug 2; as main.step()).
+    # its model count, its end age, and its central D, X, and Y (YREC's pull request #77; as main.step()).
     rl_.lplast = nk == nml.numrun and (modeln == nml.nmodls[nk] or (
         rl_.lendag[nk] and ((nml.endage[nk] > 0.0 and (nml.endage[nk] - dage * 1.0e9) <= 1.0)
                             or (nml.end_dcen[nk] > 0.0 and hcomp[12, 1] < nml.end_dcen[nk])
@@ -199,21 +258,37 @@ class YRECDriver:
         Steps done over the run.
     copy_at : set of int
         The steps after which the copy test copies the model (PYREC_COPY_AT).
+    copy_span : int or None
+        How many steps the original runs past each copy before the two are compared (PYREC_COPY_SPAN; default: to
+        the end of the kind card's loop), to find the first step at which a copy departs.
+    copy_restore : list of str
+        With a span, the prefixes of the translated modules' values put back on the copy after binding it
+        (PYREC_COPY_RESTORE, comma separated, such as 'rotation.oldphy_mod'; 'all': every value the binding did not
+        put back), to find a value the run carries outside State by halving the list.
 
     """
 
     def __init__(self) -> None:
         self.storage = bridge.PyrecStorage(None)
-        self.model = Model(RUN_CONFIG if RUN_CONFIG is not None else Config(), None, Physics.yrec(), Numerics.yrec(),
+        extras = RUN_EXTRAS or {}
+        physics, numerics = Physics.yrec(), Numerics.yrec()
+        _with_families(physics, numerics, extras.get('families') or {})
+        self.model = Model(RUN_CONFIG if RUN_CONFIG is not None else Config(), None, physics, numerics,
                            storage=self.storage)
-        self.model.controls = [YRECControl(self)]
-        self.model.stops = yrec_stops()
+        # YREC's control first (the kind card's settings), then the user's, which may change them; the user's hooks
+        # after each stage; the user's stops beside YREC's.
+        self.model.controls = [YRECControl(self)] + list(extras.get('controls') or ())
+        self.model.hooks = list(extras.get('hooks') or ())
+        self.model.stops = yrec_stops() + list(extras.get('stops') or ())
         self.model.outputs = [yrec_output]
         self.model.retry_fields = RETRY_FIELDS
         self.model.retry_hooks = [yrec_retry]
         self.steps = 0
         self.copy_at = {int(x) for x in os.environ.get("PYREC_COPY_AT", "").split(",") if x.strip()}
-        self._pending = None
+        span = os.environ.get("PYREC_COPY_SPAN", "").strip()
+        self.copy_span = int(span) if span else None   # the steps the original runs past a copy (default: to the end)
+        self.copy_restore = [x.strip() for x in os.environ.get("PYREC_COPY_RESTORE", "").split(",") if x.strip()]
+        self._pending = []                   # the copy test's originals still to compare, one per copy
 
     def run_job(self, ps) -> None:
         """YREC's run (main.f outside the model loop, lines 357-1296) on main.MainLocals ps: the setup, then for each
@@ -221,11 +296,15 @@ class YRECDriver:
         the calibrations' check; the calibrations' summary and STOP (SystemExit) last."""
         from pyrec._translated.control import main as m
         from pyrec.calibration import Calibration
+        from pyrec.support import hook
+        hook.surface_from(ps)                             # the envelope's other species: HCOMP(:, M), as it stands
         m.main_setup(ps)
         calibration = Calibration()
         calibration.start(ps)
         for nk in range(1, nml.numrun + 1):
             m.main_start_kind(ps, nk)
+            if nk == 1 or nml.lfirst[nk]:                 # a starting model was read
+                warn_of_unspent_deuterium(ps.hcomp[12, 1], nml.lexcom)
             if self.run_kind(ps, nk) == 'rescale':
                 continue                                  # main.f: go to 200
             m.main_end_kind(ps)
@@ -248,25 +327,30 @@ class YRECDriver:
             self.steps += 1
             if self.steps in self.copy_at:
                 model = self._copy(model, nk, modeln, outcome)
-            if self._pending is not None and self.steps == self._pending['steps']:
-                self._compare(model, outcome)
+            for p in [p for p in self._pending if p['steps'] == self.steps]:
+                self._compare(p, model, outcome)
             if outcome != 'next':
                 break
             modeln += 1
-        if self._pending is not None:
-            self._compare(model, outcome)
+        for p in list(self._pending):
+            self._compare(p, model, outcome)
         self.model = model
         bridge.back(model.state, ps)
+        from pyrec.support import hook
+        hook.surface_from(ps)                             # main.f's M is the model's again
         return outcome
 
     def _step(self, model: Model) -> str:
         try:
             out = model.model()
+            while out is Outcome.PAUSED:     # a user's hook paused the step: a case run resumes it at once
+                out = model.model()
         except StepFailed:
             self._failed(model)
             raise
         if out is Outcome.END:
-            return model.stopped_by.outcome
+            # YREC's stops name their outcome; a user's stop ends the kind card, as YREC's END_* stops do.
+            return getattr(model.stopped_by, 'outcome', 'end_kind')
         return 'next'
 
     def _failed(self, model: Model) -> None:
@@ -287,21 +371,35 @@ class YRECDriver:
         """Copy the model after this step; run the original on to the end of the kind card's loop, keep its
         outputs and State; put the outputs back and go on with the copy."""
         snap = _outputs_snapshot()
+        modules = _modules_snapshot() if self.copy_span is not None else None
         b = a.copy()
         steps, out, m2 = self.steps, outcome, modeln
-        while out == 'next' and m2 < nml.nmodls[nk]:
+        while out == 'next' and m2 < nml.nmodls[nk] and (self.copy_span is None or steps - self.steps < self.copy_span):
             m2 += 1
             a.state.pass_number = m2
             out = self._step(a)
             steps += 1
-        self._pending = dict(at=self.steps, steps=steps, outcome=out, outputs=_outputs_snapshot(),
-                             state=a.state.copy())
+        self._pending.append(dict(at=self.steps, steps=steps, outcome=out, outputs=_outputs_snapshot(),
+                                  state=a.state.copy()))
         _outputs_restore(snap)
         self.storage.bind(b)
+        if modules is not None:
+            # With a span (a search for where copies depart): the translated modules' values that binding the copy
+            # does not put back, the candidates for a value the run carries outside State; those whose names start
+            # with one of PYREC_COPY_RESTORE's prefixes ('all': every one) are put back, to find which the run needs.
+            changed = _modules_changed(modules)
+            put = [k for k in changed if 'all' in self.copy_restore or k.startswith(tuple(self.copy_restore))] \
+                if self.copy_restore else []
+            _modules_restore(modules, put)
+            root = os.environ.get("YREC_OUTPUT", ".")
+            with open(os.path.join(root, "copytest.txt"), "a") as f:
+                f.write(f"after step {self.steps}, module values the copy's binding did not put back: {changed}\n")
+                if put:
+                    f.write(f"  put back (PYREC_COPY_RESTORE): {len(put)}\n")
         return b
 
-    def _compare(self, b: Model, outcome: str) -> None:
-        p, self._pending = self._pending, None
+    def _compare(self, p: dict, b: Model, outcome: str) -> None:
+        self._pending = [q for q in self._pending if q is not p]   # by identity (a dict of arrays has no ==)
         mine = _outputs_snapshot()
         files = sorted(set(p['outputs']) | set(mine))
         differ = [f for f in files if p['outputs'].get(f) != mine.get(f)]
@@ -316,6 +414,55 @@ class YRECDriver:
                 f.write(f"  output files differing: {differ}\n")
             if fields:
                 f.write(f"  State fields differing: {fields}\n")
+
+
+# --- The translated modules' values, for the copy test's search (PYREC_COPY_SPAN) ----------------------------------
+
+def _modules_snapshot() -> dict:
+    """Every module-level array and scalar (bool, int, float, str) of pyrec._translated's modules, copied."""
+    import numpy as np
+    out = {}
+    for name, mod in list(sys.modules.items()):
+        if not name.startswith("pyrec._translated.") or mod is None:
+            continue
+        for k, v in vars(mod).items():
+            if k.startswith("__"):
+                continue
+            if isinstance(v, np.ndarray):
+                out[f"{name[18:]}.{k}"] = v.copy()
+            elif isinstance(v, (bool, int, float, str, np.generic)):
+                out[f"{name[18:]}.{k}"] = v
+    return out
+
+
+def _modules_changed(before: dict) -> list[str]:
+    """The names whose values now differ from the snapshot `before`."""
+    import numpy as np
+    now = _modules_snapshot()
+    changed = []
+    for k, v in before.items():
+        w = now.get(k)
+        if isinstance(v, np.ndarray):
+            same = isinstance(w, np.ndarray) and v.shape == w.shape and np.array_equal(v, w, equal_nan=True)
+        else:
+            same = w == v or (isinstance(v, float) and isinstance(w, float) and v != v and w != w)
+        if not same:
+            changed.append(k)
+    return sorted(changed)
+
+
+def _modules_restore(before: dict, names: list[str]) -> None:
+    """The values `names` of the snapshot `before` put back into their modules (arrays in place)."""
+    import numpy as np
+    for k in names:
+        modname, attr = k.rsplit(".", 1)
+        mod = sys.modules["pyrec._translated." + modname]
+        v = before[k]
+        cur = getattr(mod, attr)
+        if isinstance(v, np.ndarray) and isinstance(cur, np.ndarray) and cur.shape == v.shape:
+            cur[...] = v
+        else:
+            setattr(mod, attr, v.copy() if isinstance(v, np.ndarray) else v)
 
 
 # --- Output files, for the copy test ----------------------------------------------------------------------------

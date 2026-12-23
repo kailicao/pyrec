@@ -45,7 +45,7 @@ from pyrec._translated.eos import quadeos06 as quadeos06_mod
 from pyrec._translated.eos.gmass06 import _gmass06_nb, gmass06
 from pyrec._translated.eos.quadeos06 import _quadeos06_nb, quadeos06
 from pyrec._translated.eos.radsub06 import _radsub06_nb, radsub06
-from pyrec._translated.eos.readcoeos06 import readcoeos06
+from pyrec._translated.eos.readcoeos06 import _e0p, readcoeos06
 from pyrec._translated.eos.t6rinteos06 import _stop as _t6rinteos06_stop
 from pyrec._translated.eos.t6rinteos06 import _t6rinteos06_nb, t6rinteos06
 
@@ -378,7 +378,7 @@ def esac06(xh: float, t6: float, r: float, iorder: int, irad: int) -> bool:
                              f"{it:5d}{ir:5d}{m.l3:5d}{m.k3:5d}"
                              f"{iq:5d}{ip:5d}")
                     io.write(io.ishort, "".join(
-                        f"{e.epl[ms, it, ir]:12.4e}"
+                        f"{_e0p(e.epl[ms, it, ir], 12, 4)}"
                         for ms in range(mf, mf + 3)))
                 is_ = 1
 
@@ -399,7 +399,7 @@ def esac06(xh: float, t6: float, r: float, iorder: int, irad: int) -> bool:
                                  f"{it:5d}{ir:5d}{m.l3:5d}{m.k3:5d}"
                                  f"{iq:5d}{ip:5d}")
                         io.write(io.ishort, "".join(
-                            f"{e.epl[ms, it, ir]:12.4e}"
+                            f"{_e0p(e.epl[ms, it, ir], 12, 4)}"
                             for ms in range(mg, mg + 3)))
                     a.esk[it, ir] = (a.esk[it, ir] * dixr
                                      + a.esk2[it, ir] * (1.0 - dixr))
@@ -435,8 +435,8 @@ def _out_of_table(slt: float, slr: float) -> bool:
     a = aeos06_mod
     io = iounits_mod
     io.write(io.ishort, f" {ID} T6/LogR outside of table range (62)")
-    io.write(io.ishort, f" slt, t6a(1),t6a(nt): {slt} {a.t6a[1]} {a.t6a[NT]}")
-    io.write(io.ishort, f" slr, rho(1), rho(nr): {slr} {a.rho[1]} {a.rho[NR]}")
+    io.write(io.ishort, iounits_mod.list_items("slt, t6a(1),t6a(nt):", slt, a.t6a[1], a.t6a[NT]))
+    io.write(io.ishort, iounits_mod.list_items("slr, rho(1), rho(nr):", slr, a.rho[1], a.rho[NR]))
     return True
 
 
@@ -448,7 +448,7 @@ def _empty_region(xh: float, t6: float, r: float) -> bool:
 
     io = iounits_mod
     io.write(io.ishort, f" {ID}T6/log rho in empty region of table (65)")
-    io.write(io.ishort, f"xh,t6,r={xh:12.4e}{t6:12.4e}{r:12.4e}")
+    io.write(io.ishort, f"xh,t6,r={_e0p(xh, 12, 4)}{_e0p(t6, 12, 4)}{_e0p(r, 12, 4)}")
     return True
 
 
@@ -462,10 +462,10 @@ def _z_mismatch(mf: int, xh: float, t6: float, r: float, z: float) -> None:
     io = iounits_mod
     io.write(io.ishort, f" {ID} Z does not match Z in EOSdata* files you "
              "are using (66)")
-    io.write(io.ishort, f"mf,zz(mf)={mf:5d}{m.zz[mf]:12.4e}")
+    io.write(io.ishort, f"mf,zz(mf)={mf:5d}{_e0p(m.zz[mf], 12, 4)}")
     # Suspected bug (see the page): ip, iq printed under the heading iq, ip.
     io.write(io.ishort, f"  iq,ip,k3,l3,xh,t6,r,z= {m.ip:5d}{m.iq:5d}"
-             f"{m.k3:5d}{m.l3:5d}{xh:12.4e}{t6:12.4e}{r:12.4e}{z:12.4e}")
+             f"{m.k3:5d}{m.l3:5d}{_e0p(xh, 12, 4)}{_e0p(t6, 12, 4)}{_e0p(r, 12, 4)}{_e0p(z, 12, 4)}")
     raise SystemExit("ESAC06: Z does not match Z in EOSdata* files (66)")
 
 
@@ -623,7 +623,7 @@ def _write_log(n: int) -> None:
         elif kind == 2:
             it, ir, l3, k3, iq, ip = log_i[k, 1:7].tolist()
             io.write(io.ishort, f"{ID} problem it,ir,l3,k3,iq,ip={it:5d}{ir:5d}{l3:5d}{k3:5d}{iq:5d}{ip:5d}")
-            io.write(io.ishort, "".join(f"{y:12.4e}" for y in log_f[k, 0:3].tolist()))
+            io.write(io.ishort, "".join(f"{_e0p(y, 12, 4)}" for y in log_f[k, 0:3].tolist()))
         elif kind == 4:
             slt, slr = log_f[k, 0:2].tolist()
             _out_of_table(slt, slr)

@@ -11,6 +11,8 @@ mix_dburn : Deuterium burning over the zones (Fortran lines 481–505).
 mix_flags : The convection flags used for mixing, LCC (Fortran lines 124–168).
 mix_settle : Gravitational settling, the IF (LDIFY) block (Fortran lines 405–465).
 mix : The composition over one step (the routine): the sequence of the blocks above.
+set_rate_factors : Factors on the burning's rates by log T, from a network family (none by default).
+set_shell_rate_factors : Factors on the burning's rates shell by shell, from a network family.
 
 `mix_burn` and `mix_dburn` run as one compiled chain each when accel.USE_NUMBA (`_mix_burn_nb`, calling the kernels
 of rates, deutrate, kemcom with simeqc, and eqburn; `_mix_dburn_nb`, calling dburn's), so that a call of mix costs
@@ -149,7 +151,10 @@ def mix_clean(hcomp: np.ndarray, m: int, nspec: int) -> None:
     """
     for i in range(1, m + 1):  # DO 180
         for j in range(1, nspec + 1):
-            hcomp[j, i] = max(hcomp[j, i], 0.0)
+            # A NaN becomes 0, as MAX makes it in the references' Fortran build (gfortran 13.2, -O3, whose SSE
+            # maximum returns the 0; -O0 keeps the NaN): docs/status.md, the class exercises.
+            h = hcomp[j, i]
+            hcomp[j, i] = max(h, 0.0) if h == h else 0.0
             hcomp[j, i] = min(hcomp[j, i], 1.0)
         hcomp[3, i] = min(hcomp[3, i], 1.0 - hcomp[1, i] - hcomp[4, i])
         hcomp[2, i] = 1.0 - hcomp[1, i] - hcomp[3, i] - hcomp[4, i]
@@ -449,6 +454,10 @@ def mix_burn(hcomp: np.ndarray, hd: np.ndarray, ht: np.ndarray, hs2: np.ndarray,
                     hr11, hr12, hr13, hf1, hf2):
             arr[ii] = 0.0
         drate[ii] = 0.0
+    # Not in the Fortran: a network family's factors on the rates (pyrec.physics.rates; none by default).
+    if _rf_idx.shape[0]:
+        _apply_rate_factors((hr1, hr2, hr3, hr4, hr5, hr6, hr7, hr8, hr9, hr10, hr11, hr12, hr13), ht, i_cut,
+                            _rf_idx, _rf_logt, _rf_tab)
 
     # Implicit burning: shell by shell in radiative zones (until the
     # cutoff), zone by zone in convection zones (which KEMCOM homogenizes)
@@ -575,6 +584,62 @@ def mix_dburn(hcomp: np.ndarray, ht: np.ndarray, hs2: np.ndarray, m: int, ddage:
 
 _rates_ssv = np.zeros(2, dtype=np.float64)  # rates's SAVE'd F1, F3 for the chain (rates_m.state_in/state_out).
 
+# Not in the Fortran: factors on the burning's rates, from a network family (pyrec.physics.rates.TabulatedRates):
+# the reactions' numbers (HR1 - HR13), a log T grid, and log10 of each reaction's factor on it; or, with an empty
+# grid, log10 of each reaction's factor in each shell (set_shell_rate_factors). Empty: none.
+_rf_idx = np.zeros(0, dtype=np.int64)
+_rf_logt = np.zeros(0)
+_rf_tab = np.zeros((0, 0))
+
+
+def set_rate_factors(idx: np.ndarray, log_t: np.ndarray, table: np.ndarray) -> None:
+    """Set the factors on the burning's rates (empty arrays: none), for the calls that follow."""
+    global _rf_idx, _rf_logt, _rf_tab
+    _rf_idx = np.ascontiguousarray(idx, dtype=np.int64)
+    _rf_logt = np.ascontiguousarray(log_t, dtype=np.float64)
+    _rf_tab = np.ascontiguousarray(table, dtype=np.float64).reshape(len(_rf_idx), len(_rf_logt))
+
+
+def set_shell_rate_factors(idx: np.ndarray, table: np.ndarray) -> None:
+    """Set the factors on the burning's rates shell by shell (table[k, i]: log10 of reaction idx[k]'s factor in
+    shell i, the shells' order of HR1 - HR13), for the calls that follow; set_rate_factors with empty arrays clears
+    them.
+
+    """
+
+    global _rf_idx, _rf_logt, _rf_tab
+    _rf_idx = np.ascontiguousarray(idx, dtype=np.int64)
+    _rf_logt = np.zeros(0, dtype=np.float64)
+    _rf_tab = np.ascontiguousarray(table, dtype=np.float64)
+    if _rf_tab.ndim != 2 or _rf_tab.shape[0] != len(_rf_idx):
+        raise ValueError('set_shell_rate_factors: table must have one row per reaction')
+
+
+@accel.njit(_nrt=False)
+def _apply_rate_factors(hrs, ht, i_cut, idx, log_t, table):
+    """HR<idx[k]> times 10^table[k](log T), linear in log T and constant beyond the grid, in the shells above the
+    cutoff (1 .. i_cut - 1); with an empty grid, times 10^table[k, i] in shell i.
+
+    """
+
+    n = log_t.shape[0]
+    for k in range(idx.shape[0]):
+        hr = hrs[idx[k] - 1]
+        for i in range(1, i_cut):
+            t = ht[i]
+            if n == 0:
+                lf = table[k, i]
+            elif t <= log_t[0]:
+                lf = table[k, 0]
+            elif t >= log_t[n - 1]:
+                lf = table[k, n - 1]
+            else:
+                j = 0
+                while log_t[j + 1] < t:
+                    j += 1
+                lf = table[k, j] + (table[k, j + 1] - table[k, j]) * (t - log_t[j]) / (log_t[j + 1] - log_t[j])
+            hr[i] = hr[i] * 10.0 ** lf
+
 
 def _burn_args() -> tuple:
     """The arrays and module variables `_mix_burn_nb` takes after mrzone, mxzone, in its order.
@@ -584,7 +649,8 @@ def _burn_args() -> tuple:
     tuple
         mix's rate arrays hr1 ... hr13, hf1, hf2; rates's SAVE'd F1, F3 and its module variables
         (rates.kernel_args()); deutrate's (deutrate.kernel_args()); kemcom's (kemcom.kernel_args()); eqburn's work
-        arrays xsum, gr; nmlpar_mod.lmdot (bool), dmdt0 (float), compacc (array).
+        arrays xsum, gr; nmlpar_mod.lmdot (bool), dmdt0 (float), compacc (array); the rates' factors
+        (set_rate_factors; empty by default).
 
     """
     ssv = rates_m.state_in()
@@ -592,7 +658,7 @@ def _burn_args() -> tuple:
     nml = nmlpar_mod
     return (hr1, hr2, hr3, hr4, hr5, hr6, hr7, hr8, hr9, hr10, hr11, hr12, hr13, hf1, hf2, _rates_ssv,
             *rates_m.kernel_args(), *deutrate_m.kernel_args(), *kemcom_m.kernel_args(), eqburn_m.xsum, eqburn_m.gr,
-            bool(nml.lmdot), nml.dmdt0, nml.compacc)
+            bool(nml.lmdot), nml.dmdt0, nml.compacc, _rf_idx, _rf_logt, _rf_tab)
 
 
 @accel.njit(_nrt=False)
@@ -601,7 +667,7 @@ def _mix_burn_nb(hcomp, hd, ht, hs2, m, itlvl, ddage, nrzone, nzone, mrzone, mxz
                  qqs0ee, qs0e, sstandard, tcut, cc13, cc23, cln, fc12, fo16, weakscreening, rwk,
                  drate, drate0, jcz, taucz, cln_d, cc13_d, cavog,
                  hcompp, ka, kw, kxsum, kgr, kx0, ktcut, cmin, abstol, reltol, kemmax,
-                 exsum, egr, lmdot, dmdt0, compacc) -> tuple:
+                 exsum, egr, lmdot, dmdt0, compacc, rf_idx, rf_logt, rf_tab) -> tuple:
     """mix_burn's chain: its plain code's operations, compiled, calling the kernels of rates, deutrate, kemcom (with
     simeqc's), and eqburn.
 
@@ -676,6 +742,11 @@ def _mix_burn_nb(hcomp, hd, ht, hs2, m, itlvl, ddage, nrzone, nzone, mrzone, mxz
         hf1[ii] = 0.0
         hf2[ii] = 0.0
         drate[ii] = 0.0
+
+    # Not in the Fortran: a network family's factors on the rates (pyrec.physics.rates; none by default).
+    if rf_idx.shape[0]:
+        _apply_rate_factors((hr1, hr2, hr3, hr4, hr5, hr6, hr7, hr8, hr9, hr10, hr11, hr12, hr13), ht, i_cut,
+                            rf_idx, rf_logt, rf_tab)
 
     # Implicit burning (Fortran lines 243–273).
     done = False

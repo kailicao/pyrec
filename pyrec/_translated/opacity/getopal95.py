@@ -235,7 +235,7 @@ def getopal95(dl: float, tl: float, x: float, z: float, o: float, ol: float, qod
 
     # Stencil in T, starting from the last one (Fortran lines 113–142). It is kept within the rows that hold data:
     # the recent OP tables leave their last rows empty (9.999 at every density), so above the last full row the
-    # opacity is extrapolated in T from the four rows below (YREC's fix of getopal95.f bug 2: it was interpolated
+    # opacity is extrapolated in T from the four rows below (YREC's pull request #76: it was interpolated
     # from 9.999). Only in the high-T corner that LL95TBL reads short, its last 13 rows.
     jt = getopal95_stencil(tgr, NUMT, tl, im.jt)
     while jt + 3 > NUMT - 13 and cappa[jx[1, 1], jt + 3, 1] >= 9.9:
@@ -512,7 +512,7 @@ def _getopal95_nb(dl: float, tl: float, x: float, z: float, jx: np.ndarray, jd: 
     rho_t63ll = fst[1]
     lextl = rho_t63l < r0gr[1]
     jt = _getopal95_stencil_nb(tgr, NUMT, tl, jt)
-    while jt + 3 > NUMT - 13 and cappa[jx[1, 1], jt + 3, 1] >= 9.9:  # YREC's fix of getopal95.f bug 2, as above
+    while jt + 3 > NUMT - 13 and cappa[jx[1, 1], jt + 3, 1] >= 9.9:  # YREC's pull request #76, as above
         jt = jt - 1
     for i in range(1, 5):
         a[i] = tgr[jt + i - 1]

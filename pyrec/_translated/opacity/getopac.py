@@ -30,6 +30,7 @@ from pyrec._translated.opacity import alot06_mod
 from pyrec._translated.convection import comp_mod
 from pyrec._translated.opacity import condopacp as _cm
 from pyrec._translated.io import constants_mod
+from pyrec._translated.io import iounits_mod
 from pyrec._translated.opacity import galot06_mod
 from pyrec._translated.opacity import getopal95 as _g95
 from pyrec._translated.opacity import newopac_mod
@@ -48,15 +49,12 @@ TL_HL_MIN = 4.2  # log T (K) below which no Hubbard-Lampe conductive opacity is 
 ALEX06_XZ_TOL = 1.0e-8  # getalex06 re-tabulates when X or Z moves by more (1.0D-8, getalex06.f line 29).
 
 def _stop(code: int, *items) -> None:
-    """WRITE(ISHORT,*) the message, then STOP with the exit code: 3 for an
-    input error (no table chosen), 1 for a run-time error.
+    """WRITE(ISHORT,*) the message to the run's short output, then STOP with the exit code: 3 for an input error (no
+    table chosen), 1 for a run-time error. The message goes to standard error too, where YREC says STOP alone."""
 
-    The unit ISHORT (from iounits_mod) is the run's short output file;
-    printing to standard error stands in for it here.
-
-    """
-
-    print(*items, file=sys.stderr)
+    text = iounits_mod.list_items(*items)
+    iounits_mod.write(iounits_mod.ishort, text)
+    print(text, file=sys.stderr)
     sys.exit(code)
 
 
@@ -457,7 +455,9 @@ def _getopac_nb(dl: float, tl: float, x: float, z: float, fxion: np.ndarray, tmo
 
 # --- The kernel's arguments as one named tuple, for the chains -----------------------------------------------------
 #
-# The compiled chains (coefft's loop, the envelope's) call the opacity as `opacity_point(dl, tl, x, z, fxion, data)`:
+# The compiled chains (coefft's loop, the envelope's) call the opacity as
+# `opacity_point(dl, tl, x, z, comp, fxion, data)`, comp the point's composition (HCOMP's layout; getopac reads X
+# and Z):
 # the translated routine's own binding is _getopac_point below; the opacity family binds its own static method instead
 # (hook.py, the generated chains). `data` holds what _getopac_nb takes after (dl, tl, x, z, fxion), in its order: the
 # settings (nmlpar_mod's TMOLMIN, TMOLMAX, LCONDOPACP; constants_mod's CLN), the tables, and the saved state in small
@@ -494,8 +494,9 @@ def data_out(d: OpacityData) -> None:
 
 
 @accel.njit(inline="always", _nrt=False)
-def _getopac_point(dl: float, tl: float, x: float, z: float, fxion: np.ndarray, d: OpacityData) -> tuple:
-    """getopac's kernel on data_in()'s tuple: (O, OL, QOD, QOT, status), as _getopac_nb."""
+def _getopac_point(dl: float, tl: float, x: float, z: float, comp: np.ndarray, fxion: np.ndarray,
+                   d: OpacityData) -> tuple:
+    """getopac's kernel on data_in()'s tuple: (O, OL, QOD, QOT, status), as _getopac_nb (comp not read)."""
     return _getopac_nb(dl, tl, x, z, fxion, d.tmolmin, d.tmolmax, d.lcondopacp, d.capalex06, d.tgr06, d.r0gr06, d.cln,
                        d.ga, d.jx, d.jd, d.bt, d.btt, d.bd, d.bdd, d.bx, d.rlh, d.lexh, d.tgr, d.r0gr, d.xxg, d.cappa,
                        d.cappa2, d.cappae, d.ztab, d.xop95, d.zzg, d.nz, d.bz, d.wk, d.ist, d.fst, d.at, d.ar, d.az,

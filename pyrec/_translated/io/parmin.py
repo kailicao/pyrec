@@ -230,6 +230,7 @@ def _l(flag):
 
 
 _iw = iounits_mod.iw   # an integer in an Iw format, as gfortran writes it (asterisks when it does not fit)
+_fw = iounits_mod.fw   # a real in an Fw.d format, the same
 
 
 def _e0(v: float, w: int, d: int) -> str:
@@ -249,6 +250,8 @@ def _e0(v: float, w: int, d: int) -> str:
         'E'); a field too narrow is filled with '*'.
 
     """
+    if not math.isfinite(v):
+        return iounits_mod.not_finite(v, w)
     # The mantissa rounded once, by Python's correctly rounded E format; the leading 0 dropped where
     # the field is too narrow, the E dropped for an exponent beyond 99, as gfortran does.
     m, ex = f"{v:.{d - 1}E}".split('E')
@@ -923,8 +926,8 @@ def parmin(falex06: str, fallard: str, fatm: str, ffermi: str, fliv95: str, fpat
     # The CNO mixture (ISETMIX) and the isotope ratios and light-element
     # abundances (ISETISO) of the starting model (MHP 10/24) (Fortran lines
     # 1139–1196).
-    # ISETMIX = 2 and ISETISO = 2 are the custom mixtures, as the documentation describes them (YREC's fix of
-    # parmin.f bug 2: they did nothing).
+    # ISETMIX = 2 and ISETISO = 2 are the custom mixtures, as the documentation describes them (YREC's pull request #76:
+    # they did nothing).
     nml.lmixture = False
     nml.lisotope = False
     to_606 = True        # False where the Fortran jumps to label 602
@@ -1153,7 +1156,7 @@ def parmin(falex06: str, fallard: str, fatm: str, ffermi: str, fliv95: str, fpat
                 _screen_and_short(f"\n RUN #{nkind:3d}   RESCALE & EVOLVE "
                                   'THE INPUT MODEL: "FIRST MODEL".')  # 550
             else:
-                # The rescale-and-evolve message, format 551 (YREC's fix of parmin.f bug 1: format 451 was written).
+                # The rescale-and-evolve message, format 551 (YREC's pull request #77: format 451 was written).
                 _screen_and_short(f"\n RUN #{nkind:3d}   RESCALE & EVOLVE "
                                   "THE PREVIOUS RUN'S LAST MODEL.")  # 551
             _screen_and_short(_relax_text(nml.nmodls[nkind], nkind))
@@ -1172,9 +1175,9 @@ def _relax_text(nmodls, nkind):
 
     r = runloop_mod.rescal
     return (f" RELAX RESCALED MODEL{_iw(nmodls, 3)} TIMES. RESCALE THE FOLLOWING"
-            f"(0=USE CURRENT VALUE):\n MASS {r[1, nkind]:9.6f}   X"
-            f"{r[2, nkind]:9.6f}   Z{r[3, nkind]:9.6f}   CORE MASS"
-            f"{r[4, nkind]:9.6f}")
+            f"(0=USE CURRENT VALUE):\n MASS {_fw(r[1, nkind], 9, 6)}   X"
+            f"{_fw(r[2, nkind], 9, 6)}   Z{_fw(r[3, nkind], 9, 6)}   CORE MASS"
+            f"{_fw(r[4, nkind], 9, 6)}")
 
 
 # The placeholders EXPAND_VALUE knows, with the defaults used when the
@@ -1205,7 +1208,7 @@ def expand_value(nml_var: str) -> str:
         if nml_var[:ph_len] == pholder:
             temp = os.environ.get(pholder[1:ph_len - 1], '')[:256].rstrip()
             # The run stops when the expanded name does not fit in its 256 characters, or the variable itself fills
-            # them (YREC's fix of parmin.f bug 6: the name was cut short silently).
+            # them (YREC's pull request #77: the name was cut short silently).
             stlen2 = len(nml_var.rstrip())
             newlen = (len(temp) if len(temp) != 0 else len(_DEFAULTS[i].rstrip())) + stlen2 - ph_len
             if newlen > 256 or len(temp) == 256:

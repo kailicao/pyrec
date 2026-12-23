@@ -75,9 +75,8 @@ def chkscal(bl: float, teffl: float, dage: float, nk: int, alri: float, lstar: b
     blr = bl + dldr * (nml.sr - alr)
     dadr = (dage - agei) / (alr - alri)
     ager = dage + dadr * (nml.sr - alr)
-    print(f"  X, LogL/Lsun at R* = {rescal[2, nk - 1]} {blr}")
-    iounits_mod.write(itrack, f" #X, LogL/Lsun at R* = {rescal[2, nk - 1]}"
-                              f" {blr}")
+    print(iounits_mod.list_items(" X, LogL/Lsun at R* =", rescal[2, nk - 1], blr))
+    iounits_mod.write(itrack, iounits_mod.list_items("#X, LogL/Lsun at R* =", rescal[2, nk - 1], blr))
 
     # Found: one more run (Fortran lines 128–146).
     if abs(10.0**blr - nml.xls) <= nml.xlstol:
@@ -90,9 +89,8 @@ def chkscal(bl: float, teffl: float, dage: float, nk: int, alri: float, lstar: b
         rescal[2, nk + 1] = rescal[2, nk - 1]
         nml.xenv0a[nk + 1] = rescal[2, nk + 1]
         nml.xenv0a[nk + 2] = nml.xenv0a[nk + 1]
-        print(f"  Have hit R* & L*, prepare final run to age: {ager}")
-        iounits_mod.write(itrack, " #Have hit R* & L*, prepare final run "
-                                  f"to age: {ager}")
+        print(iounits_mod.list_items(" Have hit R* & L*, prepare final run to age:", ager))
+        iounits_mod.write(itrack, iounits_mod.list_items("#Have hit R* & L*, prepare final run to age:", ager))
         return alri, lstar, lpassr
 
     # First time through: save L at R*, lower X by 0.01 (Fortran lines 148–160).
@@ -103,8 +101,8 @@ def chkscal(bl: float, teffl: float, dage: float, nk: int, alri: float, lstar: b
         rescal[2, nk + 1] = x
         nml.xenv0a[nk + 1] = x
         nml.xenv0a[nk + 2] = x
-        print(f"  NK=2, Y=Y+0.01, Setup next run, X= {x}")
-        iounits_mod.write(itrack, f" #NK=2, Y=Y+0.01, Setup next run, X= {x}")
+        print(iounits_mod.list_items(" NK=2, Y=Y+0.01, Setup next run, X=", x))
+        iounits_mod.write(itrack, iounits_mod.list_items("#NK=2, Y=Y+0.01, Setup next run, X=", x))
         return alri, lstar, lpassr
 
     # NK = 4, 6, 8, ...: a secant step in X against log L (Fortran lines 161–176).
@@ -112,8 +110,8 @@ def chkscal(bl: float, teffl: float, dage: float, nk: int, alri: float, lstar: b
     xp = rescal[2, nk - 3]
     dxdl = (x - xp) / (blr - blrp)
     x = dxdl * (math.log10(nml.xls) - blr) + x
-    print(f"  Setup next run, NK, X = {nk} {x}")
-    iounits_mod.write(itrack, f"  Setup next run, NK, X = {nk} {x}")
+    print(iounits_mod.list_items(" Setup next run, NK, X =", nk, x))
+    iounits_mod.write(itrack, iounits_mod.list_items(" Setup next run, NK, X =", nk, x))
     blrp = blr
     rescal[2, nk + 1] = x
     nml.xenv0a[nk + 1] = x

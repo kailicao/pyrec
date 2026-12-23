@@ -81,7 +81,9 @@ if [ ! -f "$O/libyrec.a" ]; then
   mkdir -p "$(dirname "$O")"
   T=$(mktemp -d "$(dirname "$O")/obj-build.XXXXXX")
   cp -rL "$Y/src/." "$T/"
-  (cd "$T" && make -j4 REPO_HASH=$(git -C "$Y" rev-parse --short HEAD) GNU_REL_FFLAGS="-O3 -fPIC" > make.log 2>&1 \
+  # The version line's commit as record_calls.py builds the recorded runs (REPO_HASH=7be4133, the commit pyrec
+  # translates, pyrec's GIT_HASH), not the clone's HEAD, so that the two agree wherever the clone stands.
+  (cd "$T" && make -j4 REPO_HASH=7be4133 GNU_REL_FFLAGS="-O3 -fPIC" > make.log 2>&1 \
      && ar rcs libyrec.a $(ls *.o | grep -v '^main\.o$')) || { echo "build_f2py.sh: make failed ($T/make.log)" >&2; exit 1; }
   mkdir -p "$O"
   find "$O" -type l -delete

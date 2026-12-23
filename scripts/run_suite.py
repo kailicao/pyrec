@@ -5,16 +5,16 @@ record_calls.Sandbox at import, so that files run together fail on each other's 
 script runs each file as `python -m pytest -q -p no:cacheprovider FILE`, N files at once, the longest first, so that
 the suite takes about as long as its longest file when N is large enough.
 
-    python3 scripts/run_suite.py -j <cores>                       # the full suite: every tests/test_*.py
-    python3 scripts/run_suite.py --quick -j <cores>               # the quick tests (PYREC_QUICK=1)
-    python3 scripts/run_suite.py --quick -j 2 test_npyio test_eos_util
-    python3 scripts/run_suite.py -j 8 --out suite-coefft -- -x -k coefft  # pytest's arguments after --
+    python3 ../pyrec/scripts/run_suite.py -j <cores>                       # the full suite: every tests/test_*.py
+    python3 ../pyrec/scripts/run_suite.py --quick -j <cores>               # the quick tests (PYREC_QUICK=1)
+    python3 ../pyrec/scripts/run_suite.py --quick -j 2 test_npyio test_eos_util
+    python3 ../pyrec/scripts/run_suite.py -j 8 --out suite-coefft -- -x -k coefft  # pytest's arguments after --
 
-Run it from a working folder under build/, as the tests always are (a Fortran routine writing to a unit no one opened
-writes fort.N in the working folder); the environment (PYREC_QUICK, PYREC_PLAIN, NUMBA_CACHE_DIR, PYTHONPATH, ...)
-passes through to every file, with the repository's root put first on PYTHONPATH (so that pyrec imports from a
-fresh clone). Each file runs on one thread: OMP_NUM_THREADS, OPENBLAS_NUM_THREADS, MKL_NUM_THREADS,
-and NUMBA_NUM_THREADS are set to 1 unless already set.
+Run it from build/ in the project folder, as above, or from a folder under it with the path to scripts/ changed, as
+the tests always run in a working folder (a Fortran routine writing to a unit no one opened writes fort.N there); the
+environment (PYREC_QUICK, PYREC_PLAIN, NUMBA_CACHE_DIR, PYTHONPATH, ...) passes through to every file, with the
+repository's root put first on PYTHONPATH (so that pyrec imports from a fresh clone). Each file runs on one thread:
+OMP_NUM_THREADS, OPENBLAS_NUM_THREADS, MKL_NUM_THREADS, and NUMBA_NUM_THREADS are set to 1 unless already set.
 
 Logs: one per file, `<out>/<file>.log` (pytest's output, then a line `[run_suite] exit=… seconds=… peak_mb=…`),
 written as the file finishes (a file in progress writes `<file>.log.part`, renamed when it ends), so a run cut off

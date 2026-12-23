@@ -74,7 +74,7 @@ cvp = 1.0 - cv
 ca = 0.5
 cap = 1.0 - ca
 tfac1 = cv*cv + ca*ca + (xnufam-1.0) * (cvp*cvp+cap*cap)
-# cap squared, as in tfac1 and C- of Itoh et al. (YREC's fix of sneut.f bug 1: cvp*cvp - cap-cap).
+# cap squared, as in tfac1 and C- of Itoh et al. (YREC's pull request #76: cvp*cvp - cap-cap).
 tfac2 = cv*cv - ca*ca + (xnufam-1.0) * (cvp*cvp - cap*cap)
 tfac3 = tfac2/tfac1
 tfac4 = 0.5 * tfac1

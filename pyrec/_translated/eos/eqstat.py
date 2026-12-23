@@ -294,8 +294,8 @@ def _eqstat_k(tl: float, pl: float, x: float, z: float, fxion: np.ndarray, lderi
     ea : tuple
         (eos_args(), the EOS family's data, eqsaha's starting guess, a composition array of shape (16,))
         (families.eos_chain_args()); the first is the chain's own (its Debye-Hueckel X, Y, Z and esac06's flags),
-        the others go to `eos_point`. The envelope's composition is X and Z only (qenv's and qatm's arguments), so
-        the composition array gets X, 1 - X - Z, Z in [1:4] and zeros after.
+        the others go to `eos_point`. The envelope's X and Z are qenv's and qatm's arguments; the
+        composition array holds the model's surface species, and gets X, 1 - X - Z, Z in [1:4] at each call.
     ist : np.ndarray, shape: `(EIST,)`, dtype: ``int64``
         The chain's EOS state, read and updated.
     r : np.ndarray, shape: `(28,)` or more, dtype: ``float``

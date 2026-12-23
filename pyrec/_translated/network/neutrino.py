@@ -40,7 +40,7 @@ def neutrino(temp: float, den: float, x: float, y: float, zc: float, zo: float, 
     xmass[2] = y
     xmass[3] = zc
     # The metals other than C and O in the oxygen slot, so that the mass fractions sum to one, as AZBAR assumes
-    # (YREC's fix of neutrino.f bug 1: ZO, oxygen alone, was put there; zo is no longer read).
+    # (YREC's pull request #76: ZO, oxygen alone, was put there; zo is no longer read).
     xmass[4] = 1.0 - x - y - zc
 
     # The losses (Fortran line 62).
@@ -57,7 +57,7 @@ def _neutrino_nb(temp: float, den: float, x: float, y: float, zc: float, zo: flo
     ytot1 = 0.0
     xtot = 0.0
     for i in range(1, IONMAX + 1):
-        xm = x if i == 1 else (y if i == 2 else (zc if i == 3 else 1.0 - x - y - zc))  # YREC's fix of neutrino.f bug 1
+        xm = x if i == 1 else (y if i == 2 else (zc if i == 3 else 1.0 - x - y - zc))  # YREC's pull request #76
         ym = xm / AION[i]
         ytot1 = ytot1 + ym
         zbarxx = zbarxx + ZION[i] * ym

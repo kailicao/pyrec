@@ -5,6 +5,8 @@
     python -m pyrec CONFIG.yaml [options]  one YAML file (pyrec.config), with the options listed by --help
     python -m pyrec --check                the check after an install: one short case against a frozen reference
                                            (pyrec.selfcheck)
+    python -m pyrec --version              pyrec's version and commit, and the YREC commit it translates, to record
+                                           with a run (pyrec.provenance)
 
 An installed package also has the command `pyrec`, which takes the same arguments. Both forms run the same code: The
 YAML's settings are stored where the namelist reader stores them (pyrec.runner), and the run goes on from there.
@@ -21,9 +23,11 @@ Install); unset, they are ../../input and ../../startmodels from the current fol
 USAGE = """usage: python -m pyrec NML1 NML2
        python -m pyrec CONFIG.yaml [--output DIR] [--start-as-is] [--save DIR] [--label TEXT]
        python -m pyrec --check
+       python -m pyrec --version
 
 One case of YREC: from YREC's two namelist files, or from one YAML file (python -m pyrec CONFIG.yaml --help lists
-its options); --check runs one short case against a frozen reference."""
+its options); --check runs one short case against a frozen reference; --version prints pyrec's version and commit and
+the YREC commit it translates, to record with a run."""
 
 
 def _is_yaml(path: str) -> bool:
@@ -47,6 +51,10 @@ def _run(args: list[str]) -> None:
         return
     if args[:1] in (["-h"], ["--help"]):
         print(USAGE)
+        return
+    if args == ["--version"]:
+        from pyrec import provenance
+        print(provenance.text())
         return
     if args == ["--check"]:
         from pyrec import selfcheck

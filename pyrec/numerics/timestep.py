@@ -37,8 +37,10 @@ NAMES = {
 
 
 class Timestep(TimestepBase):
-    """YREC's time step: htimer's minimum of the nuclear (xtime, ytime), structural, rotational, and other proposals,
-    within ATIME's limits."""
+    """YREC's time step (htimer): the smallest of the steps that the changes of structure, the rotation, the burning of
+    hydrogen and helium, and the envelope triangle allow, at most TIME_MAX_DT_FRAC times the last one, and cut to end at
+    the end age. Its limits are settings (`timestep: named_limits` chooses between YREC's two sets of names).
+    The site's page The families, section `timestep`, has the limits in order, their settings, and known bugs."""
 
     # The translated routines (file.f:routine) and stage kernels (module.kernel) each stage method wraps, for the
     # generated tree.
@@ -169,8 +171,8 @@ class StarCalibration(Stop):
         if st.kind_card % 2 != 0 or st.pass_number == 1:
             return False
         from pyrec._translated.control.chkscal import chkscal
-        st.star_calibration_alpha, st.star_calibration, st.star_matched = chkscal(
-            st.log_luminosity, st.log_teff, st.age, st.kind_card, st.star_calibration_alpha, st.star_calibration,
+        st.star_calibration_log_radius, st.star_calibration, st.star_matched = chkscal(
+            st.log_luminosity, st.log_teff, st.age, st.kind_card, st.star_calibration_log_radius, st.star_calibration,
             st.star_matched)
         return bool(st.star_matched)
 

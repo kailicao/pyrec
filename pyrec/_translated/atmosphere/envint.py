@@ -41,10 +41,10 @@ from pyrec._translated.atmosphere import mmid as mmid_mod
 from pyrec._translated.atmosphere import ratext as ratext_mod
 from pyrec._translated.atmosphere.bsstep import STATUS_UNDERFLOW, WHERE_MMID, Chain, _step_k, bsstep
 from pyrec.support.hook import eqstat  # the installed EOS family's plain code
-from pyrec._translated.opacity.getopac import getopac
 from pyrec._translated.atmosphere.hra import hra
 from pyrec._translated.atmosphere.kcsurfp import kcsurfp
 from pyrec._translated.atmosphere.qenv import STAGE_DONE, kernel_ok
+from pyrec._translated.atmosphere.qatm import gray_relation
 from pyrec._translated.atmosphere.surfp import surfp
 from pyrec._translated.mass_loss.taucal import taucal
 
@@ -102,6 +102,8 @@ def _e0p(v: float, w: int, d: int) -> str:
         beyond 99, and '*' * w if it still does not fit (checked against
         gfortran 13.3.0 on 48,204 fields).
     """
+    if not math.isfinite(v):
+        return iounits_mod.not_finite(v, w)
     m, x = f"{v:.{d - 1}E}".split('E')
     sign = '-' if m.startswith('-') else ''
     digits = m.lstrip('-').replace('.', '')
@@ -330,7 +332,10 @@ def envint(b: float, fpl: float, ftl: float, gl: float, hstot: float, ie: int, l
         # label 2: gray atmosphere. Guess T at an optical depth near zero
         # (Fortran lines 258–268).
         errsum[1] = 0.0
-        if nml.kttau == 0:
+        hopf = gray_relation()   # pyrec's own: the atmosphere family's gray relation, where it has one (qatm.hopf_q)
+        if hopf.shape[0] > 0:
+            tl = teffl - 0.031235 + 0.25 * math.log10(hopf[3])
+        elif nml.kttau == 0:
             tl = teffl - 0.031235 + 0.25 * math.log10(c.cc23)
         elif nml.kttau == 1:
             tl = teffl - 0.031235 + 0.25 * math.log10(0.550)
@@ -353,7 +358,7 @@ def envint(b: float, fpl: float, ftl: float, gl: float, hstot: float, ie: int, l
                              fxion, 0.0, 0.0, 0.0, 0.0, *eqsv.tolist(), lderiv,
                              latmo, ksaha)
             eqsv[:] = (qdt, qdp, qcp, dela, qdtt, qdtp, qat, qap, qcpt, qcpp)
-            o, ol, qod, qot = getopac(dl, tl, x, z, 0.0, 0.0, 0.0, 0.0, fxion)
+            o, ol, qod, qot = families.opacity().plain(dl, tl, x, z, families.envelope_composition(x, z), fxion)
             x0 = pl - gl + math.log10(o)
             y[1] = pl
             # The slope includes fpl, as qatm's do (MHP 10/29/26).
@@ -378,7 +383,7 @@ def envint(b: float, fpl: float, ftl: float, gl: float, hstot: float, ie: int, l
                 with np.errstate(divide="ignore", invalid="ignore"):
                     chrh = float(np.float64(1.0) / np.float64(qdp))
                 cht = -chrh * qdt
-                # c_P (qcp), not its derivative qcpp, as the later points use (YREC's fix of envint.f bug 2).
+                # c_P (qcp), not its derivative qcpp, as the later points use (YREC's pull request #77).
                 cv = qcp - math.exp(c.cln * (pl - dl - tl)) * (cht * cht) / chrh
                 gam1 = chrh * qcp / cv
                 if not nml.lstch:
@@ -420,7 +425,9 @@ def envint(b: float, fpl: float, ftl: float, gl: float, hstot: float, ie: int, l
             # 361–378).
             nv = 1
             eps = nml.atmerr
-            if nml.kttau == 1:
+            if hopf.shape[0] > 0:
+                xlim = hopf[2]
+            elif nml.kttau == 1:
                 # Krishna Swamy: tau = 0.312156330 at Teff.
                 xlim = -0.505627854
             else:
@@ -816,8 +823,8 @@ def envint(b: float, fpl: float, ftl: float, gl: float, hstot: float, ie: int, l
         elif nml.ipver in (2, 3):
             _pulse_lines(io.iopenv, list(XYZ[1:23]), 6)
 
-    # The summary, written only when the envelope was integrated (Fortran lines 931–941; YREC's fix of envint.f
-    # bug 4: when the envelope is skipped, nok, nbad, sdif and y are from the atmosphere or an earlier call).
+    # The summary, written only when the envelope was integrated (Fortran lines 931–941; YREC's pull request #77:
+    # when the envelope is skipped, nok, nbad, sdif and y are from the atmosphere or an earlier call).
     if comp.senv <= -1.0e-12:
         io.write(io.ishort,
                  f" ENVELOPE INTEGRATION COMPLETE NUMBER OF STEPS ACCEPTED"

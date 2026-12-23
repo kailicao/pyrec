@@ -28,7 +28,7 @@ jxbeg = 0
 jxend = 0
 lshell = False
 
-_ATM_LABELS = {0: 'EDD ', 1: 'KS  ', 2: 'HRA ', 3: 'KUR ', 4: 'ALL ', 5: 'K/C '}  # 5: YREC's fix of putstore.f bug 2
+_ATM_LABELS = {0: 'EDD ', 1: 'KS  ', 2: 'HRA ', 3: 'KUR ', 4: 'ALL ', 5: 'K/C '}  # 5: YREC's pull request #77
 
 # Output formats are approximate: Fortran's 0PE (0.ddd) is written as
 # Python's E (d.ddd). FORMATs 1013 and 1014 (Fortran lines 208–217).
@@ -52,7 +52,7 @@ _FMT55 = (
     '    O17             O18             H2              Li6             Li7'
     '             Be9           OPAC       GRAV        DELR        DEL      '
     '   DELA       V_CONV     GAM1      HII     HEII     HEIII    BETA      '
-    'ETA       PPI         PPII       PPIII        CNO         3ALPHA      '  # YREC's fix of putstore.f bug 4
+    'ETA       PPI         PPII       PPIII        CNO         3ALPHA      '  # YREC's pull request #77
     'E_NUC        E_NEU       E_GRAV          A           RP/RE           FP'
     '            FT           J/M          MOMENT        DEL_KE       V_ES '
     '      V_GSF      V_SS       VTOT   \n')
@@ -77,6 +77,8 @@ def _e0p(v: float, w: int, d: int) -> str:
         beyond 99, and '*' * w if it still does not fit (checked against
         gfortran 13.3.0 on 48,204 fields).
     """
+    if not math.isfinite(v):
+        return iounits_mod.not_finite(v, w)
     m, x = f"{v:.{d - 1}E}".split('E')
     sign = '-' if m.startswith('-') else ''
     digits = m.lstrip('-').replace('.', '')
@@ -213,7 +215,7 @@ def putstore(hcomp: np.ndarray, hd: np.ndarray, hl: np.ndarray, hp: np.ndarray, 
                                          hik, compmix))
 
     # Luminosities: if TLUMX are in solar units, a copy converted to erg/s (decided by comparing with 1e20)
-    # (Fortran lines 247–264; YREC's fix of putmodel2.f bug 1, as in PUTMODEL2: the caller's TLUMX was converted in
+    # (Fortran lines 247–264; YREC's pull request #77, as in PUTMODEL2: the caller's TLUMX was converted in
     # place). Question (see the page): duplicated code.
     tlumxo = tlumx.copy()
     cccmax = max(tlumx[1], tlumx[2], tlumx[3], tlumx[4], tlumx[5],

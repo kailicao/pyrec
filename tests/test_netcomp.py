@@ -106,7 +106,7 @@ def test_plain_network_warns_and_matches(physics_constants, monkeypatch):
     assert a.tobytes() == b.tobytes() and ar.tobytes() == br.tobytes()
 
 
-def test_network_serves_and_saved_state():
+def test_network_serves_and_saved_state(physics_constants):
     d = Network().kernel_args()
     # The kernel computes the neutrino losses above TCUT(5): it serves every point.
     assert Network.serves(float(d.tcut[5]), d) and Network.serves(float(d.tcut[5]) + 0.01, d)

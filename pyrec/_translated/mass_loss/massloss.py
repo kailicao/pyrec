@@ -73,8 +73,8 @@ def massloss(bl: float, dage: float, delts: float, hcomp: np.ndarray, hd: np.nda
     # Reimers formula, MDOT = K*L/g/R (overwrites the constant rate)
     # (Fortran lines 100–107).
     if ldomdot and nml.lreimer:
-        # With L, R, and M in solar units, for which CREIM is defined, so that DMDT is in Msun/yr (YREC's fix of
-        # massloss.f bug 1: the rate was in g/s).
+        # With L, R, and M in solar units, for which CREIM is defined, so that DMDT is in Msun/yr (YREC's pull
+        # request #76: the rate was in g/s).
         dmdt = nml.creim * 10.0**bl * (rtot / c.crsun) / smass
 
     # Convective overturn time (computed earlier, in MIXCZ's call) (Fortran
@@ -140,7 +140,7 @@ def massloss(bl: float, dage: float, delts: float, hcomp: np.ndarray, hd: np.nda
         lalfail = alsurfp(teffl, gl, lprt, False)
         x = hcomp[1, m]
         z = hcomp[3, m]
-        fxion = [0.0] * 4
+        fxion = np.zeros(4)                   # an array: EQSTAT is compiled
         lderiv = False
         ksaha = 1
         latmo = True
@@ -160,7 +160,7 @@ def massloss(bl: float, dage: float, delts: float, hcomp: np.ndarray, hd: np.nda
             RMU = p * beta / (d * t)
             masschg2_mod.sacc = RMU * (1.5 * math.log(t) - math.log(d))
         else:
-            print('MASSLOSS: Allard surface lookup failed; '
+            print(' MASSLOSS: Allard surface lookup failed; '
                   'accreted-matter entropy not computed')
             # EQSTAT's outputs not yet set in this call, passed in below
             # (any value; Fortran keeps SAVEd values from an earlier call).

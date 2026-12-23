@@ -7,6 +7,7 @@ State's module fields go into the translated modules first (bridge.load) and com
 Classes
 -------
 Rezoner : YREC's rezoner.
+AccretingRezoner : The same, with the shells that accretion adds left out of the next time step's limit.
 
 Constants
 ---------
@@ -46,8 +47,10 @@ NAMES = {
 
 
 class Rezoner(RezonerBase):
-    """YREC's rezoner: hpoint (keep the jumps between neighboring shells within HPTTOL, with fine zoning at the
-    core's edge, the envelope's base, and the hydrogen shell), findsh, and getnewenv."""
+    """YREC's rezoner: hpoint spaces the shells evenly in a sum of the changes of log m, L, and log P between fixed
+    points (zone edges, jumps in X, Z, and omega) and interpolates the star and its start-of-step copies onto them;
+    findsh finds the zones' edges; getnewenv restores the fitting point after accretion.
+    The site's page The families, section `rezoner`, has its criteria, settings, and known bugs."""
 
     # The translated routines (file.f:routine) and stage kernels (module.kernel) each stage method wraps, for the
     # generated tree.
@@ -71,7 +74,7 @@ class Rezoner(RezonerBase):
                 st.total_rotational_energy = hpoint(
                     m, st.log_total_mass, st.log_mass, st.shell_mass, st.mass_between_centers, ht, hp, hr,
                     st.convective, hl, hd, st.composition, st.envelope_triangle_log_p, st.envelope_triangle_log_r,
-                    st.stored_energies, st.store_index, st.reset, st.shell_begin, st.model_number,
+                    st.stored_envelope_point, st.stored_envelope_corner, st.reset, st.shell_begin, st.model_number,
                     st.burning_shell, st.core_shell, st.envelope_base_shell, st.omega, st.radau_eta2,
                     st.equivalent_radius, st.moment_of_inertia, st.specific_angular_momentum,
                     st.rotational_energy, st.total_angular_momentum, st.total_rotational_energy, st.distortion_fp,
@@ -121,3 +124,30 @@ class Rezoner(RezonerBase):
              st.distortion_ft, st.mean_gravity, st.equivalent_radius)
         st.new_fitting_point = False
         bridge.store(state)
+
+
+class AccretingRezoner(Rezoner):
+    """YREC's rezoner for a star that gains mass: The shells that accretion adds take their own values as their old
+    ones, so that they set no limit on the next time step, which YREC's rezoner has cut at every model until the run
+    dies. A star that gains no mass evolves as with `Rezoner`.
+    The site's page The families, section `rezoner`, shows a run with it and the bug it avoids."""
+
+    # An added shell has no value from the step's start: getnewenv adds it after the structure is solved, and ptime,
+    # which limits the next step by the largest change of log P, T, r, and L at any shell, compares it with whatever its
+    # arrays hold at that shell's number (an earlier model's value, for log P also hpoint's working values, or 0). Here
+    # its own values are its old ones too; nothing else changes (with rotation, wtime's limit on the change of omega is
+    # YREC's).
+
+    def restore_fitting_point(self, state: State) -> None:
+        """Rezoner's, then the added shells' values as their old ones."""
+        before, adds = state.n_shells, state.new_fitting_point
+        super().restore_fitting_point(state)
+        if not adds or state.n_shells <= before:
+            return
+        new = slice(before + 1, state.n_shells + 1)
+        state.old_log_pressure[new] = state.log_pressure[new]
+        state.old_log_temperature[new] = state.log_temperature[new]
+        state.old_log_radius[new] = state.log_radius[new]
+        state.old_luminosity[new] = state.luminosity[new]
+        state.old_log_density[new] = state.log_density[new]
+        bridge.load(state)

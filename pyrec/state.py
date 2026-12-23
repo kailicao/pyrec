@@ -36,7 +36,9 @@ from pathlib import Path
 
 import numpy as np
 
-JSON = 5000          # YREC's maximum number of shells (DIMENSIONS_MOD's json).
+from pyrec._translated.io import dimensions_mod
+
+JSON = dimensions_mod.json   # The maximum number of shells (DIMENSIONS_MOD's json: 5000, or PYREC_SHELLS).
 SHELLS = 'S'         # In a shape: JSON + 1 (index 0 unused).
 NPZ_FORMAT = 1       # The NPZ layout's version.
 
@@ -167,7 +169,9 @@ class State:
     envelope_triangle_log_t: np.ndarray = _array('ts', (4,), 'log10 K', 'envelope triangle: T at the fit')
     envelope_triangle_log_r: np.ndarray = _array('rs', (4,), 'log10 cm', 'envelope triangle: r at the fit')
     envelope_fit_coefficients: np.ndarray = _array('cfenv', (10,), '', "the envelope's fit coefficients")
-    starin_v: np.ndarray = _array('v', (13,), '', "STARIN's V", role='run', unsure='meaning not checked')
+    envelope_mixture: np.ndarray = _array('v', (13,), 'mol g^-1',
+                                          'the surface mixture: mass fraction over atomic weight, 12 elements (STARIN)',
+                                          role='run')
     mixed_zones: np.ndarray = _array('mxzone', (13, 3), 'shell index', 'mixed zones (bottom, top)', dtype=np.int64)
     mixed_zones_old: np.ndarray = _array('mxzon0', (13, 3), 'shell index', 'mixed zones before', dtype=np.int64,
                                          role='old')
@@ -184,9 +188,11 @@ class State:
     max_correction: np.ndarray = _array('hmax', (5,), '', "CRRECT's largest corrections", role='work')
     max_correction_shell: np.ndarray = _array('nhmax', (5,), 'shell index', 'where they are', dtype=np.int64,
                                               role='work')
-    stored_energies: np.ndarray = _array('estore', (5,), '', "CRRECT's ESTORE", role='work',
-                                         unsure='meaning not checked')
-    surface_values: np.ndarray = _array('hsrf', (7,), '', "CRRECT's HSRF", role='work', unsure='meaning not checked')
+    stored_envelope_point: np.ndarray = _array(
+        'estore', (5,), 'log10 (dyn cm^-2, K, cm, m/M)',
+        'log P, T, r, and m/M at one point of an envelope, from which the rezoner makes a new outer shell', role='work')
+    surface_equations: np.ndarray = _array('hsrf', (7,), '', "the surface equations' coefficients (log r, then L)",
+                                              role='work')
 
     # --- The star: scalars --------------------------------------------------------------------------------------
     log_luminosity: float = _scalar('bl', 0.0, 'log10 L_sun', 'surface luminosity')
@@ -198,7 +204,8 @@ class State:
     timestep: float = _scalar('delts', 0.0, 's', 'the time step')
     timestep_htimer: float = _scalar('deltsh', 0.0, 's', "HTIMER's time step")
     timestep_previous: float = _scalar('delts0', 0.0, 's', 'the previous time step')
-    envelope_triangle_size: float = _scalar('ftri', 0.0, '', 'the envelope triangle size', unsure='meaning not checked')
+    envelope_triangle_orientation: float = _scalar('ftri', 0.0, '',
+                                                   "the envelope triangle's orientation: +1 or -1, changed by a flip")
     max_omega_change: float = _scalar('dwmax', 0.0, '', 'largest change of Omega (HTIMER)', unsure='units')
     log_g: float = _scalar('gl', 0.0, 'log10 cm s^-2', 'surface gravity (WRTOUT: CGL + STOTAL - 2 RL)')
     total_angular_momentum: float = _scalar('sjtot', 0.0, 'g cm^2 s^-1', 'total angular momentum')
@@ -221,9 +228,9 @@ class State:
     n_mixed_zones: int = _scalar('nzone', 0, '', "CONVEC's mixed zones")
     n_mixed_zones_old: int = _scalar('nzone0', 0, '', 'the same before', role='old')
     iterations_done: int = _scalar('itdone', 0, '', "CRRECT's iterations done", role='work')
-    starin_ikut: int = _scalar('ikut', 0, '', "STARIN's IKUT", role='work',
-                               unsure='meaning not checked; name provisional')
-    store_index: int = _scalar('istore', 0, '', "CRRECT's ISTORE", role='work', unsure='meaning not checked')
+    unused_ikut: int = _scalar('ikut', 0, '', "STARIN's IKUT: set to 0 and read nowhere", role='work')
+    stored_envelope_corner: int = _scalar('istore', 0, 'corner index',
+                                          'the corner whose envelope gave stored_envelope_point (0: none)', role='work')
     in_atmosphere: bool = _scalar('latmo', False, '', "CRRECT's flag (whether an EOS call is in the atmosphere)",
                                   role='work')
     want_derivatives: bool = _scalar('lderiv', False, '', "CRRECT's flag (whether derivatives are wanted)", role='work')
@@ -244,7 +251,8 @@ class State:
     pulse_output: bool = _scalar('lsavpu', False, '', 'LPULSE as read', role='run')
     star_calibration: bool = _scalar('lstar', False, '', "the star calibration's flag", role='run')
     star_matched: bool = _scalar('lpassr', False, '', 'the star is matched', role='run')
-    star_calibration_alpha: float = _scalar('alri', 0.0, '', "the star calibration's value", role='run')
+    star_calibration_log_radius: float = _scalar('alri', 0.0, 'log10 R_sun',
+                                                "the star calibration: the previous model's log R", role='run')
     pulse_last_l: float = _scalar('pol1', 0.0, '', "PDIST's last point", role='run')
     pulse_last_t: float = _scalar('pot1', 0.0, '', "PDIST's last point", role='run')
     pulse_last_age: float = _scalar('poa1', 0.0, '', "PDIST's last point", role='run')
@@ -346,6 +354,26 @@ class State:
     # setting written by the run), so the switch carries results.
     settling_on: bool = _scalar('ldify', False, '', 'whether gravitational settling is on (the setting LDIFY, '
                                 'switched off for good below XMIN)', module='nmlpar_mod', role='carried')
+    # Found by the copy test on the solar model: the stops ask for the pulsation and sound-speed output on the run's
+    # last model by setting LPULSE and SOUND's LSOUND (main.f lines 622-624 and the end-of-run stops), and nothing in
+    # the run sets them back, so a copy made before the original's last model must not take them from it.
+    pulse_output_now: bool = _scalar('lpulse', False, '', 'whether the pulsation output is written for this model '
+                                     '(the setting LPULSE, set by PDIST, the stops, and the chosen ages)',
+                                     module='nmlpar_mod', role='carried')
+    sound_output_now: bool = _scalar('lsound', False, '', "whether the sound-speed output is written (SOUND's LSOUND, "
+                                     'set by the stops)', module='sound_mod', role='carried')
+    # Found by the copy test on the rotating solar model with settling (Test_solarGS98_difrotmixper18p4d1p0): COEFFT
+    # leaves each shell's gradients and energy generation in SCRTCH_MOD, and the next step reads them before COEFFT
+    # sets them again (ROTMIX, MICRODIFF, and LIBURN the gradients, HPOINT the energy terms), so a copy must carry
+    # them; the three together, and no smaller set of SCRTCH_MOD's arrays, make the copy's run the original's.
+    shell_gradients: np.ndarray = _array('sdel', (4, SHELLS), '', "the shells' gradients at the last COEFFT: 1 "
+                                         'nabla_rad, 2 nabla, 3 nabla_ad', module='scrtch_mod', role='carried')
+    shell_nuclear_energy: np.ndarray = _array('sesum', (SHELLS,), 'erg g^-1 s^-1', "the shells' nuclear energy "
+                                              'generation at the last COEFFT', module='scrtch_mod', role='carried')
+    shell_energy_terms: np.ndarray = _array('seg', (8, SHELLS), '', "the shells' energy terms at the last COEFFT: 1-5 "
+                                            'fractions of the nuclear energy, 6 neutrinos, 7 gravitational',
+                                            module='scrtch_mod', role='carried')
+
     # CRRECT's own JENV (SAVE): set by MIX at levels 3 and 4 and passed to COEFFT at every level, so at levels 1 and 2
     # the previous step's (crrect.f's suspected bug 1 on the map site; COEFFT reads it only with accretion); JCORE
     # beside it, written and not read.

@@ -35,7 +35,6 @@ from pyrec._translated.atmosphere.envint import envint
 from pyrec.support.hook import eqstat  # the installed EOS family's plain code
 from pyrec._translated.rotation.fpft import fpft
 from pyrec._translated.io.getmodel2 import getmodel2
-from pyrec._translated.opacity.getopac import getopac
 from pyrec._translated.mass_loss.gettau import gettau
 from pyrec._translated.io.getyrec7 import getyrec7
 from pyrec._translated.rotation.momi import momi
@@ -70,6 +69,8 @@ def _set_debhu(hcomp: np.ndarray, m: int) -> None:
 
 def _e(x: float, w: int, d: int) -> str:
     """Fortran's 0PEw.d: a mantissa in [0.1, 1)."""
+    if not math.isfinite(x):
+        return iounits_mod.not_finite(x, w)
     # The mantissa rounded once, by Python's correctly rounded E format; the leading 0 dropped where
     # the field is too narrow, the E dropped for an exponent beyond 99, as gfortran does.
     m, ex = f"{x:.{d - 1}E}".split('E')
@@ -219,7 +220,7 @@ def starin(bl: float, cfenv: np.ndarray, dage: float, ddage: float, delts: float
             if cmixl0 > 0.0:
                 lmixl = abs(cmixl - cmixl0) < 2.0e-3
             # A wrong mixing length, or a model whose composition switch differs from the run's, is reported, with
-            # the model's switch LEXCOM0 (YREC's fix of starin.f bug 5: the test was (.NOT.LMIXL .OR. LEXCOM0)
+            # the model's switch LEXCOM0 (YREC's pull request #77: the test was (.NOT.LMIXL .OR. LEXCOM0)
             # .NEQV. LEXCOM, since .NEQV. binds less tightly than .OR., and it printed the unset LEXCP0).
             if (not lmixl) or (lexcom0 != nml.lexcom):
                 text = (" ERROR IN SUBROUTINE STARIN\n USER PARAMETERS"
@@ -356,7 +357,7 @@ def starin(bl: float, cfenv: np.ndarray, dage: float, ddage: float, delts: float
             omega[i + mcore] = omega[i]
         mp1 = mcore + 1
         rhoc = hd[1]
-        # DEL from the first two shifted points, so that it is not 0/0 when MCORE = 1 (YREC's fix of starin.f bug 4:
+        # DEL from the first two shifted points, so that it is not 0/0 when MCORE = 1 (YREC's pull request #76:
         # points 1 and 2 were used).
         dele = (ht[mp1 + 1] - ht[mp1]) / (hp[mp1 + 1] - hp[mp1])
         hlc = hl[1]
@@ -486,6 +487,10 @@ def starin(bl: float, cfenv: np.ndarray, dage: float, ddage: float, delts: float
     # The overturn time and photospheric pressure (Fortran lines 1051–1057).
     # The module array ENVR is passed as GETTAU's scalar RBCZ, so ENVR(1)
     # receives the base's radius (KNOWN_ISSUES.md lists it).
+    # pyrec: the starting model's surface species, which GETTAU's envelope
+    # takes for those beyond X, Y, and Z (hook.envelope_composition), before
+    # main.f has the model's M.
+    families.set_surface(hcomp, m)
     es.envr[1] = gettau(hcomp, hr, hp, hd, hs1, ht, fp, ft, teffl, hstot,
                         bl, m, lc, es.envr[1], cmixl)
     ovrtrn_mod.taucz0 = ovrtrn_mod.taucz
@@ -593,7 +598,7 @@ def _new_fitting_point(hcomp: np.ndarray, hd: np.ndarray, hjm: np.ndarray, hl: n
                 tl, 0.0, pl, 0.0, dl, 0.0, x, z, 0.0, 0.0, 0.0, fxion, 0.0,
                 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
                 0.0, lderiv, latmo, ksaha)
-            o, ol, qod, qot = getopac(dl, tl, x, z, 0.0, 0.0, 0.0, 0.0, fxion)
+            o, ol, qod, qot = families.opacity().plain(dl, tl, x, z, np.ascontiguousarray(hcomp[:, m]), fxion)
             dpmix_mod.iovim = -1
             (dele, delr, qact, qacp, qacr, vel, lconv) = families.convection().plain(  # the convection family's
                 tl, t, pl, p, d, rl, sl, b, o, qdt, qdp, qot, qod, qcp, 0.0,

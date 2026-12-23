@@ -42,8 +42,8 @@ def getfc(hd: np.ndarray, hru: np.ndarray, hv: np.ndarray, imin: int, imax: int,
             vfc[i] = 0.0
         return                                     # go to 9999
 
-    # alpha = 1/2 d ln(r^2 Omega) / d ln r between neighbouring centres (Fortran lines 74–83; YREC's fix of getfc.f
-    # bug 1: the factor 1/2 was left out).
+    # alpha = 1/2 d ln(r^2 Omega) / d ln r between neighbouring centres (Fortran lines 74–83; YREC's pull request #76:
+    # the factor 1/2 was left out).
     for i in range(imin, imax + 1):
         wm = 0.5 * (omega[i] + omega[i - 1])
         alpha[i] = (0.5 * (omega[i] * (hru[i] * hru[i]) - omega[i - 1] * (hru[i - 1] * hru[i - 1]))

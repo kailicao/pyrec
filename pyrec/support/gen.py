@@ -13,7 +13,8 @@ Two forms:
 
 A generated file is rewritten only when its text changes (Numba's cache checks the file's time stamp); its text
 holds a SHA-1 of the sources it depends on (_reach: the files of every kernel the chain calls, directly or through
-other kernels, and of the modules their global names come from), so that an edit in them recompiles the chain
+other kernels, and of the modules their global names come from; pyrec's and the user's), so that an edit in them
+recompiles the chain
 (Numba's own cache does not see a callee's change), and an edit elsewhere does not. The files go in
 $NUMBA_CACHE_DIR/generated (else in the user's cache folder, ~/.cache/pyrec/generated). When a bound kernel is plain
 Python (not a Numba dispatcher), the chain is generated without its decorators and runs as Python, with a
@@ -39,7 +40,9 @@ import hashlib
 import importlib
 import inspect
 import os
+import site
 import sys
+import sysconfig
 import textwrap
 import warnings
 from types import SimpleNamespace
@@ -135,15 +138,41 @@ def _import_source(path: str, name: str) -> str | None:
     return _imports_from(path).get(name)
 
 
+def _library_folders() -> tuple[str, ...]:
+    """The folders of installed libraries and of Python's own, whose files a chain is not checked against."""
+    folders = {sysconfig.get_path(name) for name in ("stdlib", "platstdlib", "purelib", "platlib")}
+    folders |= {site.getusersitepackages(), *site.getsitepackages()}
+    return tuple(os.path.realpath(f) + os.sep for f in folders if f)
+
+
+def _compile_here(kernel) -> None:
+    """A user's compiled function taken from this process's source, never from Numba's cache: The cache follows the
+    function's own file alone, so it would give the code compiled before an edit in another file the function reads (a
+    constant, say). The chain that calls it is cached, so this costs nothing until the chain is compiled again."""
+    from numba.core.caching import NullCache
+    if not isinstance(kernel._cache, NullCache):
+        kernel._cache = NullCache()
+        if kernel.stats.cache_hits:              # already loaded from the cache, by a call before the chain
+            kernel.recompile()
+
+
 def _reach(kernels) -> list[str]:
     """The source files a compiled chain depends on: those of the kernels, of every function they call through a
     global name (Numba compiles a callee's code into its caller), and of the modules their other global names come
     from (a module, or a value imported from one, which Numba freezes into the code as a constant); followed through
-    the modules that import a name in turn."""
-    root = _PKG + os.sep  # the package's folder: pyrec's own files only, never a library installed beside it
+    the modules that import a name in turn. A user's files count as pyrec's own do, so that a family's kernel that was
+    edited is compiled again; installed libraries' files do not, unless a kernel itself comes from one (its folder)."""
+    root = _PKG + os.sep  # the package's folder
+    kernels = list(kernels)
+    folders = {os.path.dirname(os.path.realpath(_ref(k)[2])) + os.sep for k in kernels}
+    folders.add(os.path.realpath(root) + os.sep)
+    own, libraries = tuple(folders), _library_folders()
 
     def ours(path):
-        return bool(path) and path.endswith(".py") and os.path.realpath(path).startswith(os.path.realpath(root))
+        if not path or not path.endswith(".py"):
+            return False
+        path = os.path.realpath(path)
+        return path.startswith(own) or not path.startswith(libraries)
 
     files, seen, todo = set(), set(), list(kernels)
     while todo:
@@ -156,6 +185,8 @@ def _reach(kernels) -> list[str]:
         if not ours(path):
             continue
         files.add(path)
+        if is_compiled(k) and not os.path.realpath(path).startswith((os.path.realpath(root) + os.sep, *libraries)):
+            _compile_here(k)
         g = f.__globals__
         for n in _code_names(f.__code__):
             v = g.get(n)

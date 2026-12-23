@@ -21,6 +21,7 @@ dependencies = [
 yaml = ["pyyaml>=6.0.3"]    # pyrec.config's YAML configurations
 test = ["pytest>=7.4.4"]    # the tests also need gfortran and YREC's clone (docs/conventions.md, Testing)
 tutorials = ["matplotlib", "jupyter", "pyyaml>=6.0.3"]    # the notebooks in tutorials/ (tutorials/README.md)
+jax = ["jax>=0.7.1"]    # pyrec.physics.jax_opacity (0.7.1: the newest JAX that takes numpy 1.26, as on OSC's Cardinal)
 
 [project.scripts]
 pyrec = "pyrec.__main__:main"    # the command, as python -m pyrec
@@ -29,7 +30,8 @@ pyrec = "pyrec.__main__:main"    # the command, as python -m pyrec
 packages = {find = {include = ["pyrec*"]}}
 
 [tool.setuptools.package-data]
-pyrec = ["check/*.nml1", "check/*.nml2", "check/*.json"]    # the check after an install (pyrec.selfcheck)
+# The check after an install (pyrec.selfcheck), and what builds MESA's part (pyrec/mesa/build.sh).
+pyrec = ["check/*.nml1", "check/*.nml2", "check/*.json", "mesa/*.sh", "mesa/*.f90"]
 
 [tool.ruff]
 line-length = 120

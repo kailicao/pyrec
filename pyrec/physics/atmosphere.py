@@ -12,10 +12,13 @@ elements of Y).
 Classes
 -------
 Atmosphere : The default: qatm's and qenv's kernels as the integrands; envint, surfbc wrapped.
+GrayAtmosphere : The default with a gray T-tau relation of one's own (its Hopf function q(tau)).
 
 Functions
 ---------
 cons_in : The integrands' settings (the chain's `cons`), from the modules.
+hopf_table : A Hopf function as the integrands' table.
+eddington, krishna_swamy : YREC's two Hopf functions (KTTAU 0 and 1).
 
 Constants
 ---------
@@ -35,6 +38,7 @@ from pyrec._translated.io import constants_mod
 from pyrec._translated.io import nmlpar_mod
 from pyrec._translated.atmosphere import qatm as _qatm
 from pyrec._translated.atmosphere import qenv as _qenv
+from pyrec.family import needs_setup
 from pyrec.physics import AtmosphereBase
 from pyrec.state import State
 
@@ -88,17 +92,17 @@ def _deriv_grid_body(dk, which, start, x0, y1, y2, y3, b, fpl, ftl, gl, latmo, l
 
 
 class Atmosphere(AtmosphereBase):
-    """YREC's atmosphere and envelope: a gray atmosphere from a T-tau relation (Eddington, Krishna Swamy, or the
-    Harvard reference atmosphere, by KTTAU) or a model-atmosphere table (surfp, alsurfp, kcsurfp), then the envelope
-    integrated in log P (Bulirsch-Stoer, bsstep and mmid) down to the fitting mass; the solver's boundary condition is
-    a plane fitted through three such envelopes (surfbc's triangle).
+    """The star's outer layers: a gray atmosphere from a T-tau relation, or a table's pressure at the photosphere, then
+    the envelope integrated inward to the interior's outermost shell. A run takes its two integrands and
+    `envelope_profile` from here; the solver's boundary condition is still the translated SURFBC's, so overriding
+    `boundary` changes no run.
+    The site's page The families, section `atmosphere`, has the triangle of envelopes, the settings, the ways to
+    change the boundary, and the known bugs."""
 
-    The integrands are the translated kernels themselves (qatm._qatm_k, qenv._qenv_k, unchanged): in the generated
-    chains they are bound to their generated copies, so that the EOS, the opacity, and the convection they call are the
-    installed families' (gen.make_chains). Their fallbacks (a path the kernels leave to the plain code) are the
-    translated qatm and qenv (`atmosphere_plain`, `envelope_plain`).
-
-    """
+    # The integrands are the translated kernels themselves (qatm._qatm_k, qenv._qenv_k, unchanged): in the generated
+    # chains they are bound to their generated copies, so that the EOS, the opacity, and the convection they call are
+    # the installed families' (gen.make_chains). Their fallbacks (a path the kernels leave to the plain code) are the
+    # translated qatm and qenv (`atmosphere_plain`, `envelope_plain`).
 
     # The translated routines (file.f:routine) each method wraps, for the generated tree and the site.
     WRAPS: ClassVar[dict[str, tuple[str, ...]]] = {
@@ -131,6 +135,7 @@ class Atmosphere(AtmosphereBase):
         (comp_mod's SENV) as the translated modules hold them: envint with LSBC, as surfbc calls it (b = L, the radius
         from L and Teff, log g from M and R). expected_fit_log_pressure is the expected log P at the fitting point
         (PLIM: the model's HP(M)); fit_point the triangle's entry written (1-3). See AtmosphereBase.__call__."""
+        needs_setup(type(self).__name__)
         c = constants_mod
         b = math.exp(c.cln * log_luminosity)
         rl = 0.5 * (log_luminosity + c.clsunl - 4.0 * log_teff - c.c4pil - c.csigl)
@@ -226,16 +231,17 @@ class Atmosphere(AtmosphereBase):
     # --- Stage methods (thin wrappers of the translated routines on State's fields, driven by Model) ---
 
     def boundary(self, state: State, x: float, z: float, distortion_fp: float, distortion_ft: float,
-                 expected_fit_log_pressure: float, counters: tuple[int, int, int],
-                 flipped: bool = False) -> tuple[tuple[int, int, int], bool]:
-        """surfbc, as crrect.f calls it: the envelope triangle (state's envelope_triangle_*), its plane fit
-        (envelope_fit_coefficients), and the flags, in place on State. counters = (KSAHA, KENV, KATM).
+                 expected_fit_log_pressure: float,
+                 counters: tuple[int, int, int]) -> tuple[tuple[int, int, int], bool]:
+        """surfbc on State, for use on its own (the solver calls the translated surfbc): the envelope
+        triangle (state's envelope_triangle_*), its plane fit (envelope_fit_coefficients), and the flags, in place
+        on State. counters = (KSAHA, KENV, KATM).
 
         Returns
         -------
         counters : (int, int, int)
         flipped : bool
-            LFLP: whether an envelope was recomputed.
+            LFLP: whether an envelope was integrated again (after a flip, a new triangle, or a reset alike).
 
         """
         from pyrec._translated.atmosphere.surfbc import surfbc
@@ -245,7 +251,7 @@ class Atmosphere(AtmosphereBase):
         (ftri, istore, lnew, lreset, ksaha, kenv, katm, lflp) = surfbc(
             g("trit"), g("tril"), g("cfenv"), g("ps"), g("ts"), g("rs"), g("ftri"), g("istore"), g("estore"),
             g("lnew"), g("lreset"), ksaha, kenv, katm, g("hstot"), g("bl"), g("teffl"), x, z, distortion_fp,
-            distortion_ft, flipped, expected_fit_log_pressure, g("lc"), g("m"), g("cmixl"))
+            distortion_ft, False, expected_fit_log_pressure, g("lc"), g("m"), g("cmixl"))
         for y, v in (("ftri", ftri), ("istore", istore), ("lnew", lnew), ("lreset", lreset)):
             setattr(state, f[y], v)
         return (ksaha, kenv, katm), lflp
@@ -256,7 +262,7 @@ class Atmosphere(AtmosphereBase):
         """stitch's integration (stitch.f lines 140-189): the envelope and atmosphere integrated again at fixed
         output steps (envint without the boundary condition), into envstruct_mod's and atmstruct_mod's profiles,
         which pyrec.output writes. As in stitch.f, the namelist's steps (ATMBEG, ..., ENVMAX) are set to the
-        output steps for the integration and restored after it (YREC's fix of stitch.f bug 1)."""
+        output steps for the integration and restored after it (YREC's pull request #78)."""
         c = constants_mod
         nml = nmlpar_mod
         saved = (nml.atmbeg, nml.atmmin, nml.atmmax, nml.envbeg, nml.envmin, nml.envmax)
@@ -280,3 +286,84 @@ class Atmosphere(AtmosphereBase):
                        rl, ateffl, x, z, np.zeros(5), 0, 0, 0, 0, np.zeros(4), np.zeros(4), np.zeros(4),
                        pulsation_output, mixing_length)
         nml.atmbeg, nml.atmmin, nml.atmmax, nml.envbeg, nml.envmin, nml.envmax = saved
+
+
+def eddington(tau):
+    """Eddington's Hopf function, q = 2/3 (KTTAU = 0)."""
+    return np.full(np.shape(tau), 2.0 / 3.0)
+
+
+def krishna_swamy(tau):
+    """Krishna Swamy's (1966, ApJ 145, 176), as qatm.f writes it (KTTAU = 1)."""
+    tau = np.asarray(tau, dtype=np.float64)
+    return 1.39 - 0.815 * np.exp(-2.54 * tau) - 0.025 * np.exp(-30.0 * tau)
+
+
+def hopf_table(hopf, log_tau=None, log_tau_end: float | None = None) -> np.ndarray:
+    """A Hopf function as the integrands' table (qatm.hopf_q's layout): q tabulated at the nodes `log_tau` (log10 tau,
+    evenly spaced; default -10 to 3 by 0.001: Krishna Swamy's function to 2e-7), log10 tau at T = Teff (default:
+    where tau + q(tau) = 4/3, by bisection on the table), and q(0).
+
+    hopf : a callable q(tau) on arrays, or a number (a constant q).
+    """
+    grid = np.arange(-10.0, 3.0 + 1e-9, 0.001) if log_tau is None else np.asarray(log_tau, dtype=np.float64)
+    step = (grid[-1] - grid[0]) / (grid.size - 1)
+    if not np.allclose(np.diff(grid), step, rtol=1e-9, atol=0.0):
+        raise ValueError('hopf_table: the nodes must be evenly spaced in log10 tau')
+    fn = hopf if callable(hopf) else (lambda tau: np.full(np.shape(tau), float(hopf)))
+    q = np.asarray(fn(10.0 ** grid), dtype=np.float64)
+    q0 = float(np.asarray(fn(np.zeros(1)), dtype=np.float64)[0])
+    table = np.concatenate(([grid[0], step, 0.0, q0], q))
+    if log_tau_end is None:
+        from pyrec._translated.atmosphere.qatm import hopf_q
+        lo, hi = grid[0], grid[-1]
+        if 10.0 ** lo + hopf_q(table, lo) > 4.0 / 3.0 or 10.0 ** hi + hopf_q(table, hi) < 4.0 / 3.0:
+            raise ValueError('hopf_table: tau + q(tau) does not reach 4/3 inside the nodes')
+        for _ in range(200):
+            mid = 0.5 * (lo + hi)
+            if 10.0 ** mid + hopf_q(table, mid) < 4.0 / 3.0:
+                lo = mid
+            else:
+                hi = mid
+        log_tau_end = 0.5 * (lo + hi)
+    table[2] = log_tau_end
+    return table
+
+
+class GrayAtmosphere(Atmosphere):
+    """YREC's atmosphere and envelope with a gray T-tau relation of one's own: T^4 = (3/4) Teff^4 (tau + q(tau)),
+    q the Hopf function (Eddington's 2/3, Krishna Swamy's, a fit to a model atmosphere's), given as a function or a
+    number and tabulated in log10 tau (hopf_table). The integrands are the default's (qatm's and qenv's kernels), which
+    read the table from the chain's settings (`kernel_args`), and envint takes the atmosphere's start and end from it
+    (q(0); tau where T = Teff), so the EOS, the opacity, and the convection stay the installed families'.
+
+    It replaces the relation KTTAU 0 to 2 choose; with a model-atmosphere table (KTTAU 3 to 5), the table is used where
+    it covers the surface and this relation elsewhere, as YREC's gray fallback. The .store header's ATM still names
+    KTTAU's relation.
+
+    Parameters
+    ----------
+    hopf : callable or float
+        q(tau), on arrays of tau, or a constant.
+    log_tau : array_like, optional
+        The table's nodes in log10 tau, evenly spaced (default -10 to 3 by 0.001).
+    log_tau_end : float, optional
+        log10 tau where the atmosphere ends (T = Teff); default where tau + q(tau) = 4/3. (YREC writes Eddington's as
+        -0.176091259, the 4/3 condition's -0.17609125905568124; pass YREC's for its run to the bit.)
+
+    """
+
+    WRAPS: ClassVar[dict[str, tuple[str, ...]]] = Atmosphere.WRAPS
+
+    def __init__(self, hopf=2.0 / 3.0, log_tau=None, log_tau_end: float | None = None):
+        self.hopf = hopf_table(hopf, log_tau, log_tau_end)
+
+    def kernel_args(self) -> tuple:
+        return cons_in()[:-1] + (self.hopf,)
+
+    def temperature(self, log_tau, log_teff):
+        """log10 T at log10 tau for log10 Teff, the relation the integrand uses."""
+        from pyrec._translated.atmosphere.qatm import hopf_q
+        lt = np.asarray(log_tau, dtype=np.float64)
+        q = np.vectorize(lambda v: hopf_q(self.hopf, float(v)))(lt)
+        return log_teff - 0.031235 + 0.25 * np.log10(10.0 ** lt + q)

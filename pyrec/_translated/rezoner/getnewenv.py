@@ -14,6 +14,7 @@ from pyrec._translated.atmosphere import envstruct_mod
 from pyrec._translated.io import nmlpar_mod
 from pyrec._translated.atmosphere.envint import envint
 from pyrec._translated.rotation.getrot import getrot
+from pyrec.support import libmvec
 
 JSON = dimensions_mod.json
 
@@ -121,7 +122,7 @@ def getnewenv(senvold: float, hcomp: np.ndarray, hd: np.ndarray, hl: np.ndarray,
     nml.envbeg = ebeg0
     cmp.senv = senvold
     if m + env.numenv >= JSON:
-        raise SystemExit("STOP 9999")
+        raise SystemExit(9999)    # STOP 9999
 
     # Match the envelope to the last interior point, shift the points
     # down by one, and drop those closer than 1e-10 in log m (Fortran
@@ -175,7 +176,7 @@ def getnewenv(senvold: float, hcomp: np.ndarray, hd: np.ndarray, hl: np.ndarray,
                 x1 = stotal + senv
                 x2 = env.envs[jm] + stotal
                 if x2 - x0 < 1.0e-14:
-                    raise SystemExit("STOP 9998")
+                    raise SystemExit(9998)    # STOP 9998
                 fx = (x1 - x0) / (x2 - x0)
                 hd[j] = hd[m] + fx * (env.envd[jm] - hd[m])
                 hp[j] = hp[m] + fx * (env.envp[jm] - hp[m])
@@ -195,7 +196,7 @@ def getnewenv(senvold: float, hcomp: np.ndarray, hd: np.ndarray, hl: np.ndarray,
                 x1 = stotal + senv
                 x2 = env.envs[jm] + stotal
                 if x2 - x0 < 1.0e-14:
-                    raise SystemExit("STOP 9998")
+                    raise SystemExit(9998)    # STOP 9998
                 fx = (x1 - x0) / (x2 - x0)
                 hd[j] = env.envd[jm - 1] + fx * (env.envd[jm] - env.envd[jm - 1])
                 hp[j] = env.envp[jm - 1] + fx * (env.envp[jm] - env.envp[jm - 1])
@@ -219,8 +220,11 @@ def getnewenv(senvold: float, hcomp: np.ndarray, hd: np.ndarray, hl: np.ndarray,
 
     # label 587: unlogged masses (hs1) and shell masses (hs2) (Fortran
     # lines 259–268).
+    # gfortran -O3 vectorizes this loop and the rotation's three below: their powers go through libmvec's pow, as here
+    # (libmvec.py).
     for j in range(mm, m + 1):
-        hs1[j] = 10.0**hs[j]
+        vpow = libmvec.pow if libmvec.vector_loop(mm, m, j) else math.pow
+        hs1[j] = vpow(10.0, hs[j])
     for j in range(mm, m):
         hs2[j] = 0.5 * (hs1[j + 1] - hs1[j - 1])
     hsbase = 0.5 * (hs1[m] + hs1[m - 1])
@@ -232,24 +236,27 @@ def getnewenv(senvold: float, hcomp: np.ndarray, hd: np.ndarray, hl: np.ndarray,
         if nml.walpcz <= -2.0:
             # Constant j.
             for j in range(mm + 1, m + 1):
+                vpow = libmvec.pow if libmvec.vector_loop(mm + 1, m, j) else math.pow
                 hjm[j] = hjm[mm]
-                hi[j] = c.cc23 * 10.0**(2.0 * hr[j])
+                hi[j] = c.cc23 * vpow(10.0, 2.0 * hr[j])
                 omega[j] = hjm[j] / hi[j]
         elif nml.walpcz >= 0.0:
             # Solid body.
             # Suspected bug (see the page): omega is local; omega[mm] is
             # stale.
             for j in range(mm + 1, m + 1):
+                vpow = libmvec.pow if libmvec.vector_loop(mm + 1, m, j) else math.pow
                 omega[j] = omega[mm]
-                hi[j] = c.cc23 * 10.0**(2.0 * hr[j])
+                hi[j] = c.cc23 * vpow(10.0, 2.0 * hr[j])
                 hjm[j] = omega[mm] * hi[j]
         else:
             # General case (MHP 10/29/26). Suspected bug (see the page):
-        # omega[mm] here too.
+            # omega[mm] here too.
             w0 = omega[mm] / 10.0**(hr[mm] * nml.walpcz)
             for j in range(mm + 1, m + 1):
-                omega[j] = w0 * 10.0**(hr[j] * nml.walpcz)
-                hi[j] = c.cc23 * 10.0**(2.0 * hr[j])
+                vpow = libmvec.pow if libmvec.vector_loop(mm + 1, m, j) else math.pow
+                omega[j] = w0 * vpow(10.0, hr[j] * nml.walpcz)
+                hi[j] = c.cc23 * vpow(10.0, 2.0 * hr[j])
                 hjm[j] = omega[j] * hi[j]
         getrot(hd, hjm, hr, hs, hs2, lc, m, eta2, hi, omega, qiw, r0)
         # Angular momentum and rotational kinetic energy.

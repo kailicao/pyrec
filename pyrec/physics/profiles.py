@@ -154,12 +154,12 @@ def _shell(s, o: SimpleNamespace, physics, im: int, stage: int = 1, buf: np.ndar
         qdtt = qdtp = qat = qap = qcpt = qcpp = 0.0
         _saved.saha_iterations = int(buf[21])
     if stage <= 2:
-        kappa, _, qod, qot = opacity.plain(dl, tl, x, z, fxion)
+        kappa, _, qod, qot = opacity.plain(dl, tl, x, z, np.ascontiguousarray(hcomp[:, im]), fxion)
     elif stage == 3:
         # The opacity's kernel stopped (condopacp): the plain code, as getopac itself does (as coefft's _point).
         accel.USE_NUMBA = False
         try:
-            kappa, _, qod, qot = opacity.plain(dl, tl, x, z, fxion)
+            kappa, _, qod, qot = opacity.plain(dl, tl, x, z, np.ascontiguousarray(hcomp[:, im]), fxion)
         finally:
             accel.USE_NUMBA = accel.HAVE_NUMBA
     else:

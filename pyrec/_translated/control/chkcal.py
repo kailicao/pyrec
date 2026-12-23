@@ -83,8 +83,8 @@ def chkcal(bl: float, rl: float, n: int, solzx: float, dldx: float, drdx: float,
         elif n == 9:
             dlda = (bl - blp) / da
             drda = (rl - rlp) / da
-            iounits_mod.write(iowr, f" DA,DLDA,BL,BLP,DRDA,RL,RLP:  {da} "
-                              f"{dlda} {bl} {blp} {drda} {rl} {rlp}")
+            iounits_mod.write(iowr,
+                              iounits_mod.list_items("DA,DLDA,BL,BLP,DRDA,RL,RLP: ", da, dlda, bl, blp, drda, rl, rlp))
             da = ((bl * drdx / dldx - rl) / (drda - dlda * drdx / dldx))
             dx = -(bl + dlda * da) / dldx
             nml.cmixla[n + 1] = nml.cmixla[1] + da
@@ -96,10 +96,10 @@ def chkcal(bl: float, rl: float, n: int, solzx: float, dldx: float, drdx: float,
             nml.xenv0a[n + 3] = rescal[2, n + 1]
             blp = bl
             rlp = rl
-            iounits_mod.write(iowr, f" New X, Old X, Calc DX:  "
-                              f"{rescal[2, n + 1]} {rescal[2, 1]} {dx}")
-            iounits_mod.write(iowr, f" New A, Old A, Calc DA:  "
-                              f"{nml.cmixla[n + 1]} {nml.cmixla[1]} {da}")
+            iounits_mod.write(iowr,
+                              iounits_mod.list_items("New X, Old X, Calc DX: ", rescal[2, n + 1], rescal[2, 1], dx))
+            iounits_mod.write(iowr,
+                              iounits_mod.list_items("New A, Old A, Calc DA: ", nml.cmixla[n + 1], nml.cmixla[1], da))
             return dldx, drdx, dlda, drda, lsol
 
     # label 1234: the Newton step, from the values of card n-2 (Fortran lines 148–155).
@@ -125,19 +125,14 @@ def chkcal(bl: float, rl: float, n: int, solzx: float, dldx: float, drdx: float,
     nml.xenv0a[n + 3] = rescal[2, n + 1]
 
     # The report to IOWR (Fortran lines 167–187). The previous model's L and R are printed only once there is one
-    # (YREC's fix of chkcal.f bug 1: blp and rlp are not yet set on the first call).
+    # (YREC's pull request #77: blp and rlp are not yet set on the first call).
     if n > 3:
-        iounits_mod.write(iowr, f" New BL, Old BL, Delta BL:  {bl} {blp} "
-                          f"{bl - blp}")
-        iounits_mod.write(iowr, f" New RL, Old RL, Delta RL:  {rl} {rlp} "
-                          f"{rl - rlp}")
-    iounits_mod.write(iowr, f" New X, Old X, DX:  {rescal[2, n + 1]} "
-                      f"{rescal[2, n - 2]} {dx}")
-    iounits_mod.write(iowr, f" New A, Old A, DA:  {nml.cmixla[n + 1]} "
-                      f"{nml.cmixla[n - 2]} {da}")
+        iounits_mod.write(iowr, iounits_mod.list_items("New BL, Old BL, Delta BL: ", bl, blp, bl - blp))
+        iounits_mod.write(iowr, iounits_mod.list_items("New RL, Old RL, Delta RL: ", rl, rlp, rl - rlp))
+    iounits_mod.write(iowr, iounits_mod.list_items("New X, Old X, DX: ", rescal[2, n + 1], rescal[2, n - 2], dx))
+    iounits_mod.write(iowr, iounits_mod.list_items("New A, Old A, DA: ", nml.cmixla[n + 1], nml.cmixla[n - 2], da))
     if nml.lcalsolzx:
-        iounits_mod.write(iowr, f" New Z, Old Z, DZ:  {rescal[3, n + 1]} "
-                          f"{rescal[3, n - 2]} {dz}")
+        iounits_mod.write(iowr, iounits_mod.list_items("New Z, Old Z, DZ: ", rescal[3, n + 1], rescal[3, n - 2], dz))
 
     # Kept for the next call (Fortran lines 188–190).
     blp = bl

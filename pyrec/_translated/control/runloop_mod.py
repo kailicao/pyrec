@@ -18,5 +18,5 @@ iresca = np.zeros(51, dtype=np.int32)   # run kind: 1 evolve, 2 rescale, 3 both
 lendag = np.zeros(51, dtype=bool)       # evolve until a stop condition
 lsetdt = np.zeros(51, dtype=bool)       # fixed time step
 # True while the run loop writes the last model of the last run (set around its call to WRTOUT, by the loop's own
-# stop tests), so that WRTMOD writes the pulsation model once (YREC's fix of wrtmod.f bug 2).
+# stop tests), so that WRTMOD writes the pulsation model once (YREC's pull request #77).
 lplast = False

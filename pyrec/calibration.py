@@ -1,12 +1,13 @@
 """YREC's calibrations around the kind cards (main.f outside its model loop), wrapping the translated routines
 unchanged.
 
-The solar calibration (LCALS) runs the kind cards in threes and, after every third, compares the model's L and R
-with the Sun's (CHKCAL), then rescales X and the mixing length for the next three, until it converges or gives up
-after 15 tries; the star calibration (LCALST) matches a star of given Teff and L (SETSCAL; CHKSCAL runs among the
-stops, pyrec.model.yrec_stops). Their values carried from kind card to kind card (the solar calibration's
-estimates, derivatives, tries, and LPTIME, KTTAU as read) are the Calibration's, not the State's: they belong to the
-run, not to the star. No test-suite case sets LCALS or LCALST, so these are checked against the translated main() only.
+The solar calibration (LCALS) runs the kind cards in threes and, after every third, compares the model's L and R with
+the Sun's (CHKCAL), then rescales X and the mixing length for the next three, until it converges or gives up after 14
+cycles (its counter starts at 1 and stops at 15); the star calibration (LCALST) matches a star of given Teff and L
+(SETSCAL; CHKSCAL runs among the stops, pyrec.model.yrec_stops). Their values carried from kind card to kind card (the
+solar calibration's estimates, derivatives, tries, and LPTIME, KTTAU as read) are the Calibration's, not the State's:
+they belong to the run, not to the star. YREC's example Test_solarcal_noGS_norot sets LCALS, and no case sets LCALST;
+both are checked against the translated main() only.
 
 Classes
 -------
@@ -20,17 +21,17 @@ from typing import ClassVar
 
 
 class Calibration:
-    """YREC's solar and star calibrations (main.f lines 377-400, 1205-1247, 1256-1294): the translated
-    main_setup_calibration, main_check_calibration, and main_summary, on main.MainLocals, with the solar
-    calibration's values in `values`.
+    """YREC's calibrations around the kind cards, by the translated routines unchanged: the solar one adjusts X and the
+    mixing length (and Z, if asked) in cycles of three cards, the star one adjusts X in pairs of cards. `Grid.calibrate`
+    is pyrec's own, for any settings and targets.
+    The site's page The families, section `calibration`, has the lines to run them, where the result is, the
+    settings, and the known bugs.
 
     Attributes
     ----------
     values : dict
         The solar calibration's values (pyrec._translated.control.main.main_setup_calibration's): lsol, iconv, xguess,
-        aguess, dldx, drdx, dlda, drda, lptimesv, kttausv, rll.
-
-    """
+        aguess, dldx, drdx, dlda, drda, lptimesv, kttausv, rll."""
 
     # The translated routines each method wraps, for the generated tree.
     WRAPS: ClassVar[dict[str, tuple[str, ...]]] = {"start": ("setcal.f:setcal", "setscal.f:setscal"),

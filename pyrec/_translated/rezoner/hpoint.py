@@ -244,7 +244,7 @@ def hpoint(m: int, hstot: float, hs: np.ndarray, hs1: np.ndarray, hs2: np.ndarra
         lreset = True
 
     # The base of the envelope overshoot is found as OVERSH sets it: the first point more than ALPHAE pressure scale
-    # heights (from HSUBP, at the base of the convection zone) below JENV in radius (YREC's fix of hpoint.f bug 3:
+    # heights (from HSUBP, at the base of the convection zone) below JENV in radius (YREC's pull request #78:
     # ALPHAE was taken as a depth in log P). HSUBP calls the equation of state, so it runs here, before the flags,
     # which call nothing; the radius ROS goes to the flags' code (the Fortran skips the call when more than 100 flag
     # points were found, which no case reaches).
@@ -312,8 +312,7 @@ def hpoint(m: int, hstot: float, hs: np.ndarray, hs1: np.ndarray, hs2: np.ndarra
             # FORMAT 910 ('1' starts a new page)
             iounits_mod.write(idebug, "1" + " " * 20 + "OLD POINTS" + " " * 54
                               + "NEW POINTS\n"
-                              + 2 * "   N     S        P       T       R"
-                                    "        L       X    Z   O16 ")
+                              + " ".join(2 * ["   N     S        P       T       R        L       X    Z   O16"]))
             # Suspected bug (see the page): the "old points" columns X, Z and
             # O16 hold values at the new points.
             for i in range(1, minmin + 1):
@@ -558,7 +557,7 @@ def _rezone_plain(m: int, hs: np.ndarray, hp: np.ndarray, ht: np.ndarray, hr: np
                 i = jenv
                 jos = jenv
             else:
-                # The first point below the radius ROS (hpoint, above; YREC's fix of hpoint.f bug 3).
+                # The first point below the radius ROS (hpoint, above; YREC's pull request #78).
                 jos = jenv - 1
                 while jos >= 1:  # loop 191
                     if math.exp(constants_mod.cln * hr[jos]) < ros:
@@ -958,7 +957,7 @@ def _rezone_nb(m: int, hs: np.ndarray, hp: np.ndarray, ht: np.ndarray, hr: np.nd
         else:
             jos = jenv - 1
             while jos >= 1:  # loop 191
-                if math.exp(cln * hr[jos]) < ros:  # YREC's fix of hpoint.f bug 3
+                if math.exp(cln * hr[jos]) < ros:  # YREC's pull request #78
                     break
                 jos -= 1
             jos = jos + 1

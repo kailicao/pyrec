@@ -64,8 +64,10 @@ class StepFailed(RuntimeError):
 
 Hook = Callable[['Model', str], object]       # hook(model, stage) -> True to pause
 Output = Callable[['Model'], None]            # output(model): write the step's output
-Control = Callable[['Model'], None]           # control(model): may change any setting or family
-Stop = Callable[['Model'], bool]              # stop(model) -> True to end the run
+Control = Callable[['Model'], object]         # control(model): may change any setting or family; a mapping it
+                                              # returns (name: value set) goes into the step's history row
+# stop(model) -> True ends the Model's run (Outcome.END): in a case run, the kind card.
+Stop = Callable[['Model'], bool]
 
 
 class Model:
@@ -98,6 +100,9 @@ class Model:
         Shared between copies.
     paused_at : str or None
         The stage after which a hook paused the step.
+    control_values : dict
+        The values the controls returned at this step's start, written into its history row (so that a run that
+        controls change can be reproduced from its history).
     retries : int
         Retries of the current step (when config run.retry_failed_step).
     retry_fields : tuple of str or None
@@ -139,6 +144,7 @@ class Model:
         self.physics = physics if physics is not None else Physics()
         self.numerics = numerics if numerics is not None else Numerics()
         self.paused_at: str | None = None
+        self.control_values: dict = {}
         self.retries = 0
         self.retry_fields: tuple[str, ...] | None = None
         self.retry_hooks: list[Output] = []
@@ -147,9 +153,24 @@ class Model:
         self._outcome = Outcome.NEXT
         self.outputs: list[Output] = []
         self.storage = storage
+        self._installed: tuple | None = None
         if storage is not None:
             # The Model installs its families (pyrec.support.hook: its chains call these instances' kernels).
             storage.install(self.physics, self.numerics)
+            self._installed = self._family_ids()
+
+    def _reinstall(self) -> None:
+        """The families installed again when one was replaced since the last install, so that the compiled chains
+        are generated anew with it (pyrec.support.hook); nothing when none was."""
+
+        if self._installed is not None and self._family_ids() != self._installed:
+            self.storage.install(self.physics, self.numerics)
+            self._installed = self._family_ids()
+
+    def _family_ids(self) -> tuple:
+        """Which family instances the Model holds now (their ids, by name), to see whether one was replaced."""
+
+        return tuple((name, id(f)) for name, f in {**self.physics.families(), **self.numerics.families()}.items())
 
     @classmethod
     def from_npz(cls, path: str | Path, config: Config, physics: Physics | None = None,
@@ -181,6 +202,8 @@ class Model:
             self.retries = 0
         storage = self.storage
         if storage is not None:
+            if i == 0:
+                self._reinstall()            # a family replaced between steps (by a hook, or by hand)
             storage.bind(self)               # this Model's State in the families' storage
         while i < len(names):
             name = names[i]
@@ -189,6 +212,8 @@ class Model:
             restart = getattr(self, f"_stage_{name}")()
             if storage is not None:
                 storage.store(self.state)
+                if name == 'controls':
+                    self._reinstall()        # a control's `model.physics.opacity = ...`: in force from this step
             if restart:                      # a failed structure, retried from `start`
                 self._retry()                # after the store, which would put the failed step's values back
                 i = names.index('mass_loss')
@@ -219,8 +244,11 @@ class Model:
     def _stage_controls(self) -> None:
         """Stage 1: the controls, in order."""
 
+        self.control_values = {}
         for control in self.controls:
-            control(self)
+            values = control(self)
+            if values:                       # a mapping of the values the control set, for the history row
+                self.control_values.update(values)
 
     def _stage_start(self) -> None:
         """Stage 2: the start of the step: the State copied into `start` (where a failed structure is retried
@@ -240,7 +268,9 @@ class Model:
         the step."""
 
         if self.ages:
-            self.state.timestep = self.physics.mass_loss(self.state, self.state.timestep)
+            loss = self.physics.mass_loss
+            self.state.timestep = loss(self.state, self.state.timestep)
+            self.control_values.update(getattr(loss, 'step_values', {}))     # a retried step's replace the failed try's
 
     def _stage_composition(self) -> None:
         """Stage 4, on a step that ages the star: the start-of-step composition saved (network.save_start), then
@@ -309,7 +339,7 @@ class Model:
             self.state.model_number += 1
         for output in self.outputs:
             output(self)
-        self.history.append(self.state)
+        self.history.append(self.state, **self.control_values)
         # The stops in turn until one is met (YREC's IF ... ELSE IF: a met stop skips the rest).
         self.stopped_by = next((stop for stop in self.stops if stop(self)), None)
         self._outcome = Outcome.END if self.stopped_by is not None else Outcome.NEXT
@@ -330,6 +360,7 @@ class Model:
         new.hooks = list(self.hooks)
         new.outputs = list(self.outputs)
         new.paused_at = self.paused_at
+        new.control_values = dict(self.control_values)
         new.retries = self.retries
         new.retry_hooks = list(self.retry_hooks)
         new.ages = self.ages

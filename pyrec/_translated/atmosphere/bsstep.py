@@ -42,6 +42,18 @@ GROW = 1.2
 NSEQ = np.array([0, 2, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96])
 
 
+@accel.njit(_nrt=False)
+def _largest(err: np.ndarray, nv: int) -> float:
+    """The largest of the NV scaled errors (1 in the atmosphere, 3 in the envelope). With a NaN among them the result is
+    gfortran's for ERRMAX = DMAX1(ERRMAX, ...) at -O3, which compares the second with the first, then with the third,
+    and keeps the later operand when either is a NaN (checked against gfortran 13.2 on every pattern of a small, a
+    large, and a NaN error; the Fortran language leaves the case open)."""
+    if nv == 1:
+        return err[1]
+    e = err[2] if err[2] > err[1] else err[1]
+    return e if e > err[3] else err[3]
+
+
 def bsstep(y: np.ndarray, dydx: np.ndarray, nv: int, x0: float, htry: float, eps: float, yscal: np.ndarray, hdid: float,
            hnext: float, deriv: Callable, b: float, fpl: float, ftl: float, gl: float, latmo: bool, lderiv: bool,
            locond: bool, lsave: bool, rl: float, teffl: float, x: float, z: float, kount: int, ksaha: int,
@@ -87,11 +99,9 @@ def bsstep(y: np.ndarray, dydx: np.ndarray, nv: int, x0: float, htry: float, eps
                                     ksaha)
             xest = (h / NSEQ[i]) * (h / NSEQ[i])   # (H/NSEQ(I))**2, squared as gfortran does
             ratext(i, xest, yseq, y, yerr, nv, intpar_mod.nuse)
-            errmax = 0.0
             for j in range(1, nv + 1):
-                errmax = max(errmax, abs(yerr[j] / yscal[j]))
                 err[j] = abs(yerr[j] / yscal[j])
-            errmax = errmax / eps
+            errmax = _largest(err, nv) / eps
             if errmax < ONE:
                 x0 = x0 + h
                 hdid = h
@@ -214,11 +224,9 @@ def _bsstep_k(resume: int, y: np.ndarray, dydx: np.ndarray, nv: int, x0: float, 
             after = 0
             xest = (h / NSEQ[i]) * (h / NSEQ[i])
             _ratext_nb(i, xest, yseq, y, yerr, nv, nuse, rx, rd, rfx)
-            errmax = 0.0
             for j in range(1, nv + 1):
-                errmax = max(errmax, abs(yerr[j] / yscal[j]))
                 err[j] = abs(yerr[j] / yscal[j])
-            errmax = errmax / eps
+            errmax = _largest(err, nv) / eps
             if errmax < ONE:
                 bf[2] = x0 + h
                 bf[3] = h

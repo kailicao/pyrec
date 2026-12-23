@@ -6,6 +6,8 @@ Functions
 qatm : The routine; with Numba, one call of the chain's kernel (bsstep.Chain.deriv).
 get, put : qatm's module scalars (and its SAVE'd TL) to and from the chain's slots (OUT).
 cons_in : The integrands' settings, the chain's `cons` (bsstep.Chain.open).
+hopf_q : q(tau) from a Hopf table at log10 tau, linear between the nodes.
+gray_relation : The installed atmosphere family's Hopf table, or NO_HOPF.
 
 The kernel is `_qatm_k`, a link of the envelope's chain (qenv.py); `_qatm_plain` is the plain body, which finishes a
 call the kernel stopped at (its stage).
@@ -28,7 +30,7 @@ from pyrec._translated.io import pulse2_mod
 from pyrec._translated.atmosphere import qenvmix_mod  # for cons_in
 from pyrec._translated.eos.eqstat import _eqstat_forced, _eqstat_k
 from pyrec.support.hook import eqstat  # the installed EOS family's plain code
-from pyrec._translated.opacity.getopac import getopac
+from pyrec.support import hook as families  # the installed opacity family
 from pyrec._translated.atmosphere.hra import _hra_nb, hra
 from pyrec._translated.atmosphere.qenv import (STAGE_DONE, STAGE_EOS, STAGE_OPAC, STAGE_START, _getopac_c, _opac_ok,
                                                kernel_ok)
@@ -114,7 +116,10 @@ def _qatm_plain(x0: float, y: np.ndarray, dydx: np.ndarray, b: float, fpl: float
     g = math.exp(constants_mod.cln * gl) * fpl
     atmprt_mod.taul = x0
     tau = math.exp(constants_mod.cln * atmprt_mod.taul)
-    if nmlpar_mod.kttau == 0:
+    hopf = gray_relation()
+    if hopf.shape[0] > 0:
+        tl = teffl - 0.031235 + 0.25 * math.log10(tau + hopf_q(hopf, atmprt_mod.taul))
+    elif nmlpar_mod.kttau == 0:
         tl = ttaul0(tau)
     elif nmlpar_mod.kttau == 1:
         tl = ttaul1(tau)
@@ -143,11 +148,12 @@ def _qatm_plain(x0: float, y: np.ndarray, dydx: np.ndarray, b: float, fpl: float
         # The opacity's kernel stopped (condopacp): the plain code, as getopac itself does.
         accel.USE_NUMBA = False
         try:
-            o, ol, qod, qot = getopac(dl, tl, x, z, 0.0, 0.0, 0.0, 0.0, fxion)
+            o, ol, qod, qot = families.opacity().plain(dl, tl, x, z, families.envelope_composition(x, z), fxion)
         finally:
             accel.USE_NUMBA = accel.HAVE_NUMBA
     else:
-        o, ol, qod, qot = getopac(dl, tl, x, z, 0.0, 0.0, 0.0, 0.0, fxion)
+        # The installed opacity family's plain code (the default's: the translated getopac).
+        o, ol, qod, qot = families.opacity().plain(dl, tl, x, z, families.envelope_composition(x, z), fxion)
     dydx[1] = g * tau / (p * o)
     katm = katm + 1
     atmprt_mod.ap = pl
@@ -247,13 +253,16 @@ def _qatm_k(x0: float, y: np.ndarray, dydx: np.ndarray, fpl: float, gl: float, l
     ea, eist, op, go, tpg, cons, fxion, r, out, ts = ctx
     ci[3] = ci[3] + 1
     forced = ci[3] == ts[0]
-    cln, c4pil, cgl, clsunl, cdelrl, cmixl2, cmixl3, cc13, cc23, stotal, cmixlq, kttau, hras = cons
-    # T from the T-tau relation (Fortran lines 73–83).
+    cln, c4pil, cgl, clsunl, cdelrl, cmixl2, cmixl3, cc13, cc23, stotal, cmixlq, kttau, hras, hopf = cons
+    # T from the T-tau relation (Fortran lines 73–83); a gray relation of the atmosphere family's first, where it has
+    # one (hopf not empty: GrayAtmosphere).
     g = math.exp(cln * gl) * fpl
     taul = x0
     tau = math.exp(cln * taul)
     tl = cf[1]
-    if kttau == 0:
+    if hopf.shape[0] > 0:
+        tl = teffl - 0.031235 + 0.25 * math.log10(tau + hopf_q(hopf, taul))
+    elif kttau == 0:
         tl = teffl - 0.031235 + 0.25 * math.log10(tau + cc23)
     elif kttau == 1:
         tl = teffl - 0.031235 + 0.25 * math.log10(tau + 1.39 - 0.815 * math.exp(-2.54 * tau)
@@ -274,7 +283,7 @@ def _qatm_k(x0: float, y: np.ndarray, dydx: np.ndarray, fpl: float, gl: float, l
         return STAGE_EOS
     p = r[1]
     dl = r[2]
-    o, ol, qod, qot, gstat = _getopac_c(dl, tl, x, z, fxion, op, go, cln)
+    o, ol, qod, qot, gstat = _getopac_c(dl, tl, x, z, ea[3], fxion, op, go, cln)
     if gstat != 0 or (forced and ts[1] == STAGE_OPAC):
         return STAGE_OPAC
     dydx[1] = g * tau / (p * o)
@@ -318,7 +327,35 @@ def _qatm_k(x0: float, y: np.ndarray, dydx: np.ndarray, fpl: float, gl: float, l
 def cons_in() -> tuple:
     """The integrands' settings, the chain's `cons` (the atmosphere family's kernel_args): constants_mod's CLN, C4PIL,
     CGL, CLSUNL, CDELRL, CMIXL2, CMIXL3, CC13, CC23; comp_mod's STOTAL; qenvmix_mod's CMIXLQ; nmlpar_mod's KTTAU;
-    atmos_mod's HRAS."""
+    atmos_mod's HRAS; and pyrec's own: the gray relation's Hopf table (empty: YREC's relation by KTTAU; hopf_q)."""
     c = constants_mod
     return (c.cln, c.c4pil, c.cgl, c.clsunl, c.cdelrl, c.cmixl2, c.cmixl3, c.cc13, c.cc23, float(comp_mod.stotal),
-            float(qenvmix_mod.cmixlq), int(nmlpar_mod.kttau), float(atmos_mod.hras))
+            float(qenvmix_mod.cmixlq), int(nmlpar_mod.kttau), float(atmos_mod.hras), NO_HOPF)
+
+
+# pyrec's own: a gray T-tau relation given by its Hopf function q(tau), T^4 = (3/4) Teff^4 (tau + q(tau)), as a
+# table (the atmosphere family's `hopf`, pyrec.physics.atmosphere.GrayAtmosphere): [log10 tau of the first node, the
+# step in log10 tau, log10 tau at T = Teff (where the atmosphere ends: envint's XLIM), q(0) (envint's start), then q at
+# the nodes]. Empty: YREC's relations, by KTTAU.
+NO_HOPF = np.zeros(0)
+
+
+@accel.njit(_nrt=False)
+def hopf_q(hopf: np.ndarray, taul: float) -> float:
+    """q(tau) from a Hopf table at log10 tau = taul: linear in log10 tau between the nodes, the end nodes' values
+    beyond them (a constant table gives its constant exactly)."""
+    n = hopf.shape[0] - 4
+    u = (taul - hopf[0]) / hopf[1]
+    if u <= 0.0:
+        return hopf[4]
+    if u >= n - 1:
+        return hopf[3 + n]
+    i = int(u)
+    w = u - i
+    return hopf[4 + i] + w * (hopf[5 + i] - hopf[4 + i])
+
+
+def gray_relation() -> np.ndarray:
+    """The installed atmosphere family's Hopf table (its `hopf`), or NO_HOPF."""
+    h = getattr(families.atmosphere(), "hopf", None)
+    return NO_HOPF if h is None else h

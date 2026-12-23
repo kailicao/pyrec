@@ -37,6 +37,7 @@ from pyrec._translated.convection import mix as _mix
 from pyrec._translated.io import nmlpar_mod
 from pyrec._translated.mass_loss import ovrtrn_mod
 from pyrec._translated.network.engeb import EngebData, _engeb_nb
+from pyrec.family import needs_setup
 from pyrec.physics import NetworkBase
 
 # The family's names -> YREC's (engeb.f; mix.f, lirate88.f, liburn.f for the stage methods), for the glossary.
@@ -51,16 +52,18 @@ NAMES = {"log_density": "DL", "log_temperature": "TL",
 
 
 class Network(NetworkBase):
-    """YREC's default network (engeb.f): pp chains and CNO with S-factor scaling and screening, the Be7 and N15
-    branchings, alpha captures, deuterium burning, the derivatives, the per-point rates, the solar neutrino fluxes
-    (with LSNU), and the neutrino losses (above TCUT(5), the plain code's); the composition burned implicitly (KEMCOM)
-    or explicitly (EQBURN), deuterium (DBURN), and Li and Be (LIRATE88, LIBURN).
+    """YREC's default network: the energy generation of the pp chains, the CNO cycle, and helium burning (engeb.f), with
+    screening and the thermal neutrino losses; the composition burned over a step, implicitly (KEMCOM) and, at the
+    step's start, explicitly (EQBURN). With LEXCOM, it also burns deuterium (DBURN), Li, and Be (LIRATE88, LIBURN).
+    The site's page The families, section `network`, has its reactions, settings, and known bugs."""
 
-    Its settings and tables live in the translated modules (nmlpar_mod, cross_mod, constants_mod), which the translated
-    setup fills; kernel_args() reads them into engeb.EngebData with the saved scalars (see the module's docstring).
-    `point` is engeb's kernel, `serves` its path test (always True); `plain` is the translated engeb.
+    # Its settings and tables live in the translated modules (nmlpar_mod, cross_mod, constants_mod), which the
+    # translated setup fills; kernel_args() reads them into engeb.EngebData with the saved scalars (see the module's
+    # docstring). `point` is engeb's kernel, `serves` its path test (always True); `plain` is the translated engeb.
 
-    """
+    # Whether the light elements burn outside a center without hydrogen (light_elements): set by
+    # pyrec.mixing.advance_composition once a family's diffusive mixing has acted, which can carry them there.
+    light_elements_past_core = False
 
     # The translated routines (file.f:routine) and stage kernels (module.kernel) each stage method wraps, for the
     # generated tree.
@@ -96,6 +99,7 @@ class Network(NetworkBase):
     def kernel_args(self, saved: np.ndarray | None = None) -> EngebData:
         """engeb's kernel arguments as EngebData. saved: State.network_saved (shape (18,)), the saved scalars'
         home; default: the translated engeb module (its own array, written back by kernel_args_out)."""
+        needs_setup(type(self).__name__)
         if saved is None:
             return _engeb.data_in()
         d = _engeb.data_in()
@@ -124,7 +128,7 @@ class Network(NetworkBase):
             _engeb.state_out(keep)
 
     def plain(self, log_density, log_temperature, composition, shell, rates):
-        """The translated engeb (its kernel, or the plain code above TCUT(5)) for one point: the 11 results."""
+        """The translated engeb for one point: the 11 results."""
         c = composition
         j = int(shell)
         return _engeb.engeb(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, log_density, log_temperature, c[1, j], c[2, j],
@@ -223,7 +227,12 @@ class Network(NetworkBase):
         """main.f's light-element burning (Fortran lines 1066–1086, after CONVEC): the translated lirate88 (J = 1) and
         liburn, with the surface convection zone's base now (envelope_base_shell) and at the start of the step
         (envelope_base_shell_start). First the overshoot distance at the step's end for the light elements
-        (PSCAL1, Fortran lines 1073-1079), at the convection zone's base that convec just set."""
+        (PSCAL1, Fortran lines 1073-1079), at the convection zone's base that convec just set.
+
+        LIBURN leaves its loop over the radiative interior at the first shell from the center whose Be9 rate is at
+        most 1e-32. The rate goes with X, so YREC burns nothing there once the center has no hydrogen; nor need it,
+        since that interior lost its Li and Be long before. With light_elements_past_core, the loop goes on to the
+        shells with hydrogen."""
         nml = nmlpar_mod
         jenv = state.envelope_base_shell
         if nml.lovste:
@@ -234,6 +243,25 @@ class Network(NetworkBase):
         else:
             state.overshoot_end = liov_mod.pscal1 = 0.0
         _lirate88.lirate88(state.composition, state.log_density, state.log_temperature, state.n_shells, 1)
+        if self.light_elements_past_core:
+            _past_core(state.n_shells)
         _liburn.liburn(timestep, state.composition, state.log_radius, state.shell_mass, state.mass_between_centers,
                        state.log_temperature, state.envelope_base_shell, state.envelope_base_shell_start,
                        state.n_shells)
+        # What LIBURN keeps for the next step, into the State too: after accretion, the fitting point's restoring, in
+        # this same stage, loads the State's scalars into the translated modules.
+        from pyrec._translated.network import prevcz_mod
+        state.cz_base_radius_start, state.envelope_base_shell_end = prevcz_mod.rbase0, prevcz_mod.jenvos
+        state.li6_burning_old, state.li7_burning_old = prevcz_mod.bli6old, prevcz_mod.bli7old
+        state.be9_burning_old, state.light_burning_stored = prevcz_mod.bbe9old, prevcz_mod.lbliold
+
+
+def _past_core(n_shells: int) -> None:
+    """The Be9 rates of the central shells without hydrogen, at the step's start and end, raised just above the value at
+    which LIBURN leaves its loop (they hold no Li or Be to burn, or are hotter than 1e7 K, where LIBURN removes it)."""
+
+    from pyrec._translated.network import newrat_mod, oldrat_mod
+    for rates in (newrat_mod.rbe9, oldrat_mod.rbe90):
+        burning = np.flatnonzero(rates[1:n_shells + 1] > 1.0e-32)
+        if burning.size:
+            rates[1:burning[0] + 1] = 1.1e-32

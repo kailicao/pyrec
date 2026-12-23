@@ -132,6 +132,8 @@ def _e0p(v: float, w: int, d: int) -> str:
     str
         The field, right-justified to w characters ('*' * w if too narrow).
     """
+    if not math.isfinite(v):
+        return iounits_mod.not_finite(v, w)
     # The mantissa rounded once, by Python's correctly rounded E format; the leading 0 dropped where
     # the field is too narrow, the E dropped for an exponent beyond 99, as gfortran does.
     m, ex = f"{v:.{d - 1}E}".split('E')
@@ -810,7 +812,7 @@ def step(s: MainLocals) -> int:
     if rl_.iresca[nk] != 2:
         model = model + 1
     # The last model of the last run, flagged for the pulsation model (WRTMOD) by the same tests that end the run
-    # below: its model count, its end age, and its central D, X, and Y (YREC's fix of wrtmod.f bug 2).
+    # below: its model count, its end age, and its central D, X, and Y (YREC's pull request #77).
     rl_.lplast = nk == nml.numrun and (modeln == nml.nmodls[nk] or (
         rl_.lendag[nk] and ((nml.endage[nk] > 0.0 and (nml.endage[nk] - dage * 1.0e9) <= 1.0)
                             or (nml.end_dcen[nk] > 0.0 and hcomp[12, 1] < nml.end_dcen[nk])

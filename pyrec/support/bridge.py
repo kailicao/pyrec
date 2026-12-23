@@ -184,6 +184,10 @@ class PyrecStorage:
 
     def load(self, state: State) -> None:
         load(state)
+        # The surface point's composition, which the envelope's opacity calls take for the species beyond X and Z.
+        from pyrec.support import hook
+        hook.set_surface(state.composition, state.n_shells)
+        hook.surface_from_state(state)
 
     def store(self, state: State) -> None:
         if state is self.view:

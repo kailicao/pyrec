@@ -6,11 +6,13 @@
 run:
   models_per_kind_card: [12000]
 eos: {scv: true, opal2006: true}
-opacity: {pure_z: true, alexander2006: true, conductive_potekhin: true}
+opacity: {interior_table: '{YREC_INPUT}/opacity/atomic/legacy/opal95/GS98.OP17', pure_z: true, molecular_table: '{YREC_INPUT}/opacity/molecular/alex06/alexmol06gs98.tab',
+  alexander2006: true, conductive_potekhin: true}
 network: {extended_cno: true}
 convection:
   mixing_length: [1.70767823]
   core_overshoot_alpha: 0.2
+  core_overshoot: true
 diffusion: {thoul: true}
 rotation: {enabled: true}
 mass_loss: {solar_wind: true}
@@ -49,7 +51,6 @@ unmapped:
   fscvh: '{YREC_INPUT}/eos/scv/h_tab_i.dat'
   fscvhe: '{YREC_INPUT}/eos/scv/he_tab_i.dat'
   fscvz: '{YREC_INPUT}/eos/scv/z_tab_i.dat'
-  fliv95: '{YREC_INPUT}/opacity/atomic/legacy/opal95/GS98.OP17'
   itrver: 0
   lstore: true
   lfirst: [false]
@@ -64,7 +65,6 @@ unmapped:
   zopal951: 0.017968
   fcondopacp: '{YREC_INPUT}/opacity/conductive/potekhin/condall06.d'
   fopale06: '{YREC_INPUT}/eos/opal2006/EOSOPAL06Z0.018776'
-  falex06: '{YREC_INPUT}/opacity/molecular/alex06/alexmol06gs98.tab'
   end_ycen: [0.5]
   atmmin: 0.05
   atmbeg: 0.05

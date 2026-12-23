@@ -4,7 +4,8 @@ families. Not a Fortran file.
 The chains name each family's kernel as a module global, bound in the chain modules to the translated code's own
 kernel:
 
-- `opacity_point(dl, tl, x, z, fxion, data)` (getopac._getopac_point): coefft's loop; qenv's and qatm's kernels.
+- `opacity_point(dl, tl, x, z, comp, fxion, data)` (getopac._getopac_point): coefft's loop; qenv's and qatm's
+  kernels. comp is the point's composition (HCOMP's layout); the envelope's is envelope_composition()'s.
 - `eos_point(tl, pl, dl, x, z, comp, fxion, qdt, qdp, qcp, dela, lderiv, latmo, ksaha, xxdh, yydh, zzdh, idtscv, idp,
   k3, l2, saha_guess, data)` (eqstat2._eos_point): coefft's loop directly, the envelope's chain through
   eqstat._eqstat_k. eqsaha's starting guess (saha_guess) is State's; the run's array is the one the translated plain
@@ -37,6 +38,10 @@ Functions
 install : Install families by name, dropping the chains resolved so far.
 installed : The families installed so far.
 opacity, eos, convection, atmosphere, network : The installed family (the default installed at the first call).
+opacity_everywhere : Whether the chains send every point to the opacity family's kernel (not YREC's test).
+surface_from : The run's main.MainLocals, whose surface point is the surface composition from now on.
+surface_from_state : The State whose surface point is the surface composition from now on.
+set_surface, envelope_composition : The model's surface composition, and the envelope's composition from it.
 stage : The installed stage family.
 chains_serve : Whether the chains' kernels serve the run's settings (the families' `serves`).
 convection_args : The convection family's data for a chain, with the caller's log Teff.
@@ -60,6 +65,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
+from pyrec.family import PointFailure  # noqa: F401  (coefft and the families read it here)
 from pyrec._translated.eos import eqsaha as _eqsaha
 from pyrec._translated.eos import eqstat as _eqstat
 from pyrec._translated.eos import eqstat2 as _eqstat2
@@ -114,6 +120,10 @@ class PyrecOpacity:
 
     def kernel_args_out(self, data: tuple) -> None:
         _getopac.data_out(data)
+
+    def plain(self, log_density, log_temperature, x, z, composition, ionization):
+        """The translated getopac (composition not read)."""
+        return _getopac.getopac(log_density, log_temperature, x, z, 0.0, 0.0, 0.0, 0.0, ionization)
 
 
 class PyrecEOS:
@@ -221,6 +231,79 @@ def opacity():
     return _family("opacity")
 
 
+def opacity_everywhere() -> bool:
+    """Whether the chains send every point to the installed opacity family's kernel: True for a family that does not
+    keep the default's `serves` (YREC's test of the points getopac's kernel serves, getopac.fast_path, which the chains
+    hold compiled); such a family's kernel returns a nonzero status where it does not serve a point, and the point
+    goes to its `plain`."""
+    fam = opacity()
+    if isinstance(fam, PyrecOpacity):
+        return False
+    from pyrec.physics.opacity import Opacity
+    return getattr(type(fam), "serves", None) is not Opacity.serves
+
+
+# The model's composition at its surface point (HCOMP(:, M); index 0 unused), which the envelope and the atmosphere,
+# which know X and Z only, take for the other species. In YREC's run it is read where it stands at the call: from the
+# Model's State once a stage has loaded it (surface_from_state; the rezoner changes the State's shell count, and
+# main.f's M follows only at the kind card's end), and from main.f's own HCOMP and M before and after a kind card's
+# models (surface_from, set by the driver), so that the calls a card's start makes before any stage (the rescaling's)
+# take the starting model's surface. Without a run, it is the copy set_surface made last, zero until then.
+_surface = np.zeros(16)
+_source = None             # main.MainLocals or a State; None: _surface
+_start = None              # (the starting model's M, main.f's M as starin read it): until main.f has the new M
+
+
+def surface_from(ps) -> None:
+    """The run's main.MainLocals, whose HCOMP(:, M) is the surface composition from now on (None: set_surface's)."""
+    global _source, _start
+    _source, _start = ps, None
+
+
+def surface_from_state(state) -> None:
+    """In a run (surface_from), the State whose surface point is the surface composition from now on."""
+    if _source is not None:
+        surface_from(state)
+
+
+def set_surface(composition: np.ndarray, m: int) -> None:
+    """The model's surface composition: column m (the surface point) of `composition` (HCOMP's layout)."""
+    global _start
+    _surface[:] = composition[:, m]
+    if _source is not None:
+        _start = m, _shells(_source)
+
+
+def _shells(source) -> int:
+    """The number of shells a source holds: a State's n_shells, or main.f's M."""
+    return source.n_shells if hasattr(source, 'n_shells') else source.m
+
+
+def _surface_now() -> np.ndarray:
+    """The surface composition at this call: the source's, at its surface point, else set_surface's."""
+    src = _source
+    if src is None:
+        return _surface
+    m = _shells(src)
+    if _start is not None and _start[1] == m:           # a starting model read, and main.f's M not yet its own
+        m = _start[0]
+    if m <= 0:
+        return _surface
+    return (src.composition if hasattr(src, 'n_shells') else src.hcomp)[:, m]
+
+
+def envelope_composition(x: float, z: float, out: np.ndarray | None = None) -> np.ndarray:
+    """The envelope's composition for the opacity: the surface point's species, with X, 1 - X - Z, and Z the
+    envelope's own (as eqstat's chain sets them); into `out` when given."""
+    comp = _surface_now().copy() if out is None else out
+    if out is not None:
+        comp[:] = _surface_now()
+    comp[1] = x
+    comp[2] = 1.0 - x - z
+    comp[3] = z
+    return comp
+
+
 def eos():
     """The installed EOS family."""
     return _family("eos")
@@ -295,8 +378,9 @@ def saha_guess():
 def eos_chain_args() -> tuple:
     """The envelope chain's EOS context (bsstep.Chain.open, eqstat._eqstat_k): eqstat.eos_args() (the chain's own
     reads: the Debye-Hueckel X, Y, Z, esac06's flags), the EOS family's data, the starting guess, and the work array
-    for the point's composition (HCOMP's layout, shape (16,); the envelope knows X and Z only)."""
-    return (_eqstat.eos_args(), eos().kernel_args(), saha_guess(), np.zeros(16))
+    for the point's composition (HCOMP's layout, shape (16,); the envelope knows X and Z only, which eqstat's chain
+    sets at each call: the other species are the model's surface point's, _surface_now)."""
+    return (_eqstat.eos_args(), eos().kernel_args(), saha_guess(), _surface_now().copy())
 
 
 def eqstat(*args):

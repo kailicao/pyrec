@@ -10,11 +10,13 @@ run:
   envelope_x: [0.0, 0.0, 0.703]
   envelope_z: [0.0, 0.0, 0.019]
 eos: {scv: true, opal2006: true}
-opacity: {pure_z: true, alexander2006: true, conductive_potekhin: true}
+opacity: {interior_table: '{YREC_INPUT}/opacity/atomic/legacy/opal95/GN93hz', pure_z: true, molecular_table: '{YREC_INPUT}/opacity/molecular/alex06/alexmol06gs98.tab',
+  alexander2006: true, conductive_potekhin: true}
 network: {extended_cno: true}
 convection:
   mixing_length: [1.68, 1.68, 1.68]
   core_overshoot_alpha: 0.2
+  core_overshoot: true
 diffusion: {helium: true, metals: true, thoul: true}
 solver:
   correction_start: 0.6
@@ -50,7 +52,6 @@ unmapped:
   fscvh: '{YREC_INPUT}/eos/scv/h_tab_i.dat'
   fscvhe: '{YREC_INPUT}/eos/scv/he_tab_i.dat'
   fscvz: '{YREC_INPUT}/eos/scv/z_tab_i.dat'
-  fliv95: '{YREC_INPUT}/opacity/atomic/legacy/opal95/GN93hz'
   itrver: 0
   lstore: true
   lfirst: [true, false, false]
@@ -69,7 +70,6 @@ unmapped:
   zopal951: 0.019
   fcondopacp: '{YREC_INPUT}/opacity/conductive/potekhin/condall06.d'
   fopale06: '{YREC_INPUT}/eos/opal2006/EOSOPAL06Z0.019000000'
-  falex06: '{YREC_INPUT}/opacity/molecular/alex06/alexmol06gs98.tab'
   end_ycen: [0.0, 0.0, 0.0004]
   atmmin: 0.05
   atmbeg: 0.05
@@ -96,7 +96,6 @@ unmapped:
   ldifli: true
   lsnu: true
   ldh: true
-  lovmax: false
   lnew0: true
   linstb: true
   ltrist: true

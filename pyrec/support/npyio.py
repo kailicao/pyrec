@@ -42,6 +42,8 @@ recording : Whether output is being recorded.
 record_call : Record a call of an output routine (its arguments and the module values it reads).
 tables_dir : The binary tables' folder.
 file_hash : A file's SHA-256, through the (path, size, mtime) index.
+manifest, manifest_entry : A set of tables' manifest, and a text file's name in it.
+fetch : Fetch a set's file from its address, its checksum checked.
 cached_table : Fill a reader's targets from a binary copy, or parse the text and write the copy.
 load_events : Read a recorded run's NPZ.
 replay : Write the text files and the screen of a recorded run.
@@ -59,6 +61,9 @@ REPLAY_ROUTINES : The routines recorded as calls, and the functions the converte
 ROUTINE_IDS : Their order (a call event's unit).
 LOG_VERSION : The version of the NPZ's layout.
 INDEX_NAME : The index of the tables' hashes, in the tables' folder.
+MANIFEST_NAME : A set of tables' manifest, in the tables' folder (scripts/tables_set.py): each text file's path under
+    YREC's input/, its SHA-256 and size, and the copies, with theirs, so that a run finds a copy without the text.
+URL_ENV : The environment variable of the address a missing copy is fetched from (a set's files under it).
 SCREEN_UNIT, STAR_UNIT : The unit of the screen's events, and Fortran's unit '*' as stored.
 
 """
@@ -87,6 +92,8 @@ COPY_VERSION = 2     # 2: a copy holds its parse's messages whatever the output'
 DEFAULT_TABLES = Path("~/.cache/pyrec/tables")
 DEFAULT_OUTPUT = "pyrec_output.npz"
 INDEX_NAME = "index.json"
+MANIFEST_NAME = "manifest.json"
+URL_ENV = "PYREC_TABLES_URL"
 LOG_VERSION = 1
 SCREEN_UNIT = 6      # the unit of the screen events
 STAR_UNIT = -1       # Fortran's unit '*', as stored
@@ -444,6 +451,72 @@ def file_hash(path: str, index: dict | None = None) -> tuple[str, bool]:
     return sha, True
 
 
+_manifests: dict = {}
+
+
+def manifest(folder: Path) -> dict:
+    """The tables folder's manifest (MANIFEST_NAME), read once; empty if there is none."""
+    key = str(folder)
+    if key not in _manifests:
+        try:
+            _manifests[key] = json.loads((folder / MANIFEST_NAME).read_text())
+        except (OSError, ValueError):
+            _manifests[key] = {}
+    return _manifests[key]
+
+
+def manifest_entry(path: str, folder: Path) -> str | None:
+    """The manifest's name for a text file (its path under YREC's input/): the longest that ends the path."""
+    p = "/" + Path(path).as_posix().lstrip("/")
+    names = [rel for rel in manifest(folder).get("files", {}) if p.endswith("/" + rel)]
+    return max(names, key=len) if names else None
+
+
+def _text_hash(path: str, index: dict, folder: Path) -> tuple[str, bool]:
+    """A text file's SHA-256: the file's own, else (no file: a run without YREC's tables) the manifest's."""
+    if os.path.exists(path):
+        return file_hash(path, index)
+    rel = manifest_entry(path, folder)
+    if rel is None:
+        raise FileNotFoundError(f"{path}: no such table, and none of that name in the tables' manifest "
+                                f"({folder / MANIFEST_NAME})")
+    return manifest(folder)["files"][rel]["sha256"], False
+
+
+def fetch(name: str, folder: Path, url: str | None = None) -> Path:
+    """Fetch a set's file (a copy, or a text file under text/) into the tables folder from `url` (default URL_ENV),
+    its SHA-256 checked against the manifest's; the file's path.
+
+    Raises
+    ------
+    FileNotFoundError
+        Without an address, or when the manifest does not list the file.
+    ValueError
+        When the fetched file's SHA-256 is not the manifest's (the file is not kept).
+
+    """
+    import urllib.request
+    url = url or os.environ.get(URL_ENV)
+    entry = manifest(folder).get("copies", {}).get(name) or manifest(folder).get("text", {}).get(name)
+    if not url or entry is None:
+        raise FileNotFoundError(f"{name}: not in {folder}, and no address to fetch it from ({URL_ENV}) or no entry "
+                                f"for it in the manifest")
+    target = folder / name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    request = urllib.request.Request(url.rstrip("/") + "/" + name, headers={"User-Agent": "pyrec"})
+    tmp = target.with_name(f".{target.name}.{os.getpid()}.part")
+    with urllib.request.urlopen(request, timeout=120) as r, open(tmp, "wb") as f:
+        digest = hashlib.sha256()
+        for block in iter(lambda: r.read(1 << 20), b""):
+            digest.update(block)
+            f.write(block)
+    if digest.hexdigest() != entry["sha256"]:
+        tmp.unlink()
+        raise ValueError(f"{name}: fetched from {url}, but its SHA-256 is not the manifest's")
+    os.replace(tmp, target)
+    return target
+
+
 def _write_atomic(path: Path, write: Callable[[Path], None]) -> None:
     """Write a file through a temporary name in its folder, then rename it (safe when runs share the folder)."""
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp{path.suffix}")
@@ -492,8 +565,9 @@ def cached_table(reader: str, version: int, paths: list, targets: dict, parse: C
     index = _read_index(folder)
     key = hashlib.sha256(f"{reader}:{version}:{COPY_VERSION}".encode())
     changed = False
+    missing = [p for p in paths if not os.path.exists(p)]
     for path in paths:
-        sha, computed = file_hash(path, index)
+        sha, computed = _text_hash(path, index, folder)
         changed |= computed
         key.update(sha.encode())
     for arr in inputs:
@@ -511,6 +585,10 @@ def cached_table(reader: str, version: int, paths: list, targets: dict, parse: C
         checked.append((reader, copy, _compare_targets(copy, targets)))
         return False
 
+    # Without the text (a run on a set of tables alone), the copy is the only source: fetched when missing.
+    if missing and not copy.exists():
+        fetch(copy.name, folder)
+
     # A binary copy: the targets filled from it, its messages recorded again.
     if copy.exists():
         with np.load(copy) as data:
@@ -526,6 +604,9 @@ def cached_table(reader: str, version: int, paths: list, targets: dict, parse: C
                         else:
                             _do_event(kind, unit, text)
                 return True
+
+    if missing:
+        raise FileNotFoundError(f"{copy.name} does not fit {reader}'s targets, and its text is missing: {missing}")
 
     # No copy (or one that does not fit): parse the text, then write the copy. The parse's messages are kept in
     # the copy: recorded with the output, or, when the output is written as text, heard by a recorder that lets

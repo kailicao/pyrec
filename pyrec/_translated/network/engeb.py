@@ -544,7 +544,7 @@ def engeb(epp1: float, epp2: float, epp3: float, ecn: float, e3al: float, pep: f
             dr1 = c.cc13 * (-2.0 * t9m23 - 0.0129 * t9m13 + 0.184 * t9p13)
             da1 = a1 * (c.cc13 * 32.329 * t9m13 - 2.0 * (tq * tq))
             # Each bracket's derivative divided by the bracket, not by the rate, with the factors T9M32 (reaction 8)
-            # and T9M23 (reaction 10) that the rates' terms carry (YREC's fix of engeb.f bug 3).
+            # and T9M23 (reaction 10) that the rates' terms carry (YREC's pull request #76).
             dratt[8] = dsct[8] + (
                 dr1 * a1 + r1 * da1 + t9m32 * (
                     a2 * (9.373 * t9m1 - 1.5) + a3 * (11.873 * t9m1 - 1.5)
@@ -747,13 +747,13 @@ def engeb(epp1: float, epp2: float, epp3: float, ecn: float, e3al: float, pep: f
         # lines 1256–1281).
         snu, dsnudt, dsnudd = neutrino(t, d, x, y, zc, zo, 0.0, 0.0, 0.0)
         enu = -snu
-        # The derivatives kept absolute, d ENU/d ln T and d ENU/d ln rho, as PEP and PET are (YREC's fix of engeb.f
-        # bug 2: they were divided by ENU and added to absolute ones).
+        # The derivatives kept absolute, d ENU/d ln T and d ENU/d ln rho, as PEP and PET are (YREC's pull request #76:
+        # they were divided by ENU and added to absolute ones).
         dsnudt = -dsnudt * t
         dsnudd = -dsnudd * d
         sum1 = sum1 + enu
         pep = pep + dsnudd
-        pet = pet + dsnudt  # YREC's fix of engeb.f bug 1: added to PEP, not to PET
+        pet = pet + dsnudt  # YREC's pull request #76: added to PEP, not to PET
     else:
         # The old fits: pair, photo- and plasma neutrinos (Fortran lines
         # 1287–1317).
@@ -1091,7 +1091,7 @@ def _engeb_nb(sum1: float, dl: float, tl: float, x: float, y: float, xhe3: float
             dratro[8] = 1.0 + dscr[8]
             dr1 = cc13 * (-2.0 * t9m23 - 0.0129 * t9m13 + 0.184 * t9p13)
             da1 = a1 * (cc13 * 32.329 * t9m13 - 2.0 * (tq * tq))
-            # YREC's fix of engeb.f bug 3, as above.
+            # YREC's pull request #76, as above.
             dratt[8] = dsct[8] + (
                 dr1 * a1 + r1 * da1 + t9m32 * (
                     a2 * (9.373 * t9m1 - 1.5) + a3 * (11.873 * t9m1 - 1.5)
@@ -1265,11 +1265,11 @@ def _engeb_nb(sum1: float, dl: float, tl: float, x: float, y: float, xhe3: float
         if lnulos1:
             snu, dsnudt, dsnudd = _neutrino_nb(t, d, x, y, zc, zo)
             enu = -snu
-            dsnudt = -dsnudt * t  # YREC's fix of engeb.f bug 2, as above
+            dsnudt = -dsnudt * t  # YREC's pull request #76, as above
             dsnudd = -dsnudd * d
             sum1 = sum1 + enu
             pep = pep + dsnudd
-            pet = pet + dsnudt  # YREC's fix of engeb.f bug 1, as above
+            pet = pet + dsnudt  # YREC's pull request #76, as above
         else:
             el = t9 / 5.9302
             eli = 1.0 / el

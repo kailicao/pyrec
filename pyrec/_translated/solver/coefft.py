@@ -67,7 +67,6 @@ from pyrec._translated.eos.eqscve import eqscve
 from pyrec.support.hook import eqstat  # the installed EOS family's plain code
 from pyrec._translated.eos.eqstat2 import _eos_point as eos_point  # the chains' EOS (hook.py)
 from pyrec.support import hook as families
-from pyrec._translated.opacity.getopac import getopac
 # the chains' opacity (hook.py)
 from pyrec._translated.opacity.getopac import _getopac_point as opacity_point
 from pyrec._translated.network.engeb import _engeb_point as network_point  # the chains' energy generation
@@ -93,8 +92,11 @@ hr1, hr2, hr3, hr4, hr5, hr6, hr7, hr8, hr9, hr10, hr11, hr12, hr13, \
 
 # The loop's values carried from one point to the next (the previous
 # point's equations QP0 ... QLT0, then QDT and QDP, which EQSTAT reads as
-# starting values), in one array that the plain code and the kernel share.
-NCS = 17
+# starting values, then D, QCP, DELA, and the second derivatives QDTT ... QCPP,
+# which EQRELV leaves as COEFFT passes them when it does not converge), in one
+# array that the plain code and the kernel share.
+NCS = 26
+_cs = np.zeros(NCS)  # SAVE'd in the Fortran (coefft.f line 146), so kept from call to call; zero before the first
 YEAR_S = 3.1558e7  # s: the one-year floor of the time step (Fortran line 168).
 YEAR_S_INV = 3.1688e-8  # 1/s: the year's inverse, as written (Fortran line 169).
 
@@ -161,7 +163,7 @@ def coefft(delts: float, m: int, hd: np.ndarray, hha: np.ndarray, hhb: np.ndarra
         The EOS's KSAHA.
     ieosnan : int
         The first shell where the equation of state gave a NaN density or adiabatic gradient, where the loop ended;
-        0 if none.
+        0 if none; minus the shell where a network or opacity family of the user's could not evaluate the point.
 
     With Numba (accel.USE_NUMBA), the loop over the points runs in one
     kernel (_coefft_nb) where the case allows it (kernel_ok); a point the
@@ -172,9 +174,10 @@ def coefft(delts: float, m: int, hd: np.ndarray, hha: np.ndarray, hhb: np.ndarra
 
     nml = nmlpar_mod
     fxion = np.zeros(4)
-    # The previous point's equations, for REDUCE (set at point 1 first),
-    # and QDT, QDP, locals (since 7be4133) that EQSTAT sets at each point.
-    cs = np.zeros(NCS)
+    # The previous point's equations, for REDUCE (set at point 1 first), and
+    # EQSTAT's results that a failed EQRELV leaves as they were: at point 1,
+    # the last point's of the call before (COEFFT's locals are SAVE'd).
+    cs = _cs
 
     # Zero the solar neutrino fluxes (Fortran lines 148–155).
     if nml.lsnu:
@@ -205,25 +208,26 @@ def coefft(delts: float, m: int, hd: np.ndarray, hha: np.ndarray, hhb: np.ndarra
             stage, im, ksaha = _kernel(im, m, ksaha, args)
             if stage == 0:
                 break
-            ksaha, nan = _point(im, ksaha, args, stage)
-            if nan:
-                return latmo, lderiv, lmix, locond, ksaha, im
+            ksaha, failed = _point(im, ksaha, args, stage)
+            if failed:
+                return latmo, lderiv, lmix, locond, ksaha, failed * im
             im += 1
     else:
         for im in range(1, m + 1):  # label 30
-            ksaha, nan = _point(im, ksaha, args)
-            if nan:
-                return latmo, lderiv, lmix, locond, ksaha, im
+            ksaha, failed = _point(im, ksaha, args)
+            if failed:
+                return latmo, lderiv, lmix, locond, ksaha, failed * im
     return latmo, lderiv, lmix, locond, ksaha, 0
 
 
-def _point(im: int, ksaha: int, args: tuple, stage: int = 1) -> tuple[int, bool]:
+def _point(im: int, ksaha: int, args: tuple, stage: int = 1) -> tuple[int, int]:
     """One point of COEFFT's loop (Fortran lines 176–514), the plain code;
     from `stage` on when the kernel did the first part (2: the EOS, with a
     message or a status to handle here; 3: the EOS, normally, and the
     opacity's kernel stopped; 4: the EOS and the opacity, and TPGRAD's
-    kernel sent it to the plain code), the kernel's results in _buf.
-    Returns KSAHA, and whether the equation of state gave a NaN (the point then ends after it).
+    kernel, or the network family's, sent it to the plain code), the kernel's results in _buf.
+    Returns KSAHA, and 0, or where the point ended early: 1 after an equation of state that gave a NaN, -1 at a point
+    that a network family (families.PointFailure) or an opacity family (NaN) of the user's could not evaluate.
 
     """
 
@@ -233,7 +237,8 @@ def _point(im: int, ksaha: int, args: tuple, stage: int = 1) -> tuple[int, bool]
     c = constants_mod
     nml = nmlpar_mod
     s = scrtch_mod
-    (qp0, qpr0, qpp0, qt0, qtr0, qtl0, qtp0, qtt0, qr0, qrr0, qrp0, qrt0, ql0, qlp0, qlt0, qdt, qdp) = cs.tolist()
+    (qp0, qpr0, qpp0, qt0, qtr0, qtl0, qtp0, qtt0, qr0, qrr0, qrp0, qrt0, ql0, qlp0, qlt0, qdt, qdp, d, qcp, dela, qdtt,
+     qdtp, qat, qap, qcpt, qcpp) = cs.tolist()
 
     # Local variables for the physics routines (Fortran lines 176–205).
     thl = 0.0
@@ -260,15 +265,25 @@ def _point(im: int, ksaha: int, args: tuple, stage: int = 1) -> tuple[int, bool]
             debhu_mod.zdh[3] = hcomp[9, im] + hcomp[10, im] + hcomp[11, im]
 
         # The equation of state, the opacity and the gradient (Fortran lines
-        # 216–235).
+        # 216–235). D, QCP, DELA, and the second derivatives go in as the
+        # previous point left them, COEFFT's variables in the Fortran: EQRELV
+        # returns them unchanged when it does not converge (and eqstat's
+        # numerical derivatives start from D).
         (t, p, dl, d, beta, betai, beta14, rmu, amu, emu, eta, qdt, qdp,
          qcp, dela, qdtt, qdtp, qat, qap, qcpt, qcpp, ksaha) = eqstat(
-            tl, 0.0, pl, 0.0, dl, 0.0, x, z, 0.0, 0.0, 0.0, fxion, 0.0, 0.0,
-            0.0, 0.0, qdt, qdp, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+            tl, 0.0, pl, 0.0, dl, d, x, z, 0.0, 0.0, 0.0, fxion, 0.0, 0.0,
+            0.0, 0.0, qdt, qdp, qcp, dela, qdtt, qdtp, qat, qap, qcpt, qcpp,
             lderiv, latmo, ksaha)
     else:
         if stage == 2:
             _eos_tail(tl, pl, x, z, fxion)
+            fl = int(_buf[24])
+            if fl & 32:
+                # EQRELV failed in the fully ionized branch: COEFFT's second derivatives stay, and D unless OPAL
+                # 2006 then set it (the kernel's flags 32 and 64; QCP and DELA went in, as the kernel's comment says).
+                if not fl & 64:
+                    _buf[3] = d
+                _buf[15:21] = (qdtt, qdtp, qat, qap, qcpt, qcpp)
         (t, p, dl, d, beta, betai, beta14, rmu, amu, emu, eta, qdt, qdp, qcp, dela, qdtt, qdtp, qat, qap, qcpt,
          qcpp) = _buf[:21].tolist()
         ksaha = int(_buf[21])
@@ -277,19 +292,23 @@ def _point(im: int, ksaha: int, args: tuple, stage: int = 1) -> tuple[int, bool]
     # iteration as failed and MAIN retries the step (the step retry; the NaN used to reach TPGRAD, which stops the
     # run).
     if not (dl == dl and dela == dela):
-        return ksaha, True
+        cs[15:] = (qdt, qdp, d, qcp, dela, qdtt, qdtp, qat, qap, qcpt, qcpp)    # SAVE'd: the next call's point 1
+        return ksaha, 1
     if stage <= 3:
         if stage == 3:
             # The opacity's kernel stopped (condopacp): the plain code, as getopac itself does.
             accel.USE_NUMBA = False
             try:
-                o, ol, qod, qot = getopac(dl, tl, x, z, 0.0, 0.0, 0.0, 0.0, fxion)
+                o, ol, qod, qot = families.opacity().plain(dl, tl, x, z, np.ascontiguousarray(hcomp[:, im]), fxion)
             finally:
                 accel.USE_NUMBA = accel.HAVE_NUMBA
         else:
-            o, ol, qod, qot = getopac(dl, tl, x, z, 0.0, 0.0, 0.0, 0.0, fxion)
+            # The installed opacity family's plain code (the default's: the translated getopac).
+            o, ol, qod, qot = families.opacity().plain(dl, tl, x, z, np.ascontiguousarray(hcomp[:, im]), fxion)
     else:
         o, ol, qod, qot = _buf[28:32].tolist()
+    if o != o and families.opacity_everywhere():      # never YREC's opacity: a family of the user's failed here
+        return ksaha, -1
     dpmix_mod.iovim = im
     (dele, delr, qact, qacp, qacr, vel, lconv) = families.convection().plain(  # the convection family's
         tl, t, pl, p, d, rl, sl, b, o, qdt, qdp, qot, qod, qcp, 0.0,
@@ -337,9 +356,12 @@ def _point(im: int, ksaha: int, args: tuple, stage: int = 1) -> tuple[int, bool]
 
     # Nuclear energy above TCUT(1) (Fortran lines 292–331).
     if tl > nml.tcut[1]:
-        (egg11, egg22, egg33, egg44, egg55, qed, qet, sum1, be7mfloc,
-         ealpca, enu) = families.network().plain(    # the installed network family's plain code
-            dl, tl, hcomp, iu, (hr1, hr2, hr3, hr4, hr5, hr6, hr7, hr8, hr9, hr10, hr11, hr12, hr13, hf1, hf2))
+        try:
+            (egg11, egg22, egg33, egg44, egg55, qed, qet, sum1, be7mfloc,
+             ealpca, enu) = families.network().plain(    # the installed network family's plain code
+                dl, tl, hcomp, iu, (hr1, hr2, hr3, hr4, hr5, hr6, hr7, hr8, hr9, hr10, hr11, hr12, hr13, hf1, hf2))
+        except families.PointFailure:                    # never YREC's network: the step is retried, as for a NaN above
+            return ksaha, -1
         e = sum1
         eg[1] = egg11
         eg[2] = egg22
@@ -420,7 +442,8 @@ def _point(im: int, ksaha: int, args: tuple, stage: int = 1) -> tuple[int, bool]
         hhb[4, 1] = c.clni * ql - b
 
     # This point's equations, for the next (Fortran lines 399–413).
-    cs[:] = (qp, qpr, qpp, qt, qtr, qtl, qtp, qtt, qr, qrr, qrp, qrt, ql, qlp, qlt, qdt, qdp)
+    cs[:] = (qp, qpr, qpp, qt, qtr, qtl, qtp, qtt, qr, qrr, qrp, qrt, ql, qlp, qlt, qdt, qdp, d, qcp, dela, qdtt, qdtp,
+             qat, qap, qcpt, qcpp)
 
     # Per-point physics for output and other routines (Fortran lines
     # 414–464).
@@ -485,7 +508,7 @@ def _point(im: int, ksaha: int, args: tuple, stage: int = 1) -> tuple[int, bool]
         p1.prmu[im] = rmu
         p1.pemu[im] = emu
         p1.pqdt[im] = qdt
-    return ksaha, False
+    return ksaha, 0
 
 
 # --- The Numba kernel: the loop over the points ----------------------------------------------------------------------
@@ -497,7 +520,8 @@ def _point(im: int, ksaha: int, args: tuple, stage: int = 1) -> tuple[int, bool]
 # it does not cover it stops and returns the point and a stage, with what it has done of that point in _buf: 1 before
 # the point (getopac's or the network's kernel would not serve it: getopac's fast_path); 2 after the EOS, when
 # eqstat2's kernel has a message to write or a status to handle; 3 after the EOS, when getopac's kernel stopped; 4
-# after the EOS and the opacity, when tpgrad's kernel sent the call to the plain code. _point then does the rest of
+# after the EOS and the opacity, when tpgrad's kernel sent the call to the plain code, or the network family's kernel
+# reported that it does not serve the point (YREC's always does). _point then does the rest of
 # the point in plain Python, and the kernel resumes at the next point. On every return the module scalars the kernel
 # kept are written back (_kernel), so that the plain code sees them.
 
@@ -543,7 +567,7 @@ def _kernel(start: int, m: int, ksaha: int, args: tuple) -> tuple[int, int, int]
     tgr = llot95a_mod.tgr
     opac = (nml.tmolmin, nml.tmolmax, nml.lalex06, a.ze, a.xe, cmp.zenv, nml.optol, newopac_mod.l2z, nml.lopal95,
             tgr[1], tgr[getopal95_mod.NUMT], acdpth_mod.ladon and acdpth_mod.lacout, llot95_mod.ztab,
-            nml.lcondopacp, nml.lcondopacp and cm.krun != 12345, nml.lpurez)
+            nml.lcondopacp, nml.lcondopacp and cm.krun != 12345, nml.lpurez, families.opacity_everywhere())
     netf = families.network()                     # the installed network family's data
     eng = netf.kernel_args()
     stage, im, ksaha, kssahax = families.chains()._coefft_nb(     # the installed families' chain
@@ -682,7 +706,7 @@ def _coefft_nb(start: int, m: int, ksaha: int, delts: float, hd: np.ndarray, hha
     # tpg is the convection family's data (hook.py), read by convection_point.
     tcut, lsnu, lmdot, dlogt, dlogp = nuc
     (tmolmin, tmolmax, lalex06, ze, xe, zenvo, optol, l2z, lopal95, tgr1, tgrn, ladonacout, ztab, lcondopacp,
-     nocond, lpurez) = opac
+     nocond, lpurez, op_everywhere) = opac
     (svel, sesum, seg, sbeta, seta, locons, so, sdel, sfxion, scp, gam1, pqdp, pqdt, fluxtot, flux) = outs
     (hr1, hr2, hr3, hr4, hr5, hr6, hr7, hr8, hr9, hr10, hr11, hr12, hr13, hf1, hf2) = hrs
     lpulse, pqed, pqet, pqod, pqot, pqcp, prmu, pemu, lrot, hkerot, hkeroto, derot, sqot, fracnuc, sqet = pul
@@ -722,6 +746,15 @@ def _coefft_nb(start: int, m: int, ksaha: int, delts: float, hd: np.ndarray, hha
     qlt0 = cs[14]
     qdt = cs[15]
     qdp = cs[16]
+    d = cs[17]
+    qcp = cs[18]
+    dela = cs[19]
+    qdtt = cs[20]
+    qdtp = cs[21]
+    qat = cs[22]
+    qap = cs[23]
+    qcpt = cs[24]
+    qcpp = cs[25]
     stage = 0
     im = start
     while im <= m:  # label 30
@@ -757,6 +790,8 @@ def _coefft_nb(start: int, m: int, ksaha: int, delts: float, hd: np.ndarray, hha
                 ok = False
         if nocond:
             ok = False
+        if op_everywhere:                   # an opacity family that is not YREC's: its kernel takes every point
+            ok = True
         if tl > tcut[1] and not network_serves(tl, eng):     # the network family's fast-path test
             ok = False
         if not ok or (im == stop_at and stop_stage == 1):
@@ -778,29 +813,36 @@ def _coefft_nb(start: int, m: int, ksaha: int, delts: float, hd: np.ndarray, hha
         # Through `eos_point` (eqstat2._eos_point, or the installed family's kernel in the generated chain).
         for k in range(comp.shape[0]):
             comp[k] = hcomp[k, im]
-        # QCP and DELA in as zero: with LATMO false EQSAHA sets them before anything reads them.
-        r = eos_point(tl, pl, dl, x, z, comp, fxion, qdt, qdp, 0.0, 0.0, True, False, ksaha, xxdh, yydh, zzdh, idtscv,
+        # QCP and DELA in as the previous point left them (COEFFT's variables in the Fortran): EQSAHA and a converged
+        # EQRELV set them before anything reads them; a failed EQRELV returns them, and OPAL 2006's ramp starts from
+        # them. D and the second derivatives cannot go in (eos_point's interface): see the flags below.
+        r = eos_point(tl, pl, dl, x, z, comp, fxion, qdt, qdp, qcp, dela, True, False, ksaha, xxdh, yydh, zzdh, idtscv,
                       idp, k3, l2, saha_guess, eosd)
         t = r[0]
         p = r[1]
         dl = r[2]
-        d = r[3]
         beta = r[4]
         rmu = r[7]
         emu = r[9]
         eta = r[10]
         qdt = r[11]
         qdp = r[12]
-        qcp = r[13]
-        dela = r[14]
-        qdtt = r[15]
-        qdtp = r[16]
-        qat = r[17]
-        qap = r[18]
-        qcpt = r[19]
-        qcpp = r[20]
         ksaha = r[21]
         flags = r[24]
+        # EQRELV failed in the fully ionized branch (32): there the Fortran's EQRELV returns COEFFT's D and second
+        # derivatives unchanged, so they stay the previous point's (D only if OPAL 2006 did not then set it: 64). In
+        # the Saha blend EQRELV fails holding EQSAHA's values, which the kernel blends as the Fortran does.
+        qcp = r[13]
+        dela = r[14]
+        if int(flags) & 96 != 32:
+            d = r[3]
+        if int(flags) & 32 == 0:
+            qdtt = r[15]
+            qdtp = r[16]
+            qat = r[17]
+            qap = r[18]
+            qcpt = r[19]
+            qcpp = r[20]
         status = r[25]
         if (flags != 0 or status != 0 or st[12] != 0 or (im == stop_at and stop_stage == 2)
                 or not (dl == dl and dela == dela)):  # a NaN: the plain code ends the loop (the step retry)
@@ -836,7 +878,7 @@ def _coefft_nb(start: int, m: int, ksaha: int, delts: float, hd: np.ndarray, hha
         # Through `opacity_point` (getopac._getopac_point, the translated routine's own binding, or the installed
         # family's kernel in the generated chain, hook.py), gop its data (it holds TMOLMIN, TMOLMAX, LCONDOPACP, and
         # CLN).
-        o, ol, qod, qot, gstat = opacity_point(dl, tl, x, z, fxion, gop)
+        o, ol, qod, qot, gstat = opacity_point(dl, tl, x, z, comp, fxion, gop)
         if gstat != 0 or (im == stop_at and stop_stage == 3):
             _eos_to_buf(buf, r)
             stage = 3
@@ -900,6 +942,14 @@ def _coefft_nb(start: int, m: int, ksaha: int, delts: float, hd: np.ndarray, hha
             # Through `network_point` (engeb._engeb_point, the translated routine's own binding, or the installed
             # family's kernel).
             n = network_point(dl, tl, hcomp, iu, hrs, eng)
+            if n[11] != 0:          # the family's kernel does not serve the point: its plain code does, or reports
+                _eos_to_buf(buf, r)
+                buf[28] = o
+                buf[29] = ol
+                buf[30] = qod
+                buf[31] = qot
+                stage = 4
+                break
             qed = n[5]
             qet = n[6]
             e = n[7]
@@ -1067,6 +1117,15 @@ def _coefft_nb(start: int, m: int, ksaha: int, delts: float, hd: np.ndarray, hha
     cs[14] = qlt0
     cs[15] = qdt
     cs[16] = qdp
+    cs[17] = d
+    cs[18] = qcp
+    cs[19] = dela
+    cs[20] = qdtt
+    cs[21] = qdtp
+    cs[22] = qat
+    cs[23] = qap
+    cs[24] = qcpt
+    cs[25] = qcpp
     ist[0] = idtscv
     ist[1] = idp
     ist[4] = iovim

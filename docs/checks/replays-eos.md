@@ -9,7 +9,7 @@ python3 scripts/run_suite.py -j 3 test_eos06 test_eqstat test_eos_util
 python tests/test_eqstat.py --f2py --ten --coverage --bench   # as a script: the table of largest differences
 ```
 
-**The latest result:** On every recorded call, every routine of both blocks agrees with the Fortran to the last bit, and each kernel with its plain code; the three files passed in the full suite of Dec 3, 2026 ([replays.md](replays.md)). Their counts when last listed file by file (on the first computer, an empty Numba cache): `test_eos06.py` 15 passed and 7 skipped, `test_eqstat.py` 9 passed and 9 skipped (the skipped tests are the plain Python's, run with `PYREC_PLAIN=1`), `test_eos_util.py` 18 passed.
+**The latest result:** On every recorded call, every routine of both blocks agrees with the Fortran to the last bit, and each kernel with its plain code; the three files passed in the full suite of Dec 3, 2026 ([replays.md](replays.md)). Their counts when last listed file by file (on the first computer, an empty Numba cache): `test_eos06.py` 15 passed and 7 skipped, `test_eqstat.py` 9 passed and 9 skipped (the skipped tests are the plain Python's, run with `PYREC_PLAIN=1`), `test_eos_util.py` 18 passed. The plain side, last run on Dec 8, 2026 (the tree after that day's fixes, with `PYREC_PLAIN=1`): `test_eos06.py` 33 passed and `test_eqstat.py` 26 passed.
 
 ## OPAL 2006
 

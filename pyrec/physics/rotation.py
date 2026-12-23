@@ -34,7 +34,11 @@ NAMES = {"log_luminosity": "BL", "timestep": "DELTS", "max_omega_change": "DWMAX
 
 
 class Rotation(RotationBase):
-    """YREC's rotation: the new Omega from transport and wind loss (GETW), then the distortion terms (FPFT)."""
+    """YREC's rotation (GETW, then FPFT): over a step, the angular momentum lost to a magnetized wind, its transport
+    inside the star by circulation, shear, and the GSF instability, the mixing these cause, and the distortion terms of
+    the structure equations. The wind's torque is part of this family, though its settings are in the YAML group
+    mass_loss.
+    The site's page The families, section `rotation`, has its order of work, settings, and known bugs."""
 
     # The translated routines (file.f:routine) and stage kernels (module.kernel) each stage method wraps, for the
     # generated tree.

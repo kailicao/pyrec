@@ -1,0 +1,52 @@
+cff-version: 1.2.0
+message: >-
+  If you use pyrec, please cite it as below, with the commit of pyrec you ran, and cite YREC, which pyrec translates,
+  by its paper.
+title: "pyrec: a Python version of the Yale Rotating Evolution Code (YREC)"
+type: software
+authors:
+  - family-names: Cao
+    given-names: Kaili
+repository-code: "https://github.com/kailicao/pyrec"
+references:
+  - type: article
+    title: "The YREC Stellar Evolution Code: Public Data Release"
+    journal: "The Astrophysical Journal"
+    volume: 1006
+    start: 220
+    year: 2026
+    url: "https://ui.adsabs.harvard.edu/abs/2026ApJ..1006..220P/abstract"
+    authors:
+      - family-names: Pinsonneault
+        given-names: Marc H.
+      - family-names: van Saders
+        given-names: Jennifer L.
+      - family-names: Cao
+        given-names: Lyra
+      - family-names: Tayar
+        given-names: Jamie
+      - family-names: Delahaye
+        given-names: Franck
+      - family-names: Morales
+        given-names: Leslie M.
+      - family-names: Patton
+        given-names: Rachel A.
+      - family-names: Rendina
+        given-names: Matthew C.
+      - family-names: Zinn
+        given-names: Joel C.
+      - family-names: Claytor
+        given-names: Zachary R.
+      - family-names: Ash
+        given-names: Amanda L.
+      - family-names: Byrom
+        given-names: Susan
+      - family-names: Cao
+        given-names: Kaili
+      - family-names: Smedile
+        given-names: Vincent A.
+  - type: software
+    title: "YREC, the Yale Rotating Evolution Code"
+    repository-code: "https://github.com/yreclab/yrec"
+    authors:
+      - name: "YREC's developers"

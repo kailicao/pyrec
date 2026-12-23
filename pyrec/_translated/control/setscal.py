@@ -75,7 +75,6 @@ def setscal(alri: float, lstar: bool, lpassr: bool) -> tuple[float, bool, bool]:
         r.lsetdt[i] = r.lsetdt[2]
 
     # Fortran lines 140–141.
-    print(" Evolve to R*, L* = ", n.sr, n.xls)
-    iounits_mod.write(iounits_mod.itrack,
-                      f" #Evolve to R*, L* = {n.sr} {n.xls}")
+    print(iounits_mod.list_items(" Evolve to R*, L* = ", n.sr, n.xls))
+    iounits_mod.write(iounits_mod.itrack, iounits_mod.list_items("#Evolve to R*, L* = ", n.sr, n.xls))
     return alri, lstar, lpassr

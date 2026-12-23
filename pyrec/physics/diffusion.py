@@ -24,8 +24,11 @@ NAMES = {"timestep": "DELTS", "composition": "HCOMP", "log_density": "HD", "log_
 
 
 class Diffusion(DiffusionBase):
-    """YREC's settling (Bahcall and Loeb; Thoul's MICRODIFF when LNEWDIF), in substeps limited by the helium settling
-    time at the outer boundary; on only when LDIFY (it may switch LDIFY off below XMIN, as YREC does)."""
+    """YREC's gravitational settling, on only with LDIFY: MICRODIFF with LNEWDIF (Thoul et al.'s coefficients), else
+    GRSETT, in substeps limited by helium's settling time at the base of the surface convection zone. Hydrogen's
+    equation is solved, and helium follows by closure. Below XMIN at the center it switches itself off for the rest of
+    the run.
+    The site's page The families, section `diffusion`, has its equation, settings, and known bugs."""
 
     # The translated routines (file.f:routine) and stage kernels (module.kernel) each stage method wraps, for the
     # generated tree.

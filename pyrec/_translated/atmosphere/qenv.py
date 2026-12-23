@@ -41,7 +41,6 @@ from pyrec._translated.atmosphere import qenvmix_mod
 from pyrec._translated.eos.eqstat import _eqstat_forced, _eqstat_k
 from pyrec.support.hook import eqstat  # the installed EOS family's plain code
 from pyrec.support import hook as families
-from pyrec._translated.opacity.getopac import getopac
 # the chains' opacity (hook.py)
 from pyrec._translated.opacity.getopac import _getopac_point as opacity_point
 # the chains' gradient
@@ -148,11 +147,12 @@ def _qenv_plain(x0: float, y: np.ndarray, dydx: np.ndarray, b: float, fpl: float
             # The opacity's kernel stopped (condopacp): the plain code, as getopac itself does.
             accel.USE_NUMBA = False
             try:
-                o, ol, qod, qot = getopac(dl, tl, x, z, 0.0, 0.0, 0.0, 0.0, fxion)
+                o, ol, qod, qot = families.opacity().plain(dl, tl, x, z, families.envelope_composition(x, z), fxion)
             finally:
                 accel.USE_NUMBA = accel.HAVE_NUMBA
         else:
-            o, ol, qod, qot = getopac(dl, tl, x, z, 0.0, 0.0, 0.0, 0.0, fxion)
+            # The installed opacity family's plain code (the default's: the translated getopac).
+            o, ol, qod, qot = families.opacity().plain(dl, tl, x, z, families.envelope_composition(x, z), fxion)
     else:
         o, ol, qod, qot = r[28:32].tolist()
     dpmix_mod.iovim = -1
@@ -268,7 +268,7 @@ def opac_args() -> tuple:
     tgr = llot95a_mod.tgr
     return (nml.tmolmin, nml.tmolmax, nml.lalex06, a.ze, a.xe, comp_mod.zenv, nml.optol, newopac_mod.l2z,
             nml.lopal95, tgr[1], tgr[getopal95_mod.NUMT], acdpth_mod.ladon and acdpth_mod.lacout, llot95_mod.ztab,
-            nml.lcondopacp and cm.krun != 12345, nml.lcondopacp, nml.lpurez)
+            nml.lcondopacp and cm.krun != 12345, nml.lcondopacp, nml.lpurez, families.opacity_everywhere())
 
 
 _ga = np.zeros(2, dtype=np.int64)        # getopac's kernel: alot06_mod's IT and ID
@@ -338,7 +338,9 @@ def _opac_ok(tl: float, x: float, z: float, op: tuple) -> bool:
     """getopac.fast_path (with getopal95's) on opac_args()'s values: whether getopac's kernel serves the point. It
     does not depend on DL, so it is checked before the EOS."""
     (tmolmin, tmolmax, lalex06, ze, xe, zenvo, optol, l2z, lopal95, tgr1, tgrn, ladonacout, ztab, nocond,
-     lcondopacp, lpurez) = op
+     lcondopacp, lpurez, op_everywhere) = op
+    if op_everywhere:                       # an opacity family that is not YREC's: its kernel takes every point
+        return True
     lgotatm = tl <= tmolmax
     if lgotatm and (not lalex06 or abs(z - ze) > 1.0e-8 or abs(x - xe) > 1.0e-8):
         return False
@@ -358,12 +360,12 @@ def _opac_ok(tl: float, x: float, z: float, op: tuple) -> bool:
 
 
 @accel.njit(_nrt=False)
-def _getopac_c(dl: float, tl: float, x: float, z: float, fxion: np.ndarray, op: tuple, go: tuple,
+def _getopac_c(dl: float, tl: float, x: float, z: float, comp: np.ndarray, fxion: np.ndarray, op: tuple, go: tuple,
                cln: float) -> tuple:
     """getopac's kernel on the chain's context (op = opac_args(), go = gop_in()): (O, OL, QOD, QOT, status).
     The call goes through `opacity_point` (getopac._getopac_point, the translated routine's own binding, or the
     installed family's kernel in the generated chains, hook.py), go its data; op and cln are not read here."""
-    return opacity_point(dl, tl, x, z, fxion, go)
+    return opacity_point(dl, tl, x, z, comp, fxion, go)
 
 
 @accel.njit(_nrt=False)
@@ -400,7 +402,7 @@ def _qenv_k(x0: float, y: np.ndarray, dydx: np.ndarray, b: float, fpl: float, ft
     ea, eist, op, go, tpg, cons, fxion, r, out, ts = ctx
     ci[3] = ci[3] + 1
     forced = ci[3] == ts[0]
-    cln, c4pil, cgl, clsunl, cdelrl, cmixl2, cmixl3, cc13, cc23, stotal, cmixlq, kttau, hras = cons
+    cln, c4pil, cgl, clsunl, cdelrl, cmixl2, cmixl3, cc13, cc23, stotal, cmixlq, kttau, hras, hopf = cons
     # tpg is the convection family's data (hook.py), read by convection_point.
     # The state; getopac's fast path checked first (Fortran lines 58–61).
     pl = x0
@@ -431,7 +433,7 @@ def _qenv_k(x0: float, y: np.ndarray, dydx: np.ndarray, b: float, fpl: float, ft
     qdp = r[12]
     qcp = r[13]
     dela = r[14]
-    o, ol, qod, qot, gstat = _getopac_c(dl, tl, x, z, fxion, op, go, cln)
+    o, ol, qod, qot, gstat = _getopac_c(dl, tl, x, z, ea[3], fxion, op, go, cln)
     if gstat != 0 or (forced and ts[1] == STAGE_OPAC):
         return STAGE_OPAC
     r[28] = o

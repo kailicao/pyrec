@@ -10,7 +10,7 @@ Modules
 The run:
 
 __main__ : The command: one case from YREC's namelist files or a YAML file.
-runner : A case run from its configuration (run), its Model and history returned.
+runner : A case run from its configuration (run), its Model and history returned; the tables alone (setup).
 config : Config (YAML, grid axes) and the converter from YREC's namelists.
 driver : YREC's job (main.f outside its model loop), with one Model running each kind card's model loop (a kind
     card is one segment of YREC's run, with its own settings and end condition).
@@ -42,6 +42,7 @@ _translated : YREC's routines, one module per Fortran file, in folders by topic;
 Functions
 ---------
 run : The entry point: a Model, or a Grid when the configuration has axes.
+setup : The tables a configuration names, loaded in this process for an evaluation outside a run.
 
 """
 
@@ -81,7 +82,10 @@ def run(config, output=None, *, state: State | None = None, **options) -> Model 
         Without it, the case is run (pyrec.runner.run: the starting model, the tables, and YREC's output
         files as the configuration names them) and its Model returned, with the run's history.
     **options
-        For the run (pyrec.runner.run): yrec_input, yrec_start, private_start, screen, process, mode.
+        For the run (pyrec.runner.run): yrec_input, yrec_start, private_start, screen, process, mode,
+        processes (a grid's points at once, each in a child process), families (a dict of families in place of
+        YREC's defaults, by slot: {'opacity': ...}), and controls, hooks, and stops (callables on the Model, each
+        a list: pyrec.model.Model).
 
     Returns
     -------
@@ -98,5 +102,13 @@ def run(config, output=None, *, state: State | None = None, **options) -> Model 
     return Grid(config, state) if config.is_grid() else Model(config, state)
 
 
+def setup(config, **options) -> None:
+    """The tables a configuration names, loaded in this process for an evaluation outside a run (pyrec.runner.setup):
+    then `pyrec.physics.opacity.Opacity()(log_rho, log_t, x, z)`, say, evaluates YREC's opacity on a grid."""
+
+    from pyrec.runner import setup as setup_tables
+    setup_tables(config, **options)
+
+
 __all__ = ['Calibration', 'Config', 'Grid', 'History', 'Model', 'Numerics', 'Outcome', 'Physics', 'State',
-           'StepFailed', 'run']
+           'StepFailed', 'run', 'setup']

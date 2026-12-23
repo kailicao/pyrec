@@ -1,5 +1,5 @@
-"""The solver's default, YREC's: the Henyey iteration in four levels (crrect, with coefft, hsolve, reduce, and simeqc on
-its path), wrapping the translated routines unchanged (the bit-for-bit rule: docs/design.md, Bit for bit).
+"""The solver's default, YREC's: the Henyey iteration in four levels (crrect, with coefft, reduce, and hsolve on its
+path), wrapping the translated routines unchanged (the bit-for-bit rule: docs/design.md, Bit for bit).
 
 `Solver.__call__` is main.f's lines 874-1060 (the translated main.step()) on a State, as a sequence of methods, each a
 block of main.f: CRRECT's flags (`prepare`), the first guess (`first_guess`), levels 1-3 (`level`), the stored rates
@@ -71,7 +71,8 @@ NAMES = {
     'rotation_iterations': 'itdif1 (setting; set to 1 without rotation)',
     'timestep': 'delts', 'diverged': 'large', 'converged': 'lfini', 'iterations_done': 'itdone',
     'surface_condition': 'lsbc', 'level': 'itlvl', 'iterations': 'niter',
-    'new_envelope': 'lnew', 'reset': 'lreset', 'envelope_triangle_size': 'ftri', 'store_index': 'istore',
+    'new_envelope': 'lnew', 'reset': 'lreset', 'envelope_triangle_orientation': 'ftri',
+    'stored_envelope_corner': 'istore',
     'log_luminosity': 'bl', 'log_teff': 'teffl', 'in_atmosphere': 'latmo', 'want_derivatives': 'lderiv',
     'mixed': 'lmix', 'conductive_opacity': 'locond', 'envelope_base_shell_start': 'jenv0',
     'max_omega_change': 'dwmax', 'rotation_summary': 'lprt0',
@@ -91,7 +92,10 @@ def store_rates(m, delts, htt, hpp, hl, hr, hlo, hro, htt0, hpp0, hll0, hrr0) ->
 
 
 class Solver(SolverBase):
-    """YREC's solver (crrect.f's Henyey iteration, in main.f's four levels)."""
+    """The Henyey solver of the four structure equations: up to four levels of iterations, the outer boundary checked at
+    the second, the composition redone with the new structure at the third and fourth. It returns a SolveResult; after a
+    failed one, the Model retries the step with half its length, as YREC does.
+    The site's page The families, section `solver`, has the levels, the settings, and the known bugs."""
 
     # The translated routines (file.f:routine) and stage kernels (module.kernel) each stage method wraps, for the
     # generated tree, by method.
@@ -124,8 +128,8 @@ class Solver(SolverBase):
         Returns
         -------
         SolveResult
-            converged False when a level diverged or level 4 did not converge (state.diverged set): YREC then
-            stops the run (STARIN: RUN STOPPED).
+            converged False when a level diverged or level 4 did not converge (state.diverged set); the
+            Model then retries the step, as YREC does.
 
         """
         bridge.load(state)
@@ -211,11 +215,12 @@ class Solver(SolverBase):
             r = crrect(
                 delts, m, niter, lfini, st.diverged, st.new_envelope, st.reset, lsbc, st.envelope_triangle_log_teff,
                 st.envelope_triangle_log_l, st.envelope_fit_coefficients, st.envelope_triangle_log_p,
-                st.envelope_triangle_log_t, st.envelope_triangle_log_r, st.envelope_triangle_size, st.store_index,
-                st.stored_energies, st.log_total_mass, st.log_luminosity, st.log_teff, st.log_density, st.henyey_a,
-                st.henyey_b, st.henyey_c, st.luminosity, st.max_correction, st.log_pressure,
+                st.envelope_triangle_log_t, st.envelope_triangle_log_r, st.envelope_triangle_orientation,
+                st.stored_envelope_corner, st.stored_envelope_point, st.log_total_mass, st.log_luminosity,
+                st.log_teff, st.log_density, st.henyey_a, st.henyey_b, st.henyey_c, st.luminosity, st.max_correction,
+                st.log_pressure,
                 st.first_guess_log_p_rate, st.log_radius, st.log_mass, st.shell_mass, st.mass_between_centers,
-                st.surface_values, st.log_temperature, st.first_guess_log_t_rate, st.composition, st.convective,
+                st.surface_equations, st.log_temperature, st.first_guess_log_t_rate, st.composition, st.convective,
                 st.max_correction_shell, st.luminosity_by_source, st.in_atmosphere, st.want_derivatives, st.mixed,
                 st.conductive_opacity, st.distortion_fp, st.distortion_ft, st.radau_eta2, st.omega,
                 st.equivalent_radius, st.iterations_done, st.mean_gravity, st.moment_of_inertia,
@@ -226,11 +231,12 @@ class Solver(SolverBase):
             if niter <= 0:
                 return lfini
             # The surface boundary condition (Fortran lines 113-149).
-            (st.log_luminosity, ksaha, st.new_envelope, st.reset, lsbc, st.envelope_triangle_size,
-             st.store_index) = crrect_boundary(
+            (st.log_luminosity, ksaha, st.new_envelope, st.reset, lsbc, st.envelope_triangle_orientation,
+             st.stored_envelope_corner) = crrect_boundary(
                 m, st.new_envelope, st.reset, lsbc, st.envelope_triangle_log_teff, st.envelope_triangle_log_l,
                 st.envelope_fit_coefficients, st.envelope_triangle_log_p, st.envelope_triangle_log_t,
-                st.envelope_triangle_log_r, st.envelope_triangle_size, st.store_index, st.stored_energies,
+                st.envelope_triangle_log_r, st.envelope_triangle_orientation, st.stored_envelope_corner,
+                st.stored_envelope_point,
                 st.log_total_mass, st.log_teff, st.luminosity, st.log_pressure, st.log_mass, st.composition,
                 st.convective, st.distortion_fp, st.distortion_ft, itlvl, st.mixing_length)
             # The composition from the start of the step, burned, mixed, and settled again with the current
@@ -244,16 +250,17 @@ class Solver(SolverBase):
             # The iterations, with CRRECT's own JENV (State's solver_envelope_base_shell; Fortran lines 163-322).
             r = crrect_iterate(
                 delts, m, niter, lfini, st.diverged, st.new_envelope, st.reset, lsbc, st.envelope_fit_coefficients,
-                st.envelope_triangle_size, st.store_index, st.log_luminosity, st.log_teff, st.log_density,
+                st.envelope_triangle_orientation, st.stored_envelope_corner, st.log_luminosity, st.log_teff,
+                st.log_density,
                 st.henyey_a, st.henyey_b, st.henyey_c, st.luminosity, st.max_correction, st.log_pressure,
                 st.first_guess_log_p_rate, st.log_radius, st.log_mass, st.shell_mass, st.mass_between_centers,
-                st.surface_values, st.log_temperature, st.first_guess_log_t_rate, st.composition, st.convective,
+                st.surface_equations, st.log_temperature, st.first_guess_log_t_rate, st.composition, st.convective,
                 st.max_correction_shell, st.luminosity_by_source, st.in_atmosphere, st.want_derivatives, st.mixed,
                 st.conductive_opacity, st.distortion_fp, st.distortion_ft, st.radau_eta2, st.omega,
                 st.equivalent_radius, st.iterations_done, st.mean_gravity, st.moment_of_inertia,
                 st.specific_angular_momentum, st.dinertia_domega, st.rotational_energy, st.rotational_energy_old,
                 st.mixing_length, ksaha, crrect_m.jenv)
-        (lfini, st.diverged, st.new_envelope, st.reset, _, st.envelope_triangle_size, st.store_index,
+        (lfini, st.diverged, st.new_envelope, st.reset, _, st.envelope_triangle_orientation, st.stored_envelope_corner,
          st.log_luminosity, st.log_teff, st.in_atmosphere, st.want_derivatives, st.mixed, st.conductive_opacity,
          st.iterations_done) = r
         return lfini

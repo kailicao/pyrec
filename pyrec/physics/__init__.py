@@ -2,8 +2,9 @@
 
 Each base class fixes one `__call__` (inputs, outputs, shapes, units); a new
 piece of physics is a subclass, or any callable with the same signature.
-A case run (pyrec.run, the command) installs YREC's defaults; a run that
-takes other families is not built yet (docs/status.md, Not built yet).
+A case run (pyrec.run, the command) installs YREC's defaults, or the
+families passed to it (`pyrec.run(config, families={'opacity': ...})`; one
+family for each slot: docs/status.md, Built since Dec 8, 2026).
 The defaults wrap the translated routines (ROUTINES) and stay byte-identical.
 
 Local families (eos, opacity, atmosphere, network's rates, convection's
@@ -42,8 +43,9 @@ from typing import NamedTuple
 
 import numpy as np
 
-from pyrec.family import Family
+from pyrec.family import Family, PointFailure
 from pyrec.state import State
+from pyrec.support import accel
 
 
 # The EOS's result fields, in the order of the kernels' first 21 values (eqstat's TL ... QCPP
@@ -104,6 +106,31 @@ class EOSResult(NamedTuple):
     opal_status: np.ndarray
 
 
+def _species_first(composition, shape: tuple[int, ...]) -> np.ndarray:
+    """A `composition` argument as (16, n): 16 species (index 0 unused) for every point of `shape`, or per point."""
+
+    comp = np.asarray(composition, dtype=np.float64)
+    if comp.shape == (16,):
+        return np.repeat(comp[:, None], int(np.prod(shape, dtype=np.int64)), axis=1)
+    if comp.shape != (16, *shape):
+        raise ValueError(f"composition of shape (16,) or {(16, *shape)} wanted (species first, index 0 unused), "
+                         f"got {comp.shape}")
+    return comp.reshape(16, -1)
+
+
+# EOSResult's quantities that follow from the density, which are NaN where there is none.
+_FROM_DENSITY = [EOS_FIELDS.index(name) for name in EOS_FIELDS
+                 if name not in ('temperature', 'pressure', 'beta', 'beta_inverse', 'radiation_term', 'ions_per_mass')]
+
+
+@accel.njit(_nrt=False)
+def _ionized_gas(log_temperature, log_pressure, x, z):
+    """log10 rho of the ideal ionized gas, beside its radiation: a start for the EOS's iteration."""
+    t = 10.0**log_temperature
+    gas = max(10.0**log_pressure - 2.5219e-15 * t**4, 1e-3 * 10.0**log_pressure)
+    return np.log10(gas / (8.3145e7 * t * (0.75 + 1.25 * x - 0.25 * z)))
+
+
 def _eos_grid_body(eosk, hintk, log_temperature, log_pressure, x, z, composition, derivatives, debye, hints,
                    saha_guess, data, served, out, ionization, counters, fxion, comp):
     """The EOS on n points through the kernel eosk (a family's point), in order, carrying eqsaha's starting guess
@@ -121,9 +148,17 @@ def _eos_grid_body(eosk, hintk, log_temperature, log_pressure, x, z, composition
             fxion[3] = 0.0
             for k in range(comp.shape[0]):
                 comp[k] = composition[k, i]
-            v = eosk(log_temperature[i], log_pressure[i], 0.0, x[i], z[i], comp, fxion, 0.0, 0.0, 0.0, 0.0,
-                     derivatives, False, ksaha, debye[0], debye[1], debye[2], hints[0], hints[1], hints[2], hints[3],
-                     saha_guess, data)
+            start = 0.0                      # the density's start, as the envelope's integration passes it
+            for _ in range(2):
+                v = eosk(log_temperature[i], log_pressure[i], start, x[i], z[i], comp, fxion, 0.0, 0.0, 0.0, 0.0,
+                         derivatives, False, ksaha, debye[0, i], debye[1, i], debye[2, i], hints[0], hints[1], hints[2],
+                         hints[3], saha_guess, data)
+                if v[14] > 0.0 and not v[24] & 4:
+                    break
+                # The relativistic gas's iteration found no density from there (messages' bit 4; far from log rho = 0),
+                # and OPAL's table, where it holds, replaces all but the second derivatives: once more from the ideal
+                # ionized gas's density.
+                start = _ionized_gas(log_temperature[i], log_pressure[i], x[i], z[i])
             # The 21 values one by one: v mixes floats and ints, so it cannot be indexed in a loop (Numba).
             out[0, i] = v[0]
             out[1, i] = v[1]
@@ -181,7 +216,7 @@ class EOSBase(Family):
       metal mass fractions (YREC's X, Z).
     - composition: np.ndarray (16,), the point's mass fractions in State.composition's layout (HCOMP(:, J): index 0
       unused, 1 X, 2 Y, 3 Z, then the tracked isotopes). coefft's loop passes the shell's column; the envelope's
-      chain knows X and Z only and passes X, 1 - X - Z, Z and zeros (the translated code's narrower interface).
+      chain passes the model's surface species with its own X, 1 - X - Z, and Z (hook.envelope_composition).
     - ionization: np.ndarray (4,), FXION, set (H+, He+, He++ in [1..3]).
     - want_derivatives (LDERIV): also the second derivatives; in_atmosphere (LATMO): a point of the atmosphere's
       integration; saha_iterations (KSAHA): the count so
@@ -250,6 +285,10 @@ class EOSBase(Family):
     def hints_out(self, hints: np.ndarray) -> None:
         """Keep the search guesses after an evaluation (default: nothing)."""
 
+    def check_mixture(self) -> None:
+        """RuntimeError where an evaluation on arrays lacks the surface's mixture and the family reads it; default: it
+        reads none."""
+
     def debye_composition(self) -> np.ndarray:
         """XXDH, YYDH, ZZDH for an evaluation without a model; default zeros."""
         return np.zeros(3)
@@ -276,17 +315,20 @@ class EOSBase(Family):
             (0.1, 0, 0).
         want_derivatives : bool, optional
             Also the second derivatives (LDERIV), as coefft asks; default True.
-        composition : np.ndarray of float64, shape (16,) + the inputs' broadcast shape, optional
-            The points' full composition (State.composition's layout); default X, 1 - X - Z, Z and zeros.
+        composition : array_like of float64, shape (16,) or (16,) + the inputs' broadcast shape, optional
+            The full composition, for every point or per point (State.composition's layout, from index 1);
+            default X, 1 - X - Z, Z and zeros. With it, the Yale EOS's Debye-Hueckel term takes each
+            point's X, Y, Z; without it, the module's (after `pyrec.setup`, the surface's; in a run, the last shell's).
 
         Returns
         -------
         EOSResult
+            With NaN for the density, and for all that follows from it, at a point where the EOS finds none.
 
         """
         arrs = np.broadcast_arrays(*(np.asarray(v, dtype=np.float64) for v in (log_pressure, log_temperature, x, z)))
         shape = arrs[0].shape
-        pl, tl, xx, zz = (np.ascontiguousarray(a).ravel() for a in arrs)
+        pl, tl, xx, zz = (np.array(a).ravel() for a in arrs)
         n = pl.shape[0]
         guess = np.array([0.1, 0.0, 0.0]) if saha_guess is None else saha_guess
         keys, inv = np.unique(np.stack([tl, xx, zz]), axis=1, return_inverse=True)
@@ -301,11 +343,13 @@ class EOSBase(Family):
             comps[2] = 1.0 - xx - zz
             comps[3] = zz
         else:
-            comps = np.ascontiguousarray(np.reshape(composition, (composition.shape[0], n)), dtype=np.float64)
+            comps = np.ascontiguousarray(_species_first(composition, shape))
         comp = np.zeros(comps.shape[0])
         hints = self.hints_in()
-        debye = self.debye_composition()
+        debye = (np.repeat(self.debye_composition()[:, None], n, axis=1) if composition is None
+                 else np.stack([comps[1], comps[2] + comps[4], comps[3]]))
         data = self.kernel_args()
+        self.check_mixture()
         try:
             if self.is_compiled:
                 key = (type(self).point, type(self).update_hints)
@@ -325,12 +369,15 @@ class EOSBase(Family):
         for i in np.flatnonzero(~served):
             fx = np.zeros(4)
             try:
-                r = self.plain(tl[i], 0.0, pl[i], 0.0, 0.0, 0.0, xx[i], zz[i], 0.0, 0.0, 0.0, fx, 0.0, 0.0, 0.0, 0.0,
+                start = _ionized_gas(tl[i], pl[i], xx[i], zz[i])
+                r = self.plain(tl[i], 0.0, pl[i], 0.0, start, 0.0, xx[i], zz[i], 0.0, 0.0, 0.0, fx, 0.0, 0.0, 0.0, 0.0,
                                0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, want_derivatives, False, 0)
             except (NotImplementedError, SystemExit):
                 continue
             out[:, i] = r[:21]
             ion[:, i] = fx[1:4]
+        lost = ~(out[14] > 0.0) | np.isnan(out[2]) | (counters[1] & 4 != 0)
+        out[np.ix_(_FROM_DENSITY, lost)] = np.nan
         return EOSResult(*(o.reshape(shape) for o in out), ion.reshape((3,) + shape),
                          *(c.reshape(shape) for c in counters))
 
@@ -354,13 +401,13 @@ class OpacityResult(NamedTuple):
 FULLY_IONIZED = np.array([0.0, 1.0, 0.0, 1.0])
 
 
-def _grid_body(opk, log_density, log_temperature, x, z, fxion, data, served, out, status):
+def _grid_body(opk, log_density, log_temperature, x, z, composition, fxion, data, served, out, status):
     """The opacity on n points through the kernel opk (a family's point): out[0:4, i] = kappa, log10 kappa,
     dlnkappa_dlnrho, dlnkappa_dlnt, status[i] the kernel's status, for the points served[i]; the rest left as they are.
     Compiled through gen.make_chain (opk bound to the family's kernel), or run as Python for a plain family."""
     for i in range(log_density.shape[0]):
         if served[i]:
-            o, ol, qod, qot, st = opk(log_density[i], log_temperature[i], x[i], z[i], fxion, data)
+            o, ol, qod, qot, st = opk(log_density[i], log_temperature[i], x[i], z[i], composition[i], fxion, data)
             out[0, i] = o
             out[1, i] = ol
             out[2, i] = qod
@@ -374,21 +421,28 @@ class OpacityBase(Family):
     The hot path is the static method `point`, compiled (Numba: pyrec's accel.njit options, `inline='always'`,
     `_nrt=False`) in a compiled family, a plain function in a plain one:
 
-        point(log_density, log_temperature, x, z, ionization, data) -> (kappa, log_kappa, dlnkappa_dlnrho,
-                                                                        dlnkappa_dlnt, status)
+        point(log_density, log_temperature, x, z, composition, ionization, data) -> (kappa, log_kappa,
+                                                                dlnkappa_dlnrho, dlnkappa_dlnt, status)
 
     with log_density, log_temperature log10 rho (g cm^-3) and log10 T (K) (YREC's DL, TL: logs keep the bits), x, z the
-    mass fractions, ionization the ionization fractions (YREC's FXION, shape (4,)), and `data` = kernel_args(): the
-    family's settings, tables, and saved state, as a named tuple of scalars and arrays (no globals, no structrefs).
-    status is 0, or nonzero where the kernel does not serve the point (the caller then uses `plain`). The translated
-    code's chains call `point` through generated source (gen.make_chains; pyrec/support/hook.py).
+    mass fractions, composition the point's mass fractions in YREC's HCOMP layout (shape (16,), index 0 unused: X, Y,
+    Z, He3, C12, C13, N14, N15, O16, O17, O18, H2, Li6, Li7, Be9; in the envelope and atmosphere, which know X and Z
+    only, X, 1 - X - Z, and Z with the other species of the model's surface point), ionization the ionization fractions
+    (YREC's FXION, shape (4,)), and `data` = kernel_args(): the family's settings, tables, and saved state, as a named
+    tuple of scalars and arrays (no globals, no structrefs). status is 0, or nonzero where the kernel does not serve
+    the point (the caller then uses `plain`). The translated code's chains call `point` through generated source
+    (gen.make_chains; pyrec/support/hook.py). Which points reach `point` there: YREC's own test of the points its
+    kernel serves (getopac.fast_path) for the default and the families derived from it that keep its `serves`; every
+    point for any other family, which returns a nonzero status where its kernel does not serve the point. The plain
+    code's calls (a point the chains send back, a run without Numba, the start model) go to the family's `plain`.
 
     Methods
     -------
     __call__ : The opacity on arrays, without a model (compiled loop over the points; Python with a warning for a
         plain family).
     kernel_args, kernel_args_out : The kernel's data, read in (and the saved state written back after the calls).
-    serves : Whether `point` serves the points at a T, X, Z (any rho); default True.
+    serves : Whether `point` serves the points at a T, X, Z (any rho); default True (the chains, as above, read only
+        whether a family keeps the default's).
     plain : The family's own code for a point `point` does not serve; default: not available (NaN).
 
     """
@@ -398,7 +452,7 @@ class OpacityBase(Family):
     _evaluators: dict = {}
 
     @staticmethod
-    def point(log_density, log_temperature, x, z, ionization, data):
+    def point(log_density, log_temperature, x, z, composition, ionization, data):
         raise NotImplementedError('OpacityBase.point: the family\'s hot path')
 
     @property
@@ -419,11 +473,12 @@ class OpacityBase(Family):
     def serves(self, log_temperature: float, x: float, z: float) -> bool:
         return True
 
-    def plain(self, log_density: float, log_temperature: float, x: float, z: float,
+    def plain(self, log_density: float, log_temperature: float, x: float, z: float, composition: np.ndarray,
               ionization: np.ndarray) -> tuple[float, float, float, float]:
         raise NotImplementedError
 
-    def __call__(self, log_density, log_temperature, x, z, ionization: np.ndarray | None = None) -> OpacityResult:
+    def __call__(self, log_density, log_temperature, x, z, ionization: np.ndarray | None = None,
+                 composition=None) -> OpacityResult:
         """The opacity and its logarithmic derivatives, on arrays (no model needed).
 
         Parameters
@@ -434,6 +489,9 @@ class OpacityBase(Family):
             Hydrogen and metal mass fractions.
         ionization : np.ndarray of float64, shape (4,), optional
             Ionization fractions (FXION) (index 0 unused); default FULLY_IONIZED.
+        composition : array_like of float64, shape (16,) or (16,) + the inputs' broadcast shape, optional
+            The mass fractions in HCOMP's layout (`point`), species first, as the EOS's and State.composition's: one for
+            every point, or one per point; default X, 1 - X - Z, and Z alone.
 
         Returns
         -------
@@ -443,9 +501,14 @@ class OpacityBase(Family):
         """
         arrs = np.broadcast_arrays(*(np.asarray(v, dtype=np.float64) for v in (log_density, log_temperature, x, z)))
         shape = arrs[0].shape
-        dl, tl, xx, zz = (np.ascontiguousarray(a).ravel() for a in arrs)
+        dl, tl, xx, zz = (np.array(a).ravel() for a in arrs)
         n = dl.shape[0]
         fx = FULLY_IONIZED if ionization is None else np.ascontiguousarray(ionization, dtype=np.float64)
+        if composition is None:
+            comp = np.zeros((n, 16))
+            comp[:, 1], comp[:, 2], comp[:, 3] = xx, 1.0 - xx - zz, zz
+        else:
+            comp = np.ascontiguousarray(_species_first(composition, shape).T)
         keys, inv = np.unique(np.stack([tl, xx, zz]), axis=1, return_inverse=True)
         served = np.array([self.serves(*map(float, k)) for k in keys.T], dtype=np.bool_)[inv.ravel()]
         out = np.full((4, n), np.nan)
@@ -457,15 +520,15 @@ class OpacityBase(Family):
                 if f is None:
                     from pyrec.support.gen import make_chain
                     f = self._evaluators[type(self).point] = make_chain(_grid_body, {'opk': type(self).point})
-                f(dl, tl, xx, zz, fx, data, served, out, status)
+                f(dl, tl, xx, zz, comp, fx, data, served, out, status)
             else:
                 self.warn_if_plain()
-                _grid_body(type(self).point, dl, tl, xx, zz, fx, data, served, out, status)
+                _grid_body(type(self).point, dl, tl, xx, zz, comp, fx, data, served, out, status)
         finally:
             self.kernel_args_out(data)
         for i in np.flatnonzero(~served | (status != 0)):
             try:
-                out[:, i] = self.plain(dl[i], tl[i], xx[i], zz[i], fx)
+                out[:, i] = self.plain(dl[i], tl[i], xx[i], zz[i], comp[i], fx)
             except (NotImplementedError, SystemExit):
                 out[:, i] = np.nan
         return OpacityResult(*(o.reshape(shape) for o in out))
@@ -496,7 +559,8 @@ class AtmosphereBase(Family):
     integrate : The atmosphere and envelope integrated to the fitting point (envint, YREC's arguments).
     __call__ : The fitting point's log P, log T, log r for a surface (L, Teff), without a model.
     atmosphere_derivatives, envelope_derivatives : The integrands on arrays of points, without a model.
-    boundary : Stage method (the solver's): the outer boundary condition on State (the default: surfbc's triangle).
+    boundary : The outer boundary condition on State (the default: surfbc's triangle), for use on its own: the solver
+        calls the translated surfbc, not this method.
     envelope_profile : The envelope and atmosphere integrated again at fixed steps, for the .store profile (stitch's
         integration; the output is pyrec.output).
 
@@ -570,9 +634,10 @@ class AtmosphereBase(Family):
     def boundary(self, state: State, x: float, z: float, distortion_fp: float, distortion_ft: float,
                  expected_fit_log_pressure: float,
                  counters: tuple[int, int, int]) -> tuple[tuple[int, int, int], bool]:
-        """The solver's outer boundary condition, in place on State: for the default, the envelope triangle and the
-        plane fit (State's envelope_fit_coefficients) that give the fitting point's log P, log T, log r and their
-        derivatives in log L and log Teff. counters are YREC's call counters (KSAHA, KENV, KATM)."""
+        """An outer boundary condition, in place on State (the solver does not call it yet): for the default, the
+        envelope triangle and the plane fit (State's envelope_fit_coefficients) that give the fitting point's log P,
+        log T, log r and their derivatives in log L and log Teff. counters are YREC's call counters (KSAHA, KENV,
+        KATM)."""
         raise NotImplementedError('AtmosphereBase.boundary: to wrap the translated surfbc')
 
 
@@ -708,7 +773,8 @@ class NetworkBase(Family):
     def plain(self, log_density: float, log_temperature: float, composition: np.ndarray, shell: int,
               rates: tuple) -> tuple:
         """The point's results (the kernel's first 11) by the family's own code, with point's arguments but data;
-        default: not available."""
+        default: not available. A point the family cannot evaluate either raises pyrec.family.PointFailure: In
+        the solver, the iteration ends as failed and the step is retried; elsewhere, the run ends with an error."""
         raise NotImplementedError
 
     def _grid_data(self) -> tuple:
@@ -769,13 +835,13 @@ class NetworkBase(Family):
                 break
             try:
                 out[:, i] = self.plain(dl[i], tl[i], cm, i + 1, rates)
-            except (NotImplementedError, SystemExit):
+            except (NotImplementedError, SystemExit, PointFailure):
                 out[:, i] = np.nan
             start = i + 1
         for i in np.flatnonzero(status != 0):
             try:
                 out[:, i] = self.plain(dl[i], tl[i], cm, i + 1, rates)
-            except (NotImplementedError, SystemExit):
+            except (NotImplementedError, SystemExit, PointFailure):
                 out[:, i] = np.nan
         res = {k: out[j] for j, k in enumerate(_POINT_ORDER)}
         return NetworkResult(rates=np.stack([r[1:] for r in rates]), **res)
@@ -909,17 +975,19 @@ class ConvectionBase(Family):
     mixing_flags, zones, semiconvection, mix_zones_mean, deep_mixing : Stage methods, on State: MIX's convection
         part (pyrec.mixing.advance_composition calls them in MIX's order); zones also serves the zones stage.
     mix_zones : Stage method: the convection zones mixed fully (after the structure converged).
-    mixing_coefficients : Stage method: the diffusion coefficient of each shell, which other mixing processes add to.
+    mixing_coefficients : Stage method: the diffusion coefficients by interface, which other mixing processes add
+        to (default: none).
+    mixing_coefficients_before_burning : Stage method: the same for mixing that is to come before the step's burning.
 
     Room for other convection and mixing (docs/design.md, Room to grow): the gradient's variant
     (Böhm-Vitense's MLT as in YREC, Cox and Giuli's form, Henyey's, Canuto-Mazzitelli's, a time-dependent model) is the
     family's, chosen by the class and its `data`, not by the signature: `point` takes the local state and the EOS's and
     opacity's derivatives, and returns the gradient, its derivatives (the solver's Jacobian), and the velocity. Mixing
     enters as diffusion coefficients (`mixing_coefficients`), which overshoot variants, semiconvection, thermohaline
-    mixing, and rotation can each add to; YREC's default mixes the zones instantly instead (MIX, MIXCZ), so the default
-    does not yet give coefficients. Narrower for now, because the translated code's chains call it so: `point` takes no
-    composition gradient (thermohaline, Ledoux), no previous velocity or time step (time-dependent convection), and its
-    24 inputs are tpgrad's.
+    mixing, and rotation can each add to (pyrec.mixing.diffuse applies them); YREC's default mixes the zones instantly
+    instead (MIX, MIXCZ) and adds none. Narrower for now, because the translated code's chains call it so: `point`
+    takes no composition gradient (thermohaline, Ledoux), no previous velocity or time step (time-dependent
+    convection), and its 24 inputs are tpgrad's.
 
     """
 
@@ -1057,11 +1125,18 @@ class ConvectionBase(Family):
         raise NotImplementedError('ConvectionBase.mix_zones: to wrap the translated mixcz')
 
     def mixing_coefficients(self, state: State, timestep: float, out: np.ndarray) -> None:
-        """Add this family's diffusion coefficients (cm^2 s^-1) to out, shape (jmax + 1,) over the shells (index 0
-        unused), so that several mixing processes add to one array (not built: YREC's default mixes instantly)."""
+        """Add this family's diffusion coefficients (cm^2 s^-1) to out, by interface (out[j] between shells j and
+        j + 1; shape (jmax + 1,)), so that several mixing processes add to one array, which pyrec.mixing.diffuse
+        applies after the zones are mixed (advance_composition). Default: nothing, since YREC mixes the zones
+        instantly (MIX, MIXCZ); pyrec.physics.overshoot.ExponentialOvershoot adds MIST's overshoot."""
 
-        raise NotImplementedError(f'{type(self).__name__}.mixing_coefficients: YREC mixes the zones instantly (MIX, '
-                                  'MIXCZ); coefficients are a later step')
+    # The parts of a step in which mixing before the burning and the burning alternate (pyrec.mixing).
+    mixing_substeps = 1
+
+    def mixing_coefficients_before_burning(self, state: State, timestep: float, out: np.ndarray) -> None:
+        """A hook: as `mixing_coefficients`, for mixing applied to the start-of-step composition before it burns: the
+        choice for mixing that carries fuel into shells where it burns within a step, whose abundance at the step's
+        end is then the burned-down one that the energy rate needs (pyrec.physics.thermohaline). Default: nothing."""
 
 
 class DiffusionBase(Family):
@@ -1115,7 +1190,7 @@ class RotationBase(Family):
     """
 
     NAME = 'rotation'
-    ROUTINES = ('getrot', 'getw', 'seculr', 'rotmix', 'vcirc')
+    ROUTINES = ('getrot', 'getw', 'seculr', 'rotmix', 'vcirc', 'wind', 'mwind', 'cowind', 'mcowind')
 
     def __call__(self, state: State, start: State, timestep: float) -> None:
         """Evolve Omega and j over the step (transport and surface loss), mix, and update the distortion terms, in
@@ -1143,7 +1218,8 @@ class RotationBase(Family):
 
 
 class MassLossBase(Family):
-    """Winds, magnetic braking, and accretion (accretion is mass loss with the other sign).
+    """Mass loss and accretion (accretion is mass loss with the other sign); the magnetized wind's torque is the
+    rotation family's.
 
     Open to other recipes (docs/design.md, Room to grow): `rate(state)` is the signed mass change rate (negative for
     winds, positive for accretion), and the stage applies it; the recipe is the family's, not the base's (Reimers, a
@@ -1152,7 +1228,7 @@ class MassLossBase(Family):
     """
 
     NAME = 'mass_loss'
-    ROUTINES = ('massloss', 'mdot', 'wind', 'mwind')
+    ROUTINES = ('massloss', 'mdot')
 
     def __call__(self, state: State, timestep: float) -> float:
         """Change the star's mass over the step, in place (stage 3).

@@ -55,7 +55,8 @@ class SolveResult(NamedTuple):
 
 class SolverBase(Family):
     """The structure solver: the Henyey iteration (CRRECT's levels 1-4), whose loop over the shells (COEFFT) calls the
-    eos, opacity, convection, and network families' kernels, and whose outer boundary condition is the atmosphere's.
+    eos, opacity, convection, and network families' kernels, and whose outer boundary condition is the translated
+    SURFBC's (nothing calls the atmosphere family's `boundary` yet).
 
     Room for later directions (nothing new built, nothing ruled out):
 
@@ -65,13 +66,13 @@ class SolverBase(Family):
       automatic differentiation).
     - Diagnostics: `residuals(state)` reports the equations' residuals per shell, and a SolveResult may carry them.
     - Failure: a failed solve returns SolveResult(converged=False, ...) and leaves the retry to the Model (from
-      `start`, with a shorter step; off by default, as YREC stops).
+      `start`, with a shorter step: run.retry_failed_step, on by default, as in YREC).
     - Settings (iteration counts, tolerances, damping) belong to the solver's own configuration, not to the
       signature of `__call__`.
     """
 
     NAME = 'solver'
-    ROUTINES = ('crrect', 'coefft', 'hsolve', 'reduce', 'simeqc')
+    ROUTINES = ('crrect', 'coefft', 'hsolve', 'reduce')
 
     def __call__(self, state: State, start: State | None, physics: Physics | None, timestep: float) -> SolveResult:
         """Solve the structure at fixed composition over one step, in place.

@@ -34,6 +34,28 @@ except ImportError:  # the plain Python still runs
 USE_NUMBA = HAVE_NUMBA and not os.environ.get("PYREC_NO_NUMBA")
 
 
+def _cache_for_shells() -> None:
+    """A Numba cache of its own for a run whose maximum number of shells is not YREC's 5000 (PYREC_SHELLS, which
+    dimensions_mod reads): Numba takes a module's global as a constant when it compiles a kernel, and a kernel loaded
+    from its disk cache keeps the value it was compiled with, so kernels that read JSON (microdiff_mte's, for one)
+    compiled for 5000 shells must not serve a run with another number. The folder is NUMBA_CACHE_DIR's (or
+    ~/.cache/pyrec/numba) subfolder shells<N>; generated chains follow, since gen.py reads NUMBA_CACHE_DIR. Run at
+    import, before any kernel is decorated (Numba picks a kernel's cache folder then)."""
+    shells = int(os.environ.get("PYREC_SHELLS", "").strip() or 5000)
+    given = os.environ.get("NUMBA_CACHE_DIR", "")
+    base = given or os.path.join(os.path.expanduser("~"), ".cache", "pyrec", "numba")
+    if re.fullmatch(r"shells\d+", os.path.basename(base)):
+        base = os.path.dirname(base)              # inherited from a parent process with a shell count of its own
+    folder = base if shells == 5000 else os.path.join(base, f"shells{shells}")
+    if not HAVE_NUMBA or folder == given or (shells == 5000 and not given):
+        return
+    os.environ["NUMBA_CACHE_DIR"] = folder
+    numba.config.CACHE_DIR = folder
+
+
+_cache_for_shells()
+
+
 def _skip_blas_check() -> None:
     """Numba's BLAS check, run without importing scipy.linalg (about 0.09 s of every run's startup).
 

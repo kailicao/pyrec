@@ -53,7 +53,6 @@ from pyrec._translated.opacity.getopac import _getopac_point as opacity_point
 # the chain's gradient
 from pyrec._translated.convection.tpgrad import _tpgrad_point as convection_point
 from pyrec.support.hook import eqstat  # the installed EOS family's plain code
-from pyrec._translated.opacity.getopac import getopac
 from pyrec._translated.utilities.intrp2 import intrp2
 from pyrec.support import hook as families  # the installed convection family (hook.py)
 from pyrec._translated.rotation.viscos import viscos
@@ -140,7 +139,8 @@ def physic(fp: np.ndarray, ft: np.ndarray, hcomp: np.ndarray, hd: np.ndarray, hg
             tl, 0.0, pl, 0.0, dl, 0.0, x, z, 0.0, 0.0, 0.0, fxion, 0.0, 0.0,
             0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
             lderiv, latmo, ksaha)
-        o, ol, qod, qot = getopac(dl, tl, x, z, 0.0, 0.0, 0.0, 0.0, fxion)
+        # The installed opacity family's plain code (the default's: the translated getopac).
+        o, ol, qod, qot = families.opacity().plain(dl, tl, x, z, np.ascontiguousarray(hcomp[:, im]), fxion)
         dpmix_mod.iovim = im
         (dele, delr, qact, qacp, qacr, vel, lconv) = families.convection().plain(  # the convection family's
             tl, t, pl, p, d, rl, sl, b, o, qdt, qdp, qot, qod, qcp, 0.0,
@@ -269,7 +269,7 @@ def chain(start: int, m: int, ksaha: int, hs: np.ndarray, ht: np.ndarray, hp: np
     cm = condopacp_mod
     opac = (nml.tmolmin, nml.tmolmax, nml.lalex06, a.ze, a.xe, cmp.zenv, nml.optol, newopac_mod.l2z, nml.lopal95,
             tgr[1], tgr[getopal95_mod.NUMT], acdpth_mod.ladon and acdpth_mod.lacout, llot95_mod.ztab,
-            nml.lcondopacp, nml.lcondopacp and cm.krun != 12345, nml.lpurez)
+            nml.lcondopacp, nml.lcondopacp and cm.krun != 12345, nml.lpurez, families.opacity_everywhere())
     stage, im, ksaha, kssahax = families.chains()._physic_nb(
         start, m, ksaha, hs, ht, hp, hr, hl, hcomp, hd, fp, ft, cmixl, lc, sdel, so, cp, sqdt, svel, fxion, opac,
         nml.ldh, ist, fst, _buf, esac06_mod.eos_tuple(), eqstat2_mod.eq2_tuple(), families.eos().kernel_args(),
@@ -316,7 +316,7 @@ def _physic_nb(start: int, m: int, ksaha: int, hs: np.ndarray, ht: np.ndarray, h
 
     """
     (tmolmin, tmolmax, lalex06, ze, xe, zenvo, optol, l2z, lopal95, tgr1, tgrn, ladonacout, ztab, lcondopacp,
-     nocond, lpurez) = opac
+     nocond, lpurez, op_everywhere) = opac
     idtscv = ist[0]
     idp = ist[1]
     k3 = ist[2]
@@ -362,6 +362,8 @@ def _physic_nb(start: int, m: int, ksaha: int, hs: np.ndarray, ht: np.ndarray, h
                 ok = False
         if nocond:
             ok = False
+        if op_everywhere:                   # an opacity family that is not YREC's: its kernel takes every point
+            ok = True
         if not ok:
             stage = 1
             break
@@ -423,7 +425,7 @@ def _physic_nb(start: int, m: int, ksaha: int, hs: np.ndarray, ht: np.ndarray, h
             f15 = 1
 
         # The opacity.
-        o, ol, qod, qot, gstat = opacity_point(dl, tl, x, z, fxion, gop)
+        o, ol, qod, qot, gstat = opacity_point(dl, tl, x, z, comp, fxion, gop)
         if gstat != 0:
             _eos_to_buf(buf, r)
             stage = 3

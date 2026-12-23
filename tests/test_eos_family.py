@@ -141,6 +141,7 @@ def test_hook():
         families._installed.pop("eos", None)
         assert type(families.eos()) is EOS                   # the default when pyrec imports
         assert families.PyrecEOS.point is eqstat2._eos_point
+        _set_from(0)
         ea = families.eos_chain_args()
         assert len(ea) == 4 and ea[2] is eqsaha.sv and len(ea[1]) == len(eqstat.eos_args()) and ea[3].shape == (16,)
         calls = []
@@ -154,7 +155,6 @@ def test_hook():
         from pyrec._translated.solver import physic                     # their eqstat is families.eqstat now
         from pyrec._translated.convection import sconvec                     # their eqstat is families.eqstat now
         assert physic.eqstat is families.eqstat and sconvec.eqstat is families.eqstat
-        _set_from(0)
         f = np.zeros(4)
         families.eqstat(5.0, 0.0, 10.0, 0.0, 0.0, 0.0, 0.7, 0.02, 0.0, 0.0, 0.0, f, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
                         0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, True, False, 0)

@@ -11,17 +11,20 @@ from pyrec._translated.eos import debhu_mod
 from pyrec._translated.io import iounits_mod
 from pyrec._translated.io import nmlpar_mod
 from pyrec.support.hook import eqstat  # the installed EOS family's plain code
-from pyrec._translated.opacity.getopac import getopac
 from pyrec.support import hook as families  # the installed convection family (hook.py)
 
 # Local kept between calls (SAVE): the ionization fractions from eqstat.
 fxion = np.zeros(4)
 
 
+_comp = np.zeros(16)                         # the shell's composition (_load_debhu), for the opacity
+
+
 def _load_debhu(hcomp: np.ndarray, j: int) -> None:
     """Load shell j's composition for the Debye-Hueckel correction in
     eqstat (the block the Fortran repeats three times)."""
 
+    _comp[:] = hcomp[:, j]                   # the shell's composition, for the opacity family (_gradients)
     if nmlpar_mod.ldh:
         debhu_mod.xxdh = hcomp[1, j]
         debhu_mod.yydh = hcomp[2, j] + hcomp[4, j]
@@ -42,7 +45,7 @@ def _gradients(tl: float, pl: float, dl: float, rl: float, sl: float, b: float, 
         tl, 0.0, pl, 0.0, dl, 0.0, x, z, 0.0, 0.0, 0.0, fxion, 0.0, 0.0,
         0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
         lderiv, latmo, ksaha)
-    o, ol, qod, qot = getopac(dl, tl, x, z, 0.0, 0.0, 0.0, 0.0, fxion)
+    o, ol, qod, qot = families.opacity().plain(dl, tl, x, z, _comp, fxion)    # the installed opacity family's
     (dele, delr, qact, qacp, qacr, vel, lconv) = families.convection().plain(  # the convection family's
         tl, t, pl, p, d, rl, sl, b, o, qdt, qdp, qot, qod, qcp, 0.0,
         0.0, dela, qdtt, qdtp, qat, qap, 0.0, 0.0, 0.0, qcpt, qcpp,

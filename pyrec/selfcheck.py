@@ -7,7 +7,8 @@ clone; the run's files go to a temporary folder. Its .track is then compared wit
 the file's SHA-256 with its version line dropped, the same from YREC at 7be4133 with its three pull requests merged and
 from pyrec, on Linux x86-64 (reference.json says with what). Identical: exit status 0. Otherwise the track's rows and
 last row are printed beside the reference's, exit status 1; on another platform or with other libraries, the last digits
-may differ (docs/conventions.md, Bit for bit). The first run into an empty Numba cache compiles for a few minutes.
+may differ (docs/checks/whole-runs.md, Bit for bit on every computer). The first run into an empty Numba cache compiles
+for a few minutes.
 """
 
 import hashlib
@@ -49,5 +50,9 @@ def main() -> int:
         print(f'pyrec --check: identical to the reference ({rows} models)')
         return 0
     print(f"pyrec --check: the track differs from the reference ({ref['made_by']})\n"
-          f"  rows: {rows}, the reference's {ref['rows']}\n  last row:      {last}\n  the reference: {ref['last_row']}")
+          f"  rows: {rows}, the reference's {ref['rows']}\n  last row:      {last}\n"
+          f"  the reference: {ref['last_row']}\n"
+          "  With other libraries than the reference's (glibc, NumPy, Numba) the last digits can differ; to\n"
+          "  tell that from a broken install, in a clone of pyrec run BENCH_CASES=pyrec/check bench/survey.sh\n"
+          "  with YREC_EXE set to YREC built here: it runs the case by both and compares every file.")
     return 1

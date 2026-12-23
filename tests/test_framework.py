@@ -4,6 +4,9 @@ Run from the repository: PYTHONPATH=. python -m pytest -q tests/test_framework.p
 """
 
 import os
+import subprocess
+import sys
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -264,6 +267,27 @@ def test_failed_step_retried_from_start_by_default():
     assert m.state.composition[1, 1] == x0 - 1e-3
 
 
+def test_control_values_go_into_the_history():
+    # A control that returns what it set leaves it in the step's history row, so that the run can be reproduced; a
+    # retried step runs its controls once.
+    log = Log()
+    m = new_model(log, fail_times=1)
+
+    def evolving_alpha(model):
+        model.config.settings.setdefault('convection', {})['mixing_length'] = alpha = 1.8 + 0.1 * model.state.age
+        return {'mixing_length': alpha}
+
+    m.controls.append(evolving_alpha)
+    m.controls.append(lambda model: log.calls.append('control'))
+    m.run(n_steps=2)
+    solves = [c for c in log.calls if c.startswith('solve')]
+    assert log.calls.count('control') == 2 and len(solves) == 3     # one retry, the controls once a step
+    assert [row['mixing_length'] for row in m.history.rows] == [1.8, 1.8 + 0.1 * m.history.rows[0]['age']]
+    plain = new_model(Log())
+    plain.model()
+    assert 'mixing_length' not in plain.history.rows[0]
+
+
 def test_copy_is_independent():
     log = Log()
     m = new_model(log)
@@ -356,9 +380,44 @@ def test_grid_calibrate_matches_the_target():
     a, x = g.points[-1][('convection', 'mixing_length', 0)], g.points[-1][('run', 'envelope_x', 0)]
     assert g.calibrated.config.get('convection', 'mixing_length') == [a] and 1.0 < a < 3.0 and 0.6 < x < 0.8
     assert c.get('convection', 'mixing_length') == [1.8]    # the configuration given is not changed
+    # A vector setting named whole (each kind card the same value), and one value set in two places.
+    two = Config({'convection': {'mixing_length': [1.8, 1.8]}, 'run': {'envelope_x': [0.70, 0.70]},
+                  'unmapped': {'rsclx': [0.70]}})
+    tied = [('run', 'envelope_x'), ('unmapped', 'rsclx', 0)]
+    h = Grid.calibrate(two, State(jmax=JMAX), [('convection', 'mixing_length'), tied],
+                       lambda m: m.measured, target, 1e-8, delta=(0.01, 0.001), make_model=SolarStandIn)
+    assert [list(q.values()) for q in h.points] == [list(q.values()) for q in g.points]     # the same tries
+    x = h.points[-1][('run', 'envelope_x')]
+    done = h.calibrated.config
+    assert done.get('run', 'envelope_x') == [x, x] and done.get('unmapped', 'rsclx') == [x]
+    assert len(set(done.get('convection', 'mixing_length'))) == 1
+    with pytest.raises(ValueError, match='different values'):
+        Grid.calibrate(Config({'run': {'envelope_x': [0.70, 0.71]}}), State(jmax=JMAX), [('run', 'envelope_x')],
+                       lambda m: m.measured, (0.3,), 1e-8, make_model=SolarStandIn)
+    with pytest.raises(ValueError, match='start from different ones'):
+        Grid.calibrate(Config({'run': {'envelope_x': [0.70]}, 'unmapped': {'rsclx': [0.30]}}), State(jmax=JMAX), [tied],
+                       lambda m: m.measured, (0.3,), 1e-8, make_model=SolarStandIn)
+    with pytest.raises(ValueError, match='whole case runs'):
+        Grid.calibrate(c, State(jmax=JMAX), [('run', 'envelope_x')], lambda m: m.measured, (0.3,), 1e-8,
+                       make_model=SolarStandIn, processes=2)
     with pytest.raises(ValueError):
         Grid.calibrate(Config({'convection': {'mixing_length': [[1.8], [2.0]]}}), State(jmax=JMAX),
                        [('convection', 'mixing_length', 0)], lambda m: m.measured, (0.3,), 1e-8)
+
+
+def test_grid_calibrate_in_parallel_makes_the_same_tries(monkeypatch, tmp_path):
+    from pyrec.grid import CaseRun, case_runs
+
+    def run(self, n_steps=None):
+        a, x = self.config.get('convection', 'mixing_length')[0], self.config.get('run', 'envelope_x')[0]
+        self.model = (2.0 - 2.5 * x + 0.05 * a + 0.02 * a * x, 0.3 * x + 0.4 / a)
+        return Outcome.END
+    monkeypatch.setattr(CaseRun, 'run', run)
+    c = Config({'convection': {'mixing_length': [1.8]}, 'run': {'envelope_x': [0.70]}})
+    one, two = (Grid.calibrate(c, None, [('convection', 'mixing_length'), ('run', 'envelope_x')], lambda m: m.model,
+                               (0.30, 0.43), 1e-8, delta=(0.01, 0.001), processes=n,
+                               make_model=case_runs(tmp_path / str(n))) for n in (1, 2))
+    assert two.calibrated is not None and two.points == one.points
 
 
 @pytest.mark.skipif(not (SAMPLE / f"{SAMPLE_STEM}.nml1").exists(), reason='YREC sample case not found')
@@ -377,3 +436,109 @@ def test_matrix_setting_is_an_axis_only_as_a_list_of_matrices():
     m = [[1.0, 2.0], [3.0, 4.0]]
     assert Config({'solver': {'tolerances': m}}).axes() == []
     assert len(Config({'solver': {'tolerances': [m, m]}}).expand()) == 2
+
+
+def test_a_default_family_needs_a_setup():
+    """In a process with no setup, YREC's constants are 0 and its tables empty: evaluated there, a default family
+    raises instead of returning wrong numbers."""
+    code = """
+import numpy as np
+from pyrec.physics.convection import Convection
+from pyrec.physics.eos import EOS
+from pyrec.physics.network import Network
+from pyrec.physics.opacity import Opacity
+from pyrec.physics.atmosphere import Atmosphere
+a = np.array([7.0])
+calls = [lambda: EOS()(a + 10.0, a, 0.7, 0.02), lambda: Opacity()(a - 5.0, a, 0.7, 0.02),
+         lambda: Convection().kernel_args(), lambda: Network().kernel_args(),
+         lambda: Atmosphere()(0.0, 3.76, 33.3, 0.7, 0.02, 1.7)]
+for call in calls:
+    try:
+        call()
+    except RuntimeError as err:
+        assert 'pyrec.setup' in str(err)
+    else:
+        raise SystemExit('no error')
+print('refused', len(calls))
+"""
+    out = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True,
+                         cwd=Path(__file__).resolve().parents[1])
+    assert out.stdout.strip().endswith('refused 5'), out.stdout + out.stderr
+
+
+@pytest.mark.skipif(not (SAMPLE / f"{SAMPLE_STEM}.nml1").exists(), reason='YREC sample case not found')
+def test_setup_gives_the_yale_eos_its_mixture(tmp_path):
+    """After `pyrec.setup` with OPAL's tables off, the Yale EOS on arrays has the surface's mixture and finds its
+    density: at log P = 20.2166 and log T = 8.0733, helium at 4.309 and half carbon and oxygen at 4.355 (MESA's EOS),
+    within 0.01 dex. Without a mixture it raises."""
+    code = """
+import sys
+import numpy as np
+import pyrec
+from pyrec.physics.eos import EOS
+config = pyrec.Config(pyrec.config.from_namelists(sys.argv[1], sys.argv[2]))
+config.settings['eos']['opal2006'] = False
+if sys.argv[3] == 'none':
+    for group, key in (('run', 'envelope_z'), ('unmapped', 'rsclz')):
+        config.settings[group][key] = [0.0] * len(config.settings[group][key])
+yrec = sys.argv[5]
+pyrec.setup(config, output=sys.argv[4], yrec_input=yrec + '/input', yrec_start=yrec + '/startmodels')
+print(*EOS()(20.2166, 8.0733, 0.0, np.array([0.0188, 0.5])).log_density)
+"""
+    for case in ('surface', 'none'):
+        decks = [str(SAMPLE / f'{SAMPLE_STEM}.nml{i}') for i in (1, 2)]
+        out = subprocess.run([sys.executable, '-c', code, *decks, case, str(tmp_path / case), str(SAMPLE.parents[1])],
+                             capture_output=True, text=True, cwd=Path(__file__).resolve().parents[1])
+        if case == 'none':
+            assert 'no surface mixture' in out.stderr, out.stdout + out.stderr
+        else:
+            got = [float(v) for v in out.stdout.split()[-2:]]
+            assert np.allclose(got, [4.309, 4.355], atol=0.01), out.stdout + out.stderr
+
+
+def test_eos_on_a_grid_has_a_density_or_nan(tmp_path):
+    """With OPAL's table on, over a wide range of log P and log T: `EOS()` gives a density that rises with the pressure,
+    and NaN, with all that follows from it, only where the pressure is below the radiation's."""
+    code = """
+import sys
+import numpy as np
+import pyrec
+from pyrec.physics.eos import EOS
+yrec = sys.argv[4]
+pyrec.setup(pyrec.Config(pyrec.config.from_namelists(sys.argv[1], sys.argv[2])), output=sys.argv[3],
+            yrec_input=yrec + '/input', yrec_start=yrec + '/startmodels')
+t, p = np.meshgrid(np.linspace(3.8, 8.5, 48), np.linspace(4.0, 25.0, 43))
+r = EOS()(p, t, 0.7, 0.0165)
+rho = np.array(r.log_density)
+lost = np.isnan(rho)
+assert np.array_equal(lost, np.isnan(r.cp)) and np.array_equal(lost, np.isnan(r.d2lnrho_dlnt2))
+assert np.array_equal(lost, 10.0 ** p <= 2.5219e-15 * 10.0 ** (4.0 * t))       # no gas beside the radiation
+slope = np.diff(rho, axis=0) / np.diff(p, axis=0)        # d log rho / d log P
+assert np.nanmin(slope) > 0.4
+print('covered')
+"""
+    decks = [str(SAMPLE / f'{SAMPLE_STEM}.nml{i}') for i in (1, 2)]
+    out = subprocess.run([sys.executable, '-c', code, *decks, str(tmp_path / 'out'), str(SAMPLE.parents[1])],
+                         capture_output=True, text=True, cwd=Path(__file__).resolve().parents[1])
+    assert out.stdout.strip().endswith('covered'), out.stdout + out.stderr
+
+
+def test_plain_alone_warns():
+    """A family with a `plain` of its own and its parent's `point` is warned of when it is defined; with both, not."""
+    from pyrec.physics.opacity import Opacity
+    from pyrec.support import accel
+    with pytest.warns(UserWarning, match='overrides `plain` but not `point`'):
+        type('Half', (Opacity,), {'plain': lambda self, *args: None})
+    with warnings.catch_warnings():
+        warnings.simplefilter('error')
+        type('Whole', (Opacity,), {'plain': lambda self, *args: None,
+                                   'point': staticmethod(accel.njit(lambda *args: None))})
+
+
+def test_composition_is_species_first():
+    from pyrec.physics import _species_first
+    one = np.arange(16.0)
+    assert _species_first(one, (2, 3)).shape == (16, 6) and _species_first(np.ones((16, 2, 3)), (2, 3)).shape == (16, 6)
+    assert np.array_equal(_species_first(one.tolist(), ()), one[:, None])
+    with pytest.raises(ValueError, match='species first'):
+        _species_first(np.ones((5, 16)), (5,))

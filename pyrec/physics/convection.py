@@ -28,6 +28,7 @@ from pyrec._translated.convection import dpmix_mod
 from pyrec._translated.io import nmlpar_mod
 from pyrec._translated.convection import tpgrad as _tpgrad
 from pyrec._translated.convection.tpgrad import _tpgrad_nb
+from pyrec.family import needs_setup
 from pyrec.physics import ConvectionBase
 from pyrec.state import State
 
@@ -57,17 +58,15 @@ def _yrec_fields() -> dict[str, str]:
 
 
 class Convection(ConvectionBase):
-    """YREC's convection (tpgrad.f): the Schwarzschild test, then in convective regions the mixing-length cubic for
-    the actual gradient and the convective velocity (Cox and Giuli's form), adiabatic above TGCUT and in an adiabatic
-    overshoot region (LADOV); the zones by convec.f (overshoot by oversh.f), the composition by mix.f (with
-    semiconvection, sconvec.f), and the full mixing of the zones by mixcz.f.
+    """YREC's convection: the Schwarzschild test and mixing-length theory (tpgrad.f), the zones (convec.f) with step
+    overshoot (oversh.f), which mixes the composition and leaves the gradient unless LADOV, semiconvection (sconvec.f),
+    and the instant mixing of each zone (mix.f, mixcz.f).
+    The site's page The families, section `convection`, has its overshoot's limits, settings, and known bugs."""
 
-    `point` is the translated tpgrad kernel (tpgrad._tpgrad_nb, unchanged) on the family's data (tpgrad.data_in(): the
-    constants and settings); its status 1 (the negative square root's stop, the cubic's non-convergence) goes to
-    `plain`, the translated tpgrad, as in the translated routines. The kernel holds the spots' correction (SPOTF,
-    SPOTX, LSDEPTH), so `serves()` is always True.
-
-    """
+    # `point` is the translated tpgrad kernel (tpgrad._tpgrad_nb, unchanged) on the family's data (tpgrad.data_in(): the
+    # constants and settings); its status 1 (the negative square root's stop, the cubic's non-convergence) goes to
+    # `plain`, the translated tpgrad, as in the translated routines. The kernel holds the spots' correction (SPOTF,
+    # SPOTX, LSDEPTH), so `serves()` is always True.
 
     # The translated routines (file.f:routine) and stage kernels (module.kernel) each stage method wraps, for the
     # generated tree.
@@ -94,6 +93,7 @@ class Convection(ConvectionBase):
                           d.lsdepth)
 
     def kernel_args(self):
+        needs_setup(type(self).__name__)
         return _tpgrad.data_in()
 
     def serves(self) -> bool:

@@ -64,6 +64,8 @@ def _e(v, w, d, e=2, scale=1):
     """Fortran Ew.d (Ee) under the scale factor 1P (scale=1: d.ddd) or 0P
     (scale=0: 0.ddd). With e = 2 an exponent beyond 99 drops the 'E', as
     Fortran does; a field too narrow is filled with '*'."""
+    if not math.isfinite(v):
+        return iounits_mod.not_finite(v, w)
 
     digits = d + 1 if scale == 1 else d
     m, x = f"{v:.{digits - 1}E}".split('E')
@@ -177,13 +179,13 @@ def _form_120(ints: list, reals: list) -> str:
 
 def _form_160(ints: list, reals: list) -> str:
     """FORMAT 160, the neutrino fluxes (reals: FLUXTOT(1..8))."""
-    return " NEUTRINOS 1E10/CM^2/S PP,PEP,HEP,BE7,B8,N13,O15,F17:" + _es(reals, 9, 2)  # YREC's fix of wrtout.f bug 2
+    return " NEUTRINOS 1E10/CM^2/S PP,PEP,HEP,BE7,B8,N13,O15,F17:" + _es(reals, 9, 2)  # YREC's pull request #77
 
 
 def _form_2160(ints: list, reals: list) -> str:
     """FORMAT 2160, the detectors' rates (reals: 7Li, 37Cl, 71Ga, 81Br, 98Mo, 115In)."""
     fl7li, fl37cl, fl71ga, fl81br, fl98mo, fl115in = reals
-    return (f" NEUTRINO CAPTURE RATES (SNU): 7Li={_e(fl7li, 9, 2)}"  # YREC's fix of wrtout.f bug 2
+    return (f" NEUTRINO CAPTURE RATES (SNU): 7Li={_e(fl7li, 9, 2)}"  # YREC's pull request #77
             f" 37Cl={_e(fl37cl, 9, 2)} 71Ga={_e(fl71ga, 9, 2)}"
             f" 81Br={_e(fl81br, 9, 2)} 98Mo={_e(fl98mo, 9, 2)}"
             f" 115In={_e(fl115in, 9, 2)}")

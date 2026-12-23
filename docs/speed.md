@@ -151,6 +151,13 @@ A kernel with `eqstat2`'s signature (57 scalars and two structures, 28 values re
 
 **Calls between kernels,** measured on `osplin`'s chain (31,992 evaluations): split as pyrec has them, 145 to 147 µs; merged by hand, 69 to 94 µs; split with `inline='always'` on the small functions, 77 to 78 µs; all bit-identical. In the LLVM IR every kernel-to-kernel call site stays a call. For the envelope this costs little (a derivative call is 25 to 40 µs); it matters for chains of tiny functions called millions of times (`osplin`'s: 6.1 million calls each of `cases`, `choose`, and `spline`). So `inline='always'` is set on the small kernels of the structure, the evolution, and the EOS and opacity chains (`quadeos06`, `t6rinteos06`, `gmass06`, `interp`, `intrp2`, `kspline`, `ksplint`, `condopacp`, and others). On `osplin`'s chain with 4,000 intervals (32,000 points): 246 µs inlined against 281 µs, less than the 1.6 to 2.1 times measured with 8 points an interval. Not set on the chains' other callees: A derivative call takes 25 to 40 µs, where a call's few nanoseconds do not show.
 
+**COEFFT's calls at each point, measured again (Dec 17, 2026).** COEFFT's kernel makes one EOS and one opacity call a point, with nothing computed twice. On 200 models of the 9 Msun TAHB case (`Test_m9p0feh+0p0GS98_base_TAHB`, about 1,000 points, 4.9 ms a call), a run with the EOS family calling YREC's EOS twice at each point, and one with the opacity family doing the same, measure the families' share. The EOS is about 3.1 ms of the 4.9 (62%, about 3.1 µs a point), the opacity 0.8 ms (17%, 0.8 µs a point), and the rest of the kernel 1.0 ms. The EOS's 3.1 µs is below the Fortran's 5.1 µs a call in the table above, which was measured on other points (the solar case's model 23). The opacity's 0.8 µs is above the Fortran's 0.54 µs. The changes that would keep the bits leave little:
+
+- The table searches start from the previous point's indices (the EOS's `opal_k3`, `opal_l2`; condopacp's HUNT guesses).
+- condopacp's interpolation weights in ρ are the same in its 24 calls a point, but the helpers are pure and compiled into the kernel, where LLVM's common-subexpression pass computes identical arithmetic once.
+
+So the gain would be under 2% of COEFFT. A change to the interpolations' order of operations would change the bits. In the examples' three slowest cases, COEFFT is 69% to 72% of the run, and pyrec takes 0.85 to 0.87 of the Fortran's time (444, 480, and 524 s against 512, 563, and 613 s).
+
 ### Reference counting
 
 **The EOS kernels' gap to gfortran was Numba's reference counting, not the arithmetic.** Every call between kernels that passes an array makes Numba's runtime increment and decrement the array's count, each an atomic instruction; `esac06`'s kernel passes about 30 arrays to `t6rinteos06`, `gmass06`, and `radsub06`, is called with 30, and its LLVM IR held 43 `NRT_incref` and 199 `NRT_decref` call sites. The other suspects were not the cause: The small utilities were already inlined by LLVM, every array is C-contiguous, and bounds checks are off.
@@ -219,7 +226,7 @@ The warm run's peak was 0.27 to 0.29 GB throughout, and every run's outputs were
 
 ### The cold run, and filling the cache
 
-A run into an empty cache compiles for about 76 s first on the second computer; on the first, the ZAMS case's cold run took 84.8 s. Two ways to fill the cache before a run:
+How long a first run compiles depends on what the case reaches and on pyrec's version (76 s here, 181 s for the installed package's check on Dec 17, 2026). A run into an empty cache compiled for about 76 s first on the second computer; on the first, the ZAMS case's cold run took 84.8 s. Two ways to fill the cache before a run:
 
 - **In parallel, not adopted.** From a warm cache's recorded signatures, filling the cache in parallel works (213 signatures, none failed) but took 98.6 s with 8 workers against about 76 s in one process on the second computer, since the generated chains are one nested tree that every worker compiles again. On the first computer, the kernels compiled first in 4 processes (62.3 s, 3.2 to 3.5 times the CPU, about 2 GB), then the run 11.0 s on that cache: 14% less wall time than the cold run.
 - **A warm-up, kept as an optional script,** `scripts/warmup.py`, with the signatures of all 51 cases (idea 28 above).

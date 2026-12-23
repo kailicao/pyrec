@@ -591,8 +591,9 @@ def _eqstat2_kv(tl: float, t: float, pl: float, p: float, dl: float, d: float, x
     esac06.eos_tuple(), and gs, eq2_tuple(): EQ2_CHECKED + EQ2_FIXED). The block that never runs (LSCVD) is left out.
     Returns eqstat2's 22 values, then scveos_mod's idtscv and idp, the messages (flags: 1 BETA < 0, its value in
     gs.fo; 2 eqsaha did not converge; 4 eqrelv did not; 8 OPAL's table failed; 16 ksplint stopped in eqscve, the
-    values returned being eqscve's inputs), and esac06's status, density (0.0 if not called), and T6 for
-    esac06.finish.
+    values returned being eqscve's inputs; 32 with 4: eqrelv's failure was in the fully ionized branch, which returns
+    D and the second derivatives as they came in; 64 with 32: OPAL 2006 then set D), and esac06's status, density
+    (0.0 if not called), and T6 for esac06.finish.
 
     """
 
@@ -669,7 +670,10 @@ def _eqstat2_kv(tl: float, t: float, pl: float, p: float, dl: float, d: float, x
             clni, gs.dval, gs.etat8, gs.dtable, gs.iden, ldh, etadh0, etadh1, cdh, gs.dhnue, gs.zdh, xxdh, yydh, zzdh,
             gs.rwk, gs.rfail)
         if gs.rfail[0] != 0.0:
-            flags = flags | 4
+            # 32: here, in the fully ionized branch, EQRELV returns its inputs D, QCP, DELA, and the second derivatives
+            # unchanged, which in the Fortran are the caller's variables (coefft's: the previous point's, or at
+            # point 1 its last call's).
+            flags = flags | 4 | 32
     else:
         # Saha, and with LSCV the SCV equation of state in its place but for the derivatives (Fortran lines 181–187).
         (dl, d, rmu, emu, qdt, qdp, qcp, dela, qdtt, qdtp, qat, qap, qcpt, qcpp, ksaha) = _eqsaha_nb(
@@ -770,6 +774,8 @@ def _eqstat2_kv(tl: float, t: float, pl: float, p: float, dl: float, d: float, x
                 l2 = st[3]
             fac, ltab, lramp = _eqbound06_nb(t, d10o, 0.0, False, False, es.rho, es.t6a, es.nta, es.nra, k3, l2)
             if ltab:
+                if flags & 32:
+                    flags = flags | 64       # OPAL 2006 sets D from DL, and QCP and DELA from its own or a ramp
                 if not lramp:
                     dl = d10o
                     d = 10.0**dl
