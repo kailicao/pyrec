@@ -17,6 +17,7 @@ itimeco, j : The first-call flag, and a DO index whose leftover value the Fortra
 
 """
 
+import math
 import sys
 
 import numpy as np
@@ -70,6 +71,8 @@ def _e0p(v: float, w: int, d: int) -> str:
         beyond 99, and '*' * w if it still does not fit (checked against
         gfortran 13.3.0 on 48,204 fields, Nov 15, 2026).
     """
+    if not math.isfinite(v):
+        return iounits_mod.not_finite(v, w)
     m, x = f"{v:.{d - 1}E}".split('E')
     sign = '-' if m.startswith('-') else ''
     digits = m.lstrip('-').replace('.', '')

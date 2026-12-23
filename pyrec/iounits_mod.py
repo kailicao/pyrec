@@ -35,6 +35,8 @@ import os
 import re
 import sys
 
+import numpy as np
+
 from pyrec import npyio
 
 # The unit numbers (Fortran lines 24–52).
@@ -87,13 +89,15 @@ def lazy_open(flag: bool) -> None:
     _pending.clear()
 
 
-def open(unit, name, status='UNKNOWN', form='FORMATTED', access='SEQUENTIAL'):
+def open(unit, name, status='UNKNOWN', form='FORMATTED', access='SEQUENTIAL', err=False):
     """OPEN(unit, FILE=name, STATUS=status): connect a unit to a file.
 
     status is Fortran's: 'OLD' (must exist; opened for reading only),
     'NEW' (must not exist), 'REPLACE', 'SCRATCH' or 'UNKNOWN' (kept if it
     exists, positioned at its start). form and access are accepted and
-    ignored (formatted, sequential).
+    ignored (formatted, sequential). err: the OPEN has an ERR= branch, so a
+    file that cannot be opened raises OSError for the caller to take that
+    branch; without it, the run stops as gfortran's runtime stops it.
 
     """
 
@@ -106,10 +110,10 @@ def open(unit, name, status='UNKNOWN', form='FORMATTED', access='SEQUENTIAL'):
     if _lazy:
         _pending[unit] = (name, status)
         return
-    _open_now(unit, name, status)
+    _open_now(unit, name, status, err)
 
 
-def _open_now(unit, name, status):
+def _open_now(unit, name, status, err=False):
     """The OPEN itself: the file connected in the mode its status asks."""
 
     if status == 'NEW' and _lazy and os.path.exists(name) and os.path.getsize(name) == 0:
@@ -122,7 +126,20 @@ def _open_now(unit, name, status):
         mode = 'w+'
     else:   # UNKNOWN
         mode = 'r+' if os.path.exists(name) else 'w+'
-    _units[unit] = builtins.open(name, mode)
+    if mode == 'r+' and not os.access(name, os.W_OK):
+        mode = 'r'  # as gfortran: a file it may not write is connected for reading
+    try:
+        _units[unit] = builtins.open(name, mode)
+    except (FileNotFoundError, FileExistsError, IsADirectoryError, PermissionError) as e:
+        if err:
+            raise                # the OPEN's ERR= branch, taken by the caller
+        # Not in the Fortran: gfortran's run-time error, which ends the run with exit status 2 (its message on
+        # stderr, without the line of the OPEN, which the Python does not know).
+        sys.stdout.flush()
+        print(f"At an OPEN (unit = {unit})\nFortran runtime error: Cannot open file '{name}': {e.strerror}\n"
+              "pyrec: the namelists' {YREC_INPUT}/... and {YREC_START}/... take the environment's YREC_INPUT and "
+              "YREC_START; a path without them is read from the current folder", file=sys.stderr)
+        raise SystemExit(2) from None
     if mode in ('w+', 'x+'):
         _at_end.add(unit)    # a new or emptied file: at its end
     else:
@@ -199,6 +216,15 @@ def iw(v: int, w: int) -> str:
     return text.rjust(w) if len(text) <= w else '*' * w
 
 
+def fw(v: float, w: int, d: int) -> str:
+    """A real in an Fw.d format: right-justified to w characters, or w asterisks when it does not fit, as gfortran
+    writes it (RSCLM = -10 in parmin's F9.6, format 452, the example m10000gs98z040000_prems). A NaN or an infinity
+    is not handled here."""
+
+    text = f"{v:.{d}f}"
+    return text.rjust(w) if len(text) <= w else '*' * w
+
+
 def list_real(x: float) -> str:
     """One REAL(8) item of a list-directed WRITE (`write(unit,*) ..., x`) as gfortran writes it: the separating blank,
     then 1PG25.17E3 editing: the value rounded to 17 significant digits, written in F form with 17 - k decimals and
@@ -217,6 +243,44 @@ def list_real(x: float) -> str:
         f = '%.*f' % (17 - k, a)
         return ' ' + (sign + (f if '.' in f else f + '.')).rjust(20) + ' ' * 5
     return ' ' + (sign + mant + 'E' + ('-' if int(e) < 0 else '+') + '%03d' % abs(int(e))).rjust(25)
+
+
+def list_items(*items) -> str:
+    """The record of a list-directed WRITE (`write(unit,*) items`) as gfortran writes it: a blank, then text as it is,
+    a float as `list_real` writes it, and an integer right-justified in 11 columns after its separating blank; a text
+    after a number is separated by a blank, a text after a text is not."""
+
+    out = '' if items and not isinstance(items[0], str) else ' '
+    number = False
+    for item in items:
+        if isinstance(item, str):
+            out += (' ' if number else '') + item
+            number = False
+        else:
+            out += list_real(float(item)) if isinstance(item, (float, np.floating)) else ' ' + str(int(item)).rjust(11)
+            number = True
+    return out
+
+
+def not_finite(v: float, w: int) -> str:
+    """A NaN or an infinity in an Fw.d or Ew.d field, as gfortran writes it: NaN, and Infinity where the field holds
+    it, else Inf; w asterisks where that does not fit either."""
+
+    sign = '-' if v < 0 else ''
+    text = 'NaN' if v != v else sign + ('Infinity' if len(sign) + 8 <= w else 'Inf')
+    return text.rjust(w) if len(text) <= w else '*' * w
+
+
+# A NaN or an infinity as Python's formats write it (nan, NAN, inf, INF), with the blanks before it.
+_NOT_FINITE = re.compile(r'(?: +|(?<![\w./-]))-?(?:nan|inf|NAN|INF)(?![\w./-])')
+
+
+def _named(text: str) -> str:
+    """A record with its NaNs and infinities as gfortran names them (`not_finite`). The field's width is taken as the
+    blanks before the value and the value: right for a NaN always, and for an infinity unless blanks of the format's own
+    come before a field narrower than 8, which then holds Infinity where gfortran writes Inf."""
+
+    return _NOT_FINITE.sub(lambda m: not_finite(float(m[0]), len(m[0])), text)
 
 
 def fortran_real(text: str, decimals: int = 0) -> float:
@@ -256,6 +320,8 @@ def write(unit, text):
     are the screen. As in a sequential file, what follows the record just
     written is cut off."""
 
+    if 'nan' in text or 'NAN' in text or 'inf' in text or 'INF' in text:
+        text = _named(text)
     if unit in (6, '*') and unit not in _units:
         print(text)
         return

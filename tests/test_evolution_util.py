@@ -684,12 +684,14 @@ def test_mix_zones_mean() -> None:
 
 @needs_gfortran
 def test_mix_clean() -> None:
-    """mix_clean against mix.f lines 468–475 (DO 180), abundances drawn around 0 and 1 to reach every clip."""
+    """mix_clean against mix.f lines 468–475 (DO 180), abundances drawn around 0 and 1 to reach every clip, and
+    a few NaNs, which the build at -O3 turns into 0."""
     rng = np.random.default_rng(RNG_SEED + 52)
     rows, py = [], []
     for k in range(N_ARRAY):
         hcomp = np.zeros((15, JSON))
         hcomp[:, :600] = rng.uniform(-0.1, 1.1, (15, 600))
+        hcomp[:, :600][rng.random((15, 600)) < 0.01] = np.nan    # what a failed burning leaves
         m, nspec = int(rng.integers(500, 600)), (15 if k % 2 else 11)
         rows.append([hcomp, m, nspec])
         h1 = np.zeros((16, JSON + 1))

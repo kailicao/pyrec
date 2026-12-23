@@ -58,15 +58,16 @@ def alsurfp(teffl: float, gl: float, lprt: bool, lalfail: bool) -> bool:
         for show in (lambda t: iounits_mod.write(ishort, t), print):
             show("")
             show(" ALSURFP: TEFFL greater than TeffLmax: ")
-            show(f"     TEFFLmin,TEFFL,TEFFLmax;  {a2.tefflmin} {teffl}"
-                 f" {a2.tefflmax}")
+            show(f"     TEFFLmin,TEFFL,TEFFLmax; {iounits_mod.list_real(a2.tefflmin)}{iounits_mod.list_real(teffl)}"
+                 f"{iounits_mod.list_real(a2.tefflmax)}")
     if gl >= a2.glxmax or gl <= a2.glxmin:
         lbadpoint = True
         iounits_mod.write(ishort, "")
         print("")
         for show in (lambda t: iounits_mod.write(ishort, t), print):
             show(" ALSURFP: GL out of max range: ")
-            show(f"     GLXmin,GL,GLXmax;  {a2.glxmin} {gl} {a2.glxmax}")
+            show(f"     GLXmin,GL,GLXmax; {iounits_mod.list_real(a2.glxmin)}{iounits_mod.list_real(gl)}"
+                 f"{iounits_mod.list_real(a2.glxmax)}")
     if lbadpoint:
         # Above the table in Teff, or outside it in log g: the caller
         # takes action.
@@ -79,8 +80,8 @@ def alsurfp(teffl: float, gl: float, lprt: bool, lalfail: bool) -> bool:
         for show in (lambda t: iounits_mod.write(ishort, t), print):
             show("")
             show(" ALSURFP: TEFFL less than TEFFLmin: ")
-            show(f"     TEFFLmin,TEFFL,TEFFLmax;  {a2.tefflmin} {teffl}"
-                 f" {a2.tefflmax}")
+            show(f"     TEFFLmin,TEFFL,TEFFLmax; {iounits_mod.list_real(a2.tefflmin)}{iounits_mod.list_real(teffl)}"
+                 f"{iounits_mod.list_real(a2.tefflmax)}")
         _error_exit()
 
     # The first of the 4 rows in log Teff, kept inside the table (Fortran
@@ -111,8 +112,8 @@ def alsurfp(teffl: float, gl: float, lprt: bool, lalfail: bool) -> bool:
             for show in (lambda t: iounits_mod.write(ishort, t), print):
                 show("")
                 show(" ALSURFP: GL out of extended range: ")
-                show(f"     GLmin,GL,GLmax;  {a2.glmin[i1]} {gl}"
-                     f" {a2.glmax[i1]}")
+                show(f"     GLmin,GL,GLmax; {iounits_mod.list_real(a2.glmin[i1])}{iounits_mod.list_real(gl)}"
+                     f"{iounits_mod.list_real(a2.glmax[i1])}")
             return True
 
     # Interpolate each row in log g (Fortran lines 241–258).

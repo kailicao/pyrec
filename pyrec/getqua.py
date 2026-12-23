@@ -98,7 +98,7 @@ def getqua_core(hd: np.ndarray, hg: np.ndarray, hru: np.ndarray, omega: np.ndarr
         fmi = dr / drmi
         fac = 1.0 / (dr * dr)
         dri = 1.0 / dr / hru[i]
-        # The last term at shell i-1, as in DRHOW2 (YREC's fix of getqua.f bug 1: it was taken at shell i).
+        # The last term at shell i-1, as in DRHOW2 (YREC's pull request #76: it was taken at shell i).
         # Question (see the page): the sign of the drho term in b.
         drho = 0.5 * (fpl * math.exp(cln * hd[i + 1])
                       + (fmi - fpl) * math.exp(cln * hd[i])

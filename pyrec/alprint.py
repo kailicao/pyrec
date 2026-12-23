@@ -11,7 +11,7 @@ def _row(i, values):
 
     a1 = alatm01_mod
     a2 = alatm02_mod
-    text = (f"{i:5d}{10.0 ** a1.teffls[i]:6.0f}{a2.iglmin[i]:4d}"
+    text = (f"{i:5d}{10.0 ** a1.teffls[i]:#6.0f}{a2.iglmin[i]:4d}"
             f"{a2.iglmax[i]:4d}{a2.glmin[i]:6.2f}{a2.glmax[i]:6.2f}")
     text += ''.join(f"{values[i, j]:16.8E}" for j in range(1, a1.ngl + 1))
     return text
@@ -25,8 +25,7 @@ def alprint() -> None:
 
     Translates: alprint.f#ALPRINT (7be4133)
 
-    No arguments; nothing is returned. List-directed WRITEs are rendered
-    with Python's default formatting.
+    No arguments; nothing is returned.
 
     """
 
@@ -34,6 +33,7 @@ def alprint() -> None:
     a2 = alatm02_mod
     unit = iounits_mod.ishort
     w = iounits_mod.write
+    items = iounits_mod.list_items
 
     # Question (see the page): a side effect on ALATM02_MOD.
     # The range in log Teff (Fortran lines 44–45).
@@ -44,20 +44,19 @@ def alprint() -> None:
     # The sizes and limits (Fortran lines 47–55).
 
     w(unit, "")
-    w(unit, " **************** Allard Table  ***************")
+    w(unit, items(" **************** Allard Table  ***************"))
     w(unit, "")
-    w(unit, f" nTeff= {a1.nteff} ,nGL= {a1.ngl}")
-    w(unit, f" nFeH= {a1.nfeh} ,nAlpha= {a1.nalpha}")
+    w(unit, items("nTeff= ", a1.nteff, " ,nGL=", a1.ngl))
+    w(unit, items("nFeH= ", a1.nfeh, " ,nAlpha=", a1.nalpha))
     w(unit, "")
-    w(unit, f" TEFFLmin= {a2.tefflmin} ,TEFFLmax= {a2.tefflmax}")
-    w(unit, f" GLXmin= {a2.glxmin} GLXmax= {a2.glxmax}")
+    w(unit, items("TEFFLmin= ", float(a2.tefflmin), " ,TEFFLmax= ", float(a2.tefflmax)))
+    w(unit, items("GLXmin=", float(a2.glxmin), " GLXmax=", float(a2.glxmax)))
     w(unit, "")
 
     # The log g grid, FORMAT 900, (A10,16X,A,20(5X,F6.2,5X)) (Fortran
     # lines 56–57).
-    w(unit, f"{' PL @ Teff':10s}{'':16s}GL ->"
-            + ''.join(f"{'':5s}{a1.gls[j]:6.2f}{'':5s}"
-                      for j in range(1, a1.ngl + 1)))
+    w(unit, f"{' PL @ Teff':10s}{'':16s}GL ->{'':5s}"
+            + f"{'':10s}".join(f"{a1.gls[j]:6.2f}" for j in range(1, a1.ngl + 1)))
 
     # The three tables, one row per Teff (Fortran lines 58–80).
     for title, table in (("PL at Teff,GL", a1.pls),

@@ -24,7 +24,7 @@ import numpy as np
 _NUMD = 19
 _NUMT = 70
 _NUMX = 10
-_NUMXZ = 130  # ten slots for every Z (YREC's fix of ll95tbl.f bug 1; was 126)
+_NUMXZ = 130  # ten slots for every Z (YREC's pull request #78; was 126)
 _NUMZ = 13
 
 # The grids and the tables (Fortran lines 45–54).
@@ -39,6 +39,6 @@ cappa2 = np.zeros((_NUMXZ + 1, _NUMT + 1, _NUMD + 1))   # log kappa, every table
 # Number of X tables per Z (initializer; read nowhere).
 numxm = np.array([0, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 9, 9, 8])
 # Offset of each Z's tables in cappa2's first index (initializer): ten slots for every Z, so that the X = 1-Z tables
-# at Z = 0.06 and 0.08 (slot nz + 10) no longer overwrite the X = 0 tables at Z = 0.08 and 0.10 (YREC's fix of
-# ll95tbl.f bug 1: Z = 0.06 and 0.08 had nine slots).
+# at Z = 0.06 and 0.08 (slot nz + 10) no longer overwrite the X = 0 tables at Z = 0.08 and 0.10 (YREC's pull
+# request #78: Z = 0.06 and 0.08 had nine slots).
 nz = np.array([0, 0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120])

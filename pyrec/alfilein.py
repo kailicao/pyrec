@@ -246,7 +246,7 @@ def alfilein(fallard: str) -> None:
 
     # Open the file (Fortran lines 120–129).
     try:
-        iounits_mod.open(ioatma, fallard, status='OLD')
+        iounits_mod.open(ioatma, fallard, status='OLD', err=True)   # ERR= 899
     except OSError:
         # label 899
         print("")

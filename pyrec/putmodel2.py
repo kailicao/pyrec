@@ -42,6 +42,8 @@ def _e1(x, w, d):
 
 def _e0(x, w, d):
     """Fortran's 0PEw.d: a mantissa in [0.1, 1), e.g. 0.12345678E+01."""
+    if not math.isfinite(x):
+        return iounits_mod.not_finite(x, w)
     # The mantissa rounded once, by Python's correctly rounded E format; the leading 0 dropped where
     # the field is too narrow, the E dropped for an exponent beyond 99, as gfortran does.
     m, ex = f"{x:.{d - 1}E}".split('E')
@@ -485,8 +487,8 @@ def putmodel2(bl: float, cfenv: np.ndarray, cmixl: float, dage: float, ddage: fl
                                        linstb, ljdot0, ldisk))
       + _e1(tdisk, 18, 10) + _e1(pdisk, 18, 10) + _e1(wmax, 18, 10))
 
-    # Luminosities taken to be solar if all are at most 1e20, a copy converted (Fortran lines 90–107; YREC's fix of
-    # putmodel2.f bug 1: the caller's TLUMX was converted in place and left in erg/s). Question (see the page):
+    # Luminosities taken to be solar if all are at most 1e20, a copy converted (Fortran lines 90–107; YREC's pull
+    # request #77: the caller's TLUMX was converted in place and left in erg/s). Question (see the page):
     # TLUMX(8) is not written.
     tlumxo = putmodel2_luminosities(tlumx)
     put("TLUMX" + " " * 5

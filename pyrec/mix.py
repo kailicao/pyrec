@@ -146,7 +146,10 @@ def mix_clean(hcomp: np.ndarray, m: int, nspec: int) -> None:
     """
     for i in range(1, m + 1):  # DO 180
         for j in range(1, nspec + 1):
-            hcomp[j, i] = max(hcomp[j, i], 0.0)
+            # A NaN becomes 0, as MAX makes it in the references' Fortran build (gfortran 13.2, -O3, whose SSE
+            # maximum returns the 0; -O0 keeps the NaN): the class exercise cnom3, main's docs/status.md.
+            h = hcomp[j, i]
+            hcomp[j, i] = max(h, 0.0) if h == h else 0.0
             hcomp[j, i] = min(hcomp[j, i], 1.0)
         hcomp[3, i] = min(hcomp[3, i], 1.0 - hcomp[1, i] - hcomp[4, i])
         hcomp[2, i] = 1.0 - hcomp[1, i] - hcomp[3, i] - hcomp[4, i]

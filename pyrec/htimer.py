@@ -1,10 +1,13 @@
 """Python version of htimer.f (YREC 7be4133): the time step of the next
 model, the most restrictive of several criteria."""
 
+import math
+
 import numpy as np
 
 from pyrec import constants_mod
 from pyrec import dimensions_mod
+from pyrec import iounits_mod
 from pyrec import nmlpar_mod
 from pyrec import runloop_mod
 from pyrec.entime import entime
@@ -49,6 +52,8 @@ def _htimer_e0p(v: float, w: int, d: int) -> str:
     str
         The field, right-justified to w characters ('*' * w if too narrow).
     """
+    if not math.isfinite(v):
+        return iounits_mod.not_finite(v, w)
     # The mantissa rounded once, by Python's correctly rounded E format; the leading 0 dropped where
     # the field is too narrow, the E dropped for an exponent beyond 99, as gfortran does.
     m, ex = f"{v:.{d - 1}E}".split('E')

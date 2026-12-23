@@ -20,7 +20,7 @@ All run from anywhere; each script's opening comment says more.
 
 | Tool | What it does | Results in `$BENCH_OUT` |
 |---|---|---|
-| `survey.sh [CASE ...]` | pyrec on YREC's 51 test-suite cases, or on any folder of cases (`BENCH_CASES`), each against the Fortran: the exit code and every file. Resumable. | `survey/results.tsv`, `survey/<case>.txt` |
+| `survey.sh [CASE ...]` | pyrec on YREC's test-suite cases (56 at 9568e13), or on any folder of cases (`BENCH_CASES`), each against the Fortran: the exit code and every file. Resumable. | `survey/results.tsv`, `survey/<case>.txt` |
 | `timing.sh [CASE ...]` | The speed table: the Fortran and pyrec started together on each case, so that both see the same load; the longest cases first. Run it after a survey (Numba's cache warm) and with nothing else running. | `timing/times.tsv` |
 | `profile.sh CASE ...` | Where a pyrec run's time goes, by routine group (`scripts/profile_run.py`), with the run's files checked against the Fortran's. | `profile/<case>.md` |
 | `fortran_profile.sh [CASE ...]` | The Fortran's own profile of each case, by gprof, to read beside `profile.sh`'s. | `fortran_profile/<case>.txt` |
@@ -32,9 +32,10 @@ All run from anywhere; each script's opening comment says more.
 ## Common checks
 
 ```bash
-bench/survey.sh                       # YREC's 51 test-suite cases; "51 identical of 51" is the target
+bench/survey.sh                       # YREC's 56 test-suite cases at 9568e13; "56 identical of 56" is the target
 BENCH_CASES=$YREC/sample_cases/lowerMS bench/survey.sh SamplelowerMS_m1p0feh+0p0GS98_base_ZAMS   # the ZAMS case alone, a quick check
-BENCH_CASES=../bugs/namelists bench/survey.sh   # the made-up cases of pyrec-map's suspected bugs, from pyrec-map's folder
+BENCH_CASES=../bugs/namelists bench/survey.sh   # the made-up cases of pyrec-map's suspected bugs (in its bugs/namelists/: clone https://github.com/kailicao/pyrec-map, and this repository inside its folder)
+BENCH_CASES=$YREC/examples/run_from_zahb_to_tahb bench/survey.sh   # one folder of YREC's examples (each so; the class exercises by exercise_2/ and exercise_4/; a folder's shared physics namelist, named after it, is found)
 BENCH_OUT=$TMPDIR/bench-bc NUMBA_BOUNDSCHECK=1 NUMBA_CACHE_DIR=$TMPDIR/numba-bc PYREC_CAP=14400 bench/survey.sh   # Numba's bounds check on
 bench/timing.sh                       # after a survey, alone on the machine
 bench/profile.sh Test_solarGS98_yaleeos

@@ -1,7 +1,7 @@
 #!/bin/bash
 # survey.sh [CASE ...]: pyrec, from this repository, on cases of YREC, each compared with the Fortran's run of the
 # same case: the exit code, and every file the Fortran wrote, byte for byte. The cases are the namelist pairs of
-# BENCH_CASES (default $YREC/testsuite, YREC's 51 test-suite cases), all of them or those named. The Fortran's
+# BENCH_CASES (default $YREC/testsuite, YREC's test-suite cases (56 at 9568e13)), all of them or those named. The Fortran's
 # reference runs are made once, into $BENCH_REF, and reused. The cases where the Fortran itself stops are included:
 # identical then means the same stop.
 #   bench/survey.sh                                    # the test suite
@@ -17,7 +17,7 @@ mkdir -p "$T" "$W"; touch "$T/results.tsv"; runner "$W/pyrec.sh"
 one() {
   local c=$1 n f p fe fs pe ps
   n=$(key "$D" "$c"); f=$(reference "$D" "$c") || return; p=$W/p-$n
-  bash "$RUN" "$W/pyrec.sh" "$D/$c.nml1" "$D/$c.nml2" "$p" > /dev/null 2>&1
+  bash "$RUN" "$W/pyrec.sh" "$D/$c.nml1" "$(nml2 "$D" "$c")" "$p" > /dev/null 2>&1
   read -r _ fe _ fs < "$f/status.txt"; read -r _ pe _ ps < "$p/status.txt"
   $CMP "$f" "$p" > "$T/$c.txt"
   { echo "--- the screen's last lines"; tail -n 15 "$p/stdout.txt"; } >> "$T/$c.txt"

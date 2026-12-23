@@ -139,7 +139,10 @@ def mixcz_clean(hcomp: np.ndarray, m: int, zenvm: float) -> None:
     """
     # Question (see the page): Y is not recomputed after these.
     for i in range(1, m + 1):                            # loop 140
-        hcomp[1, i] = max(hcomp[1, i], 0.0)
+        # A NaN becomes 0, as MAX makes it in the references' Fortran build (gfortran 13.2, -O3, whose SSE
+        # maximum returns the 0; -O0 keeps the NaN): the class exercise cnom3, main's docs/status.md.
+        h = hcomp[1, i]
+        hcomp[1, i] = max(h, 0.0) if h == h else 0.0
         hcomp[3, i] = min(hcomp[3, i], 1.0 - hcomp[1, i])
         # Question (see the page): the oxygen floor.
         hcomp[9, i] = max(hcomp[9, i], 0.99e-3 * (hcomp[3, i] - zenvm))

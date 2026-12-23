@@ -7,6 +7,8 @@ crrect_largest : The largest corrections, and where (Fortran lines 225–253).
 crrect_apply : The corrections applied, damped (Fortran lines 293–303).
 crrect : The Henyey iterations of one level (plain Python: it writes text; its two loops over the points run as
     the utilities' kernels when accel.USE_NUMBA).
+_nan : Fortran's spelling of a NaN in a formatted line.
+_log10 : Fortran's DLOG10, a NaN for a negative number.
 _l : Fortran's L format of a logical.
 
 The utilities' kernels are `_<name>_nb`, compiled from the same source.
@@ -61,6 +63,37 @@ FACT_KUTHE = (8.0e-1, 1.0)  # ... give these damping factors.
 def _l(flag: bool) -> str:
     """Fortran's L format of a logical: 'T' or 'F'."""
     return "T" if flag else "F"
+
+
+def _nan(text: str) -> str:
+    """A line with its not-a-numbers as Fortran writes them, NaN."""
+    return text.replace("NAN", "NaN").replace("nan", "NaN")
+
+
+def _e(value: float, width: int, digits: int) -> str:
+    """A real in a 1PEw.d format as gfortran writes it: NaN and Infinity by name, an exponent of three digits without
+    its E, and asterisks for what does not fit."""
+    if math.isfinite(value):
+        text = f"{value:.{digits}E}"
+        if len(text) - text.index("E") > 4:
+            text = text.replace("E", "")
+    else:
+        text = "NaN" if value != value else ("-" if value < 0.0 else "") + "Infinity"
+        if len(text) > width:
+            text = text.replace("Infinity", "Inf")
+    return text.rjust(width) if len(text) <= width else "*" * width
+
+
+def _log10(value: float) -> float:
+    """Fortran's DLOG10 as gfortran computes it: a NaN for a negative number and minus infinity for zero, where Python's
+    math.log10 raises. A correction can leave the surface's luminosity negative: The NaN then spreads through the next
+    iteration's corrections to the pressures and temperatures, the equation of state gives a NaN (COEFFT's IEOSNAN), and
+    MAIN retries the step with half its length, and stops the run with YREC's own message when no retry is left.
+
+    """
+    if value > 0.0:
+        return math.log10(value)
+    return -math.inf if value == 0.0 else math.nan
 
 
 def crrect(delts: float, m: int, niter: int, lfini: bool, large: bool, lnew: bool, lreset: bool, lsbc: bool,
@@ -145,7 +178,7 @@ def crrect(delts: float, m: int, niter: int, lfini: bool, large: bool, lnew: boo
                 latmo, lderiv, lmix, locond, itdone)
 
     # The luminosity, and zero counters (Fortran lines 113–118).
-    bl = math.log10(hl[m])
+    bl = _log10(hl[m])
     kenv = 0
     katm = 0
     ksaha = 0
@@ -217,8 +250,8 @@ def crrect(delts: float, m: int, niter: int, lfini: bool, large: bool, lnew: boo
         # The equation of state gave a NaN at shell IEOSNAN (COEFFT): the iteration ends as failed, so that MAIN
         # retries the step (the step retry).
         if ieosnan > 0:
-            io.write(io.ishort, f" -----EQUATION OF STATE GAVE NaN AT SHELL{io.iw(ieosnan, 6)}  LOG P"
-                                f"{hp[ieosnan]:10.5f}  LOG T{ht[ieosnan]:10.5f}")  # format 96
+            io.write(io.ishort, _nan(f" -----EQUATION OF STATE GAVE NaN AT SHELL{io.iw(ieosnan, 6)}  LOG P"
+                                     f"{hp[ieosnan]:10.5f}  LOG T{ht[ieosnan]:10.5f}"))  # format 96
             large = True
             return (lfini, large, lnew, lreset, lsbc, ftri, istore, bl, teffl,
                     latmo, lderiv, lmix, locond, itdone)
@@ -240,8 +273,8 @@ def crrect(delts: float, m: int, niter: int, lfini: bool, large: bool, lnew: boo
                     and hmax[3] <= nml.htoler[5, 1]
                     and hmax[4] <= nml.htoler[5, 2]):
                 io.write(io.ishort, " R.H.S. BELOW TOLERANCES--P"
-                         f"{hmax[1]:9.2E}  T {hmax[2]:9.2E}"
-                         f"  R {hmax[3]:9.2E}  L {hmax[4]:9.2E}")  # format 20
+                         f"{_e(hmax[1], 9, 2)}  T {_e(hmax[2], 9, 2)}"
+                         f"  R {_e(hmax[3], 9, 2)}  L {_e(hmax[4], 9, 2)}")  # format 20
                 io.write(io.ishort, f"{'':10}MODEL CONVERGED AFTER "
                          f"{itdone + 1:4d}  ITERATIONS")  # format 75
                 lfini = True
@@ -295,13 +328,13 @@ def crrect(delts: float, m: int, niter: int, lfini: bool, large: bool, lnew: boo
         tlumh = tlumx[1] + tlumx[2] + tlumx[3] + tlumx[4]
         tlumhe = tlumx[5] + tlumx[8]
         if nml.lcorr:
-            io.write(io.ishort, f" DEL-L/L  {_l(lfini):>2}{hmax[4]:12.4E}"
-                     f"{nml.htoler[4, 1]:12.4E}{'':5}{nhmax[4]:5d}")  # fmt 60
-            io.write(io.ishort, " CORR"
-                     f"{nhmax[1]:5d}P{hmax[1]:9.2E}{nhmax[2]:5d}T{hmax[2]:9.2E}"
-                     f"{nhmax[3]:5d}R{hmax[3]:9.2E}{nhmax[4]:5d}L{hmax[4]:9.2E}"
-                     f"  F={fact:5.3f}  E-HY{tlumh:10.3E} HE{tlumhe:10.3E}"
-                     f" NU{tlumx[6]:10.3E} G{tlumx[7]:10.3E}")  # format 70
+            io.write(io.ishort, _nan(f" DEL-L/L  {_l(lfini):>2}{_e(hmax[4], 12, 4)}"
+                                     f"{_e(nml.htoler[4, 1], 12, 4)}{'':5}{nhmax[4]:5d}"))  # fmt 60
+            io.write(io.ishort, _nan(" CORR"
+                     f"{nhmax[1]:5d}P{_e(hmax[1], 9, 2)}{nhmax[2]:5d}T{_e(hmax[2], 9, 2)}"
+                     f"{nhmax[3]:5d}R{_e(hmax[3], 9, 2)}{nhmax[4]:5d}L{_e(hmax[4], 9, 2)}"
+                     f"  F={fact:5.3f}  E-HY{_e(tlumh, 10, 3)} HE{_e(tlumhe, 10, 3)}"
+                     f" NU{_e(tlumx[6], 10, 3)} G{_e(tlumx[7], 10, 3)}"))  # format 70
             if lfini:
                 io.write(io.ishort, f"{'':10}MODEL CONVERGED AFTER "
                          f"{itdone + 1:4d}  ITERATIONS")  # format 75
@@ -319,7 +352,7 @@ def crrect(delts: float, m: int, niter: int, lfini: bool, large: bool, lnew: boo
 
         # The new log L and log Teff, and the rotation (Fortran lines
         # 304–319).
-        bl = math.log10(hl[m])
+        bl = _log10(hl[m])
         teffl = cfenv[7] * hp[m] + cfenv[8] * ht[m] + cfenv[9]
         if nml.lrot:
             # The convective flags LCZO from OVROT, stored by HPOINT (or

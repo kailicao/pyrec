@@ -32,6 +32,8 @@ _saved = {'idm': 0,
 
 def _e0(x: float, w: int, d: int) -> str:
     """Fortran's 0PEw.d: a mantissa in [0.1, 1), e.g. 0.12345678E+01."""
+    if not math.isfinite(x):
+        return iounits_mod.not_finite(x, w)
     # The mantissa rounded once, by Python's correctly rounded E format; the leading 0 dropped where
     # the field is too narrow, the E dropped for an exponent beyond 99, as gfortran does.
     m, ex = f"{x:.{d - 1}E}".split('E')
@@ -87,7 +89,7 @@ def wrtmod(m: int, jenv: int, hcomp: np.ndarray, hs1: np.ndarray, hd: np.ndarray
     pqdt = pulse1_mod.pqdt
     sdel = scrtch_mod.sdel
 
-    # The sound-speed and structure table (Fortran lines 133–181). (YREC's fix of wrtmod.f bug 3 comments out the
+    # The sound-speed and structure table (Fortran lines 133–181). (YREC's pull request #77 comments out the
     # two debugging prints of LSOUND, Fortran lines 132 and 135.)
     if sound_mod.lsound:
 
@@ -127,7 +129,7 @@ def wrtmod(m: int, jenv: int, hcomp: np.ndarray, hs1: np.ndarray, hd: np.ndarray
                 qdr1 = math.exp(cln * (hd[i] - hp[i])) * pqdp[i] * qpr1
                 qpr2 = math.exp(cln * (c.cgl + hs[i + 1] + hd[i + 1]
                                        - 2.0 * hr[i + 1]))
-                # QPR2, the term at shell I+1 (YREC's fix of wrtmod.f bug 1: QPR1 was used).
+                # QPR2, the term at shell I+1 (YREC's pull request #77: QPR1 was used).
                 qdr2 = math.exp(cln * (hd[i + 1] - hp[i + 1])) * pqdp[i + 1] \
                     * qpr2
                 qqpr = (qpr1 - qpr2) / divp
@@ -216,7 +218,7 @@ def wrtmod(m: int, jenv: int, hcomp: np.ndarray, hs1: np.ndarray, hd: np.ndarray
     # Fortran line 255.
     fsi = math.exp(-cln * comp_mod.stotal)
     # The pulsation model is written once, for the last model of the last run (LPLAST), with every shell (YREC's
-    # fix of wrtmod.f bug 2: IDM and ID were never set, so each model's header gave 0 shells and none followed).
+    # pull request #77: IDM and ID were never set, so each model's header gave 0 shells and none followed).
     idm = 0
     if n.lpulse and runloop_mod.lplast:
         idm = m

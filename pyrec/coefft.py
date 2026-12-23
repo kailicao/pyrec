@@ -68,7 +68,6 @@ from pyrec.eqstat import eqstat
 from pyrec.tpgrad import tpgrad
 from pyrec.eqstat2 import _eos_point as eos_point  # the chain's EOS
 from pyrec import engeb as engeb_mod
-from pyrec import eqsaha as eqsaha_mod
 from pyrec import getopac as getopac_mod
 from pyrec import tpgrad as tpgrad_mod
 from pyrec.engeb import engeb
@@ -96,8 +95,11 @@ hr1, hr2, hr3, hr4, hr5, hr6, hr7, hr8, hr9, hr10, hr11, hr12, hr13, \
 
 # The loop's values carried from one point to the next (the previous
 # point's equations QP0 ... QLT0, then QDT and QDP, which EQSTAT reads as
-# starting values), in one array that the plain code and the kernel share.
-NCS = 17
+# starting values, then D, QCP, DELA, and the second derivatives QDTT ... QCPP,
+# which EQRELV leaves as COEFFT passes them when it does not converge), in one
+# array that the plain code and the kernel share.
+NCS = 26
+_cs = np.zeros(NCS)  # SAVE'd in the Fortran (coefft.f line 146), so kept from call to call; zero before the first
 YEAR_S = 3.1558e7  # s: the one-year floor of the time step (Fortran line 168).
 YEAR_S_INV = 3.1688e-8  # 1/s: the year's inverse, as written (Fortran line 169).
 
@@ -175,9 +177,10 @@ def coefft(delts: float, m: int, hd: np.ndarray, hha: np.ndarray, hhb: np.ndarra
 
     nml = nmlpar_mod
     fxion = np.zeros(4)
-    # The previous point's equations, for REDUCE (set at point 1 first),
-    # and QDT, QDP, locals (since 7be4133) that EQSTAT sets at each point.
-    cs = np.zeros(NCS)
+    # The previous point's equations, for REDUCE (set at point 1 first), and
+    # EQSTAT's results that a failed EQRELV leaves as they were: at point 1,
+    # the last point's of the call before (COEFFT's locals are SAVE'd).
+    cs = _cs
 
     # Zero the solar neutrino fluxes (Fortran lines 148–155).
     if nml.lsnu:
@@ -236,7 +239,8 @@ def _point(im: int, ksaha: int, args: tuple, stage: int = 1) -> tuple[int, bool]
     c = constants_mod
     nml = nmlpar_mod
     s = scrtch_mod
-    (qp0, qpr0, qpp0, qt0, qtr0, qtl0, qtp0, qtt0, qr0, qrr0, qrp0, qrt0, ql0, qlp0, qlt0, qdt, qdp) = cs.tolist()
+    (qp0, qpr0, qpp0, qt0, qtr0, qtl0, qtp0, qtt0, qr0, qrr0, qrp0, qrt0, ql0, qlp0, qlt0, qdt, qdp, d, qcp, dela, qdtt,
+     qdtp, qat, qap, qcpt, qcpp) = cs.tolist()
 
     # Local variables for the physics routines (Fortran lines 176–205).
     thl = 0.0
@@ -263,15 +267,25 @@ def _point(im: int, ksaha: int, args: tuple, stage: int = 1) -> tuple[int, bool]
             debhu_mod.zdh[3] = hcomp[9, im] + hcomp[10, im] + hcomp[11, im]
 
         # The equation of state, the opacity and the gradient (Fortran lines
-        # 216–235).
+        # 216–235). D, QCP, DELA, and the second derivatives go in as the
+        # previous point left them, COEFFT's variables in the Fortran: EQRELV
+        # returns them unchanged when it does not converge (and eqstat's
+        # numerical derivatives start from D).
         (t, p, dl, d, beta, betai, beta14, rmu, amu, emu, eta, qdt, qdp,
          qcp, dela, qdtt, qdtp, qat, qap, qcpt, qcpp, ksaha) = eqstat(
-            tl, 0.0, pl, 0.0, dl, 0.0, x, z, 0.0, 0.0, 0.0, fxion, 0.0, 0.0,
-            0.0, 0.0, qdt, qdp, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+            tl, 0.0, pl, 0.0, dl, d, x, z, 0.0, 0.0, 0.0, fxion, 0.0, 0.0,
+            0.0, 0.0, qdt, qdp, qcp, dela, qdtt, qdtp, qat, qap, qcpt, qcpp,
             lderiv, latmo, ksaha)
     else:
         if stage == 2:
             _eos_tail(tl, pl, x, z, fxion)
+            fl = int(_buf[24])
+            if fl & 32:
+                # EQRELV failed in the fully ionized branch: COEFFT's second derivatives stay, and D unless OPAL
+                # 2006 then set it (the kernel's flags 32 and 64; QCP and DELA went in, as the kernel's comment says).
+                if not fl & 64:
+                    _buf[3] = d
+                _buf[15:21] = (qdtt, qdtp, qat, qap, qcpt, qcpp)
         (t, p, dl, d, beta, betai, beta14, rmu, amu, emu, eta, qdt, qdp, qcp, dela, qdtt, qdtp, qat, qap, qcpt,
          qcpp) = _buf[:21].tolist()
         ksaha = int(_buf[21])
@@ -280,6 +294,7 @@ def _point(im: int, ksaha: int, args: tuple, stage: int = 1) -> tuple[int, bool]
     # iteration as failed and MAIN retries the step (the step retry; the NaN used to reach TPGRAD, which stops the
     # run).
     if not (dl == dl and dela == dela):
+        cs[15:] = (qdt, qdp, d, qcp, dela, qdtt, qdtp, qat, qap, qcpt, qcpp)    # SAVE'd: the next call's point 1
         return ksaha, True
     if stage <= 3:
         if stage == 3:
@@ -425,7 +440,8 @@ def _point(im: int, ksaha: int, args: tuple, stage: int = 1) -> tuple[int, bool]
         hhb[4, 1] = c.clni * ql - b
 
     # This point's equations, for the next (Fortran lines 399–413).
-    cs[:] = (qp, qpr, qpp, qt, qtr, qtl, qtp, qtt, qr, qrr, qrp, qrt, ql, qlp, qlt, qdt, qdp)
+    cs[:] = (qp, qpr, qpp, qt, qtr, qtl, qtp, qtt, qr, qrr, qrp, qrt, ql, qlp, qlt, qdt, qdp, d, qcp, dela, qdtt, qdtp,
+             qat, qap, qcpt, qcpp)
 
     # Per-point physics for output and other routines (Fortran lines
     # 414–464).
@@ -516,8 +532,9 @@ test_stop = (-1, 0)
 
 
 def kernel_ok() -> bool:
-    """Whether the kernel serves this call: not with numerical EOS derivatives (LNUMDERIV); the pulsation output's per-point values (LPULSE) and the rotation
-    terms (LROT: DEROT in the luminosity equation, and SQOT, FRACNUC, SQET) are the kernel's (Nov 20, 2026; before,
+    """Whether the kernel serves this call: not with numerical EOS derivatives (LNUMDERIV); the pulsation output's
+    per-point values (LPULSE) and the rotation terms (LROT: DEROT in the luminosity equation, and SQOT, FRACNUC, SQET)
+    are the kernel's (Nov 20, 2026; before,
     a rotating case ran every point in the plain code)."""
     return not nmlpar_mod.lnumderiv
 
@@ -722,6 +739,15 @@ def _coefft_nb(start: int, m: int, ksaha: int, delts: float, hd: np.ndarray, hha
     qlt0 = cs[14]
     qdt = cs[15]
     qdp = cs[16]
+    d = cs[17]
+    qcp = cs[18]
+    dela = cs[19]
+    qdtt = cs[20]
+    qdtp = cs[21]
+    qat = cs[22]
+    qap = cs[23]
+    qcpt = cs[24]
+    qcpp = cs[25]
     stage = 0
     im = start
     while im <= m:  # label 30
@@ -778,29 +804,36 @@ def _coefft_nb(start: int, m: int, ksaha: int, delts: float, hd: np.ndarray, hha
         # Through `eos_point` (eqstat2._eos_point).
         for k in range(comp.shape[0]):
             comp[k] = hcomp[k, im]
-        # QCP and DELA in as zero: with LATMO false EQSAHA sets them before anything reads them.
-        r = eos_point(tl, pl, dl, x, z, comp, fxion, qdt, qdp, 0.0, 0.0, True, False, ksaha, xxdh, yydh, zzdh, idtscv,
+        # QCP and DELA in as the previous point left them (COEFFT's variables in the Fortran): EQSAHA and a converged
+        # EQRELV set them before anything reads them; a failed EQRELV returns them, and OPAL 2006's ramp starts from
+        # them. D and the second derivatives cannot go in (eos_point's interface): see the flags below.
+        r = eos_point(tl, pl, dl, x, z, comp, fxion, qdt, qdp, qcp, dela, True, False, ksaha, xxdh, yydh, zzdh, idtscv,
                       idp, k3, l2, saha_guess, eosd)
         t = r[0]
         p = r[1]
         dl = r[2]
-        d = r[3]
         beta = r[4]
         rmu = r[7]
         emu = r[9]
         eta = r[10]
         qdt = r[11]
         qdp = r[12]
-        qcp = r[13]
-        dela = r[14]
-        qdtt = r[15]
-        qdtp = r[16]
-        qat = r[17]
-        qap = r[18]
-        qcpt = r[19]
-        qcpp = r[20]
         ksaha = r[21]
         flags = r[24]
+        # EQRELV failed in the fully ionized branch (32): there the Fortran's EQRELV returns COEFFT's D and second
+        # derivatives unchanged, so they stay the previous point's (D only if OPAL 2006 did not then set it: 64). In
+        # the Saha blend EQRELV fails holding EQSAHA's values, which the kernel blends as the Fortran does.
+        qcp = r[13]
+        dela = r[14]
+        if int(flags) & 96 != 32:
+            d = r[3]
+        if int(flags) & 32 == 0:
+            qdtt = r[15]
+            qdtp = r[16]
+            qat = r[17]
+            qap = r[18]
+            qcpt = r[19]
+            qcpp = r[20]
         status = r[25]
         if (flags != 0 or status != 0 or st[12] != 0 or (im == stop_at and stop_stage == 2)
                 or not (dl == dl and dela == dela)):  # a NaN: the plain code ends the loop (the step retry)
@@ -1065,6 +1098,15 @@ def _coefft_nb(start: int, m: int, ksaha: int, delts: float, hd: np.ndarray, hha
     cs[14] = qlt0
     cs[15] = qdt
     cs[16] = qdp
+    cs[17] = d
+    cs[18] = qcp
+    cs[19] = dela
+    cs[20] = qdtt
+    cs[21] = qdtp
+    cs[22] = qat
+    cs[23] = qap
+    cs[24] = qcpt
+    cs[25] = qcpp
     ist[0] = idtscv
     ist[1] = idp
     ist[4] = iovim

@@ -60,7 +60,7 @@ def mdot(delts: float, hcomp: np.ndarray, hd: np.ndarray, hjm: np.ndarray, hp: n
 
     # Mass of the surface convection zone below the fitting point (Fortran
     # lines 118–130).
-    # With no surface convection zone the run stops, saying why (YREC's fix of mdot.f bug 2: a stop with code 911
+    # With no surface convection zone the run stops, saying why (YREC's pull request #77: a stop with code 911
     # only).
     if jenv == m:
         print(" MDOT: NO SURFACE CONVECTION ZONE; STOPPED")

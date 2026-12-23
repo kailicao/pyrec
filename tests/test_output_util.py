@@ -29,6 +29,13 @@ test_e0_block : putmodel2._e0_block equals _e0(x, 16, 8) field by field, or decl
     apply.
 test_format60_kernel : putmodel2's kernel for the shell table (_format60, _fixed_field, _e_field) equals the %-formats
     and _e0 field by field, exact ties and the values beside a power of ten included, or declines.
+test_list_real : iounits_mod.list_real against gfortran's list-directed WRITE of REAL(8) values.
+test_a_nan_or_an_infinity_is_written_as_gfortran_writes_it : the fields of a value that is not finite, by itself,
+    in every writer of an Ew.d field, and in a record that Python's formats wrote.
+test_list_items : iounits_mod.list_items against gfortran's list-directed WRITE of texts, integers, and reals.
+test_bsstep_treats_a_nan_error_as_the_fortran : bsstep's largest scaled error with a NaN among them, against
+    bsstep.f compiled by gfortran: whether the step is accepted.
+test_a_stop_of_getopac_is_in_the_short_file : GETOPAC's reason for a stop is written to ISHORT, and shown.
 
 """
 
@@ -302,3 +309,66 @@ def test_list_real():
              (99999999999999999.0, '   1.0000000000000000E+017')]
     for value, text in cases:
         assert list_real(value) == text, (value, list_real(value), text)
+
+
+def test_a_nan_or_an_infinity_is_written_as_gfortran_writes_it():
+    """The fields of a value that is not finite, against gfortran 13.2's: by itself, in every writer of an Ew.d field
+    (one that failed on it ended the run where YREC goes on), and in a record that Python's formats wrote."""
+    import importlib
+    from pyrec import iounits_mod
+    fields = [(math.nan, ('**', 'NaN', ' NaN', '     NaN', '      NaN')),
+              (math.inf, ('**', 'Inf', ' Inf', 'Infinity', ' Infinity')),
+              (-math.inf, ('**', '***', '-Inf', '    -Inf', '-Infinity'))]
+    for value, texts in fields:
+        assert tuple(iounits_mod.not_finite(value, w) for w in (2, 3, 4, 8, 9)) == texts
+    writers = [('envint', '_e0p'), ('main', '_e0p'), ('readcoeos06', '_e0p'),
+               ('calcad', '_e0p'), ('parmin', '_e0'), ('putmodel2', '_e0'),
+               ('putstore', '_e0p'), ('starin', '_e'), ('stitch', '_e0'),
+               ('wrtmod', '_e0'), ('wrtout', '_e'), ('crrect', '_e'), ('htimer', '_htimer_e0p')]
+    for module, name in writers:
+        write = getattr(importlib.import_module('pyrec.' + module), name)
+        for value, _ in fields:
+            assert write(value, 14, 6) == iounits_mod.not_finite(value, 14), (module, value)
+    assert iounits_mod._named(f"X={math.nan:10.6f}{-math.inf:14.3E}{math.inf:9.1f}  nano /inf/nan INFO") == (
+        "X=       NaN     -Infinity Infinity  nano /inf/nan INFO")
+    assert iounits_mod._named(f"{1.0:8.4f}{math.inf:8.5f}{2.0:8.4f}") == "  1.0000Infinity  2.0000"
+
+
+def test_list_items():
+    """iounits_mod.list_items against gfortran 13.2's list-directed WRITE of texts, integers, and reals together."""
+    from pyrec.iounits_mod import list_items
+    assert list_items('#X, LogL/Lsun at R* =', 0.71961003, 0.16939739395428011, '|') == (
+        ' #X, LogL/Lsun at R* =  0.71961003000000001       0.16939739395428011      |')
+    assert list_items(' Setup next run, NK, X =', 4, 0.7, '|') == (
+        '  Setup next run, NK, X =           4  0.69999999999999996      |')
+    assert list_items('A', 'B', 7, 'C', math.nan, '|') == ' AB           7 C                       NaN |'
+    assert list_items(5, '|') == '           5 |'
+
+
+def test_bsstep_treats_a_nan_error_as_the_fortran():
+    """bsstep's largest scaled error with a NaN among them, against bsstep.f compiled by gfortran 13.2 at -O3: whether
+    the step is accepted (below 1). The patterns are those where the rules one could take differ."""
+    from pyrec.bsstep import _largest
+    nan = math.nan
+    accepted = {(.5, nan, .5): True, (nan, .5, .5): True, (nan, 5., .5): True, (nan, nan, .5): True,
+                (5., nan, .5): False, (.5, .5, nan): False, (.5, nan, nan): False, (nan, .5, nan): False,
+                (nan, nan, nan): False, (.5, .5, .5): True, (.5, 5., .5): False}
+    for errors, accept in accepted.items():
+        for largest in (_largest, getattr(_largest, 'py_func', _largest)):
+            assert bool(largest(np.array([0., *errors]), 3) < 1.) == accept, errors
+    assert [bool(_largest(np.array([0., e, .5, .5]), 1) < 1.) for e in (.5, 5., nan)] == [True, False, False]
+
+
+def test_a_stop_of_getopac_is_in_the_short_file(tmp_path, monkeypatch, capsys):
+    """GETOPAC's reason for a stop is written to ISHORT (list-directed), and shown."""
+    from pyrec import iounits_mod
+    from pyrec import getopac
+    monkeypatch.setattr(iounits_mod, 'ishort', 977)
+    iounits_mod.open(977, str(tmp_path / 'x.short'))
+    with pytest.raises(SystemExit) as stop:
+        getopac._stop(3, 'NO OPACITY TABLE CHOSEN', ' RUN STOPPED. X Z TL=', .7, .02, 6.5)
+    iounits_mod.close(977)
+    text = (' NO OPACITY TABLE CHOSEN RUN STOPPED. X Z TL=  0.69999999999999996        2.0000000000000000E-002'
+            '   6.5000000000000000     ')
+    assert stop.value.code == 3
+    assert (tmp_path / 'x.short').read_text().rstrip('\n') == text and text in capsys.readouterr().err

@@ -110,7 +110,7 @@ def tpgrad_derivs(qat: float, qap: float, dela: float, qod: float, qdt: float, q
     qdelap = qap * dela
     tempot = qod * qdt + qot
     tempop = qod * qdp
-    # The derivatives of the spotted DELR/S that DELDEL holds (YREC's fix of tpgrad.f bug 2: of DELR).
+    # The derivatives of the spotted DELR/S that DELDEL holds (YREC's pull request #76: of DELR).
     qddelt = ((-4.0 + tempot - dspft) * delr / spfac - qdelat) / deldel
     qddelp = ((+1.0 + tempop) * delr / spfac - qdelap) / deldel
     temp1 = 2.0 * cmixl2 * phi2 * phiphi
@@ -261,8 +261,8 @@ def tpgrad(tl: float, t: float, pl: float, p: float, d: float, rl: float, sl: fl
         else:
             deepx = nml.spotx
         deldel = delr / (nml.spotf * deepx**4.0 + 1.0 - nml.spotf) - dela
-    # The spot factor S and d ln S/d ln T (with LSDEPTH, X depends on T), for the derivatives of DELDEL (YREC's fix of
-    # tpgrad.f bug 2).
+    # The spot factor S and d ln S/d ln T (with LSDEPTH, X depends on T), for the derivatives of DELDEL (YREC's pull
+    # request #76).
     spfac = 1.0
     dspft = 0.0
     if nml.spotf != 0.00:
@@ -360,7 +360,7 @@ def _tpgrad_nb(tl: float, t: float, pl: float, p: float, d: float, rl: float, sl
         else:
             deepx = spotx
         deldel = delr / (spotf * deepx**4.0 + 1.0 - spotf) - dela
-    spfac = 1.0  # the spot factor and d ln S/d ln T (YREC's fix of tpgrad.f bug 2, as the plain code)
+    spfac = 1.0  # the spot factor and d ln S/d ln T (YREC's pull request #76, as the plain code)
     dspft = 0.0
     if spotf != 0.0:
         spfac = spotf * deepx**4.0 + 1.0 - spotf

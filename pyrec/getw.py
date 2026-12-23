@@ -247,7 +247,7 @@ def getw(bl: float, delts: float, dwmax: float, fp: np.ndarray, ft: np.ndarray, 
 
             # Time change of theta, for the d theta/dt term of the
             # circulation (MHP 06/02) (Fortran lines 275–293). After the first substep, THP and WMST are those stored
-            # at the end of the substep before, from OMEGAM, below (YREC's fix of getw.f bug 1: they were recomputed
+            # at the end of the substep before, from OMEGAM, below (YREC's pull request #76: they were recomputed
             # here from omega, which is not updated until the end of the step).
             if lfirstit:
                 o2.thp[1] = o2.tho[1]
@@ -309,7 +309,7 @@ def getw(bl: float, delts: float, dwmax: float, fp: np.ndarray, ft: np.ndarray, 
                             hcomp[j, i] = oldmod_mod.hcompp[j, i]
                     continue                             # GOTO 40
                 # Theta and the rotation at the end of the completed substep, from OMEGAM, for the next substep
-                # (YREC's fix of getw.f bug 1). gfortran -O3 vectorizes the loop: its two ** go through libmvec's pow
+                # (YREC's pull request #76). gfortran -O3 vectorizes the loop: its two ** go through libmvec's pow
                 # (libmvec.py).
                 o2.wmst[1] = omegam[1]
                 (_mid_rates_nb if accel.USE_NUMBA else _mid_rates)(m, omegam, hrm, o2.thm, o2.thp, o2.qwrmst, o2.wmst)

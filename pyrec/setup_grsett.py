@@ -11,6 +11,7 @@ from pyrec import iounits_mod
 from pyrec import nmlpar_mod
 from pyrec import scrtch_mod
 from pyrec.thdiff import thdiff
+from pyrec import libmvec
 
 # Atomic weights and charges of H, He, Fe and electrons (DATA), for the full
 # Thoul et al. coefficients (MHP 8/94).
@@ -117,7 +118,7 @@ def setup_grsett(dt: float, hqpr: np.ndarray, hr: np.ndarray, hd: np.ndarray, hs
 
     # Conversion factors (Fortran lines 165–169).
     cf.con_rad = 1.0 / crsun_bah
-    cf.con_mass = 1.0e-2 * cf.con_rad**3
+    cf.con_mass = 1.0e-2 * (cf.con_rad * cf.con_rad * cf.con_rad)
     cf.con_temp = 1.0e-7
     # Includes the factor 2.2 from ln Lambda. Question (see the page): ln
     # Lambda counted twice?
@@ -125,8 +126,10 @@ def setup_grsett(dt: float, hqpr: np.ndarray, hr: np.ndarray, hd: np.ndarray, hs
 
     # To Bahcall and Loeb's units (Fortran lines 172–181).
     for i in range(1, m + 1):
-        hru[i] = math.exp(c.cln * hr[i]) * cf.con_rad
-        htu[i] = math.exp(c.cln * ht[i]) * cf.con_temp
+        # Vectorized by gfortran -O3: libmvec's exp (libmvec.py).
+        vexp = libmvec.exp if libmvec.vector_loop(1, m, i) else math.exp
+        hru[i] = vexp(c.cln * hr[i]) * cf.con_rad
+        htu[i] = vexp(c.cln * ht[i]) * cf.con_temp
         hs1[i] = hs1[i] * cf.con_mass
         hqpr[i] = hqpr[i] / cf.con_rad
     dt = dt / cf.con_time
@@ -150,7 +153,7 @@ def setup_grsett(dt: float, hqpr: np.ndarray, hr: np.ndarray, hd: np.ndarray, hs
             ln_lambda = 2.2
 
         # Fortran lines 206–210.
-        fac = n.fgry * hru[i]**2 * htu[i]**2.5 / ln_lambda
+        fac = n.fgry * (hru[i] * hru[i]) * htu[i]**2.5 / ln_lambda
         z = hcomp[3, i] + hcomp[4, i]
         zz = hcomp[3, i]
         x2 = x * x
@@ -168,9 +171,9 @@ def setup_grsett(dt: float, hqpr: np.ndarray, hr: np.ndarray, hd: np.ndarray, hs
                 (1.0 - 2.0 * x - z)
                 * (1.25 + (6.0 * sdel[2, i] * (x + 0.32)) / fac2)
                 + (x - x2 - xz) * 6.0 * sdel[2, i]
-                * (3.384 + 2.88 * x + 4.5 * x2) / fac2**2)
+                * (3.384 + 2.88 * x + 4.5 * x2) / (fac2 * fac2))
             qcod2x[i] = (-fac * (5.0 * x2 + 3.0e1 * x + 2.1e1)
-                         / (5.0 * x2 + 8.0 * x + 3.0)**2)
+                         / ((5.0 * x2 + 8.0 * x + 3.0) * (5.0 * x2 + 8.0 * x + 3.0)))
         else:
             # Thoul et al.: A_P and A_T from THDIFF or the fits (Fortran
             # lines 224–281).
@@ -210,7 +213,7 @@ def setup_grsett(dt: float, hqpr: np.ndarray, hr: np.ndarray, hd: np.ndarray, hs
         # Metals: Thoul et al.'s coefficients for fully ionized iron
         # (Fortran lines 295–319); PARMIN sets LTHOUL with LDIFZ.
         if n.ldifz:
-            fac = n.fgrz * hru[i]**2 * htu[i]**2.5 / ln_lambda
+            fac = n.fgrz * (hru[i] * hru[i]) * htu[i]**2.5 / ln_lambda
             if n.lthoul:
                 if n.lthoulfit:
                     ap = -0.157 - 0.511 * x + 0.389 * x2
@@ -270,7 +273,7 @@ def _pair_coulomb_logs(hdi: float, hti: float) -> None:
     # Debye length (Fortran lines 253–257).
     cz = 0.0
     for ii in range(1, NSPEC + 1):
-        cz = cz + cfrac[ii] * ZSPEC[ii]**2
+        cz = cz + cfrac[ii] * (ZSPEC[ii] * ZSPEC[ii])
     lambdad = 6.9010 * math.sqrt(t / (ne * cz))
 
     # The Coulomb logarithms (Fortran lines 259–267).
@@ -278,4 +281,5 @@ def _pair_coulomb_logs(hdi: float, hti: float) -> None:
     for ii in range(1, NSPEC + 1):
         for jj in range(1, NSPEC + 1):
             xij = 2.3939e3 * t * lam / abs(ZSPEC[ii] * ZSPEC[jj])
-            tcl[ii, jj] = 0.81245 * math.log(1.0 + 0.18769 * xij**1.2)
+            # Vectorized by gfortran -O3, all four values: libmvec's log and pow (libmvec.py).
+            tcl[ii, jj] = 0.81245 * libmvec.log(1.0 + 0.18769 * libmvec.pow(xij, 1.2))

@@ -250,7 +250,7 @@ def stitch(hcomp: np.ndarray, hr: np.ndarray, hp: np.ndarray, hd: np.ndarray, hs
         k = i - 1
         block.set62(k, model, i, hs[i], hr[i], hl[i], hp[i], ht[i], hd[i],
                     omega[i], lc[i], True, False, False, hcomp[:, i])
-        # Beta of an interior shell is the interior's SBETA (YREC's fix of stitch.f bug 2: it was read from the
+        # Beta of an interior shell is the interior's SBETA (YREC's pull request #77: it was read from the
         # envelope's EBETAS).
         block.f63[k] = [sc.so[i], sg, sc.sdel[1, i], sc.sdel[2, i],
                         sc.sdel[3, i], sc.svel[i], sound_mod.gam1[i],
@@ -319,7 +319,7 @@ def stitch(hcomp: np.ndarray, hr: np.ndarray, hp: np.ndarray, hd: np.ndarray, hs
         rl, idum, katm, kenv, ksaha = envint(
             b, fpl, ftl, gl, hstot, ixx, lprt, lsbc0, plim, rl, ateffl, x, z,
             dum1, idum, katm, kenv, ksaha, dum2, dum3, dum4, lpulpt, cmixl)
-        # The integration steps restored (YREC's fix of stitch.f bug 1: they were left at the output steps).
+        # The integration steps restored (YREC's pull request #78: they were left at the output steps).
         nml.atmbeg = abeg0
         nml.atmmin = amin0
         nml.atmmax = amax0
@@ -361,7 +361,7 @@ def stitch(hcomp: np.ndarray, hr: np.ndarray, hp: np.ndarray, hd: np.ndarray, hs
         block = StitchLines(at.numatm)
         for i in range(at.numatm, 0, -1):
             rad = math.log10(math.exp(c.cln * rbase) + at.atmor[i])
-            # The gravity at each atmosphere point (YREC's fix of stitch.f bug 3: the last envelope point's was
+            # The gravity at each atmosphere point (YREC's pull request #77: the last envelope point's was
             # written).
             sg = math.exp(c.cln * (c.cgl + hstot - 2.0 * rad))
             k = at.numatm - i

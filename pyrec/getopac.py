@@ -30,6 +30,7 @@ from pyrec import alot06_mod
 from pyrec import comp_mod
 from pyrec import condopacp as _cm
 from pyrec import constants_mod
+from pyrec import iounits_mod
 from pyrec import galot06_mod
 from pyrec import getopal95 as _g95
 from pyrec import newopac_mod
@@ -48,15 +49,12 @@ TL_HL_MIN = 4.2  # log T (K) below which no Hubbard-Lampe conductive opacity is 
 ALEX06_XZ_TOL = 1.0e-8  # getalex06 re-tabulates when X or Z moves by more (1.0D-8, getalex06.f line 29).
 
 def _stop(code: int, *items) -> None:
-    """WRITE(ISHORT,*) the message, then STOP with the exit code: 3 for an
-    input error (no table chosen), 1 for a run-time error.
+    """WRITE(ISHORT,*) the message to the run's short output, then STOP with the exit code: 3 for an input error (no
+    table chosen), 1 for a run-time error. The message goes to standard error too, where YREC says STOP alone."""
 
-    The unit ISHORT (from iounits_mod) is the run's short output file;
-    printing to standard error stands in for it here.
-
-    """
-
-    print(*items, file=sys.stderr)
+    text = iounits_mod.list_items(*items)
+    iounits_mod.write(iounits_mod.ishort, text)
+    print(text, file=sys.stderr)
     sys.exit(code)
 
 
@@ -459,8 +457,9 @@ def _getopac_nb(dl: float, tl: float, x: float, z: float, fxion: np.ndarray, tmo
 # --- The kernel's arguments as one named tuple (Nov 18, 2026) -------------------------------------------------------
 #
 # The compiled chains (coefft's loop, physic's, the envelope's) call the opacity as
-# `opacity_point(dl, tl, x, z, fxion, data)`, bound to _getopac_point below. `data` holds what _getopac_nb takes after (dl, tl, x, z, fxion), in its order:
-# the settings (nmlpar_mod's TMOLMIN, TMOLMAX, LCONDOPACP; constants_mod's CLN), the tables, and the saved state in
+# `opacity_point(dl, tl, x, z, fxion, data)`, bound to _getopac_point below. `data` holds what _getopac_nb takes after
+# (dl, tl, x, z, fxion), in its order: the settings (nmlpar_mod's TMOLMIN, TMOLMAX, LCONDOPACP; constants_mod's CLN),
+# the tables, and the saved state in
 # small arrays (alot06_mod's IT, ID in ga; getopal95's ist, fst; condopacp's guesses IZ, IT, IR), which data_out()
 # writes back to the modules, as getopac.kernel does.
 

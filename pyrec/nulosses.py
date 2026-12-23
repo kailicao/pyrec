@@ -55,7 +55,7 @@ def azbar(xmass: np.ndarray, aion: np.ndarray, zion: np.ndarray, ionmax: int, ym
 
     # Fortran lines 87–102.
     # Divided by the sum of the mass fractions given, so that abar and zbar are the means over those species even
-    # if it is not one (with YREC's fix of neutrino.f bug 1: abar was 1/ytot1).
+    # if it is not one (with YREC's pull request #76: abar was 1/ytot1).
     zbarxx = 0.0
     ytot1 = 0.0
     xtot = 0.0

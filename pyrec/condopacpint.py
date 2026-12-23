@@ -132,10 +132,10 @@ def condopacpint(dl: float, tl: float, x: float, z: float, oc: float, ocl: float
             condl = -math.log10(wth1 * condx + wthe4 * condy + wtox * condz)
 
             # The mixture's derivatives (Fortran lines 68–84): the harmonic sum's, each composition weighted by its
-            # share of 1/K, WT*CONDX*K, K = 10**CONDL (YREC's fix of condopacpint.f bug 1: the factor was CONDL).
+            # share of 1/K, WT*CONDX*K, K = 10**CONDL (YREC's pull request #76: the factor was CONDL).
             qodc = 10.0 ** condl * (wth1 * condx * qodcx + wthe4 * condy * qodcy + wtox * condz * qodcz)
-            # The temperature derivatives, weighted as the density derivatives are (YREC's fix of condopacpint.f
-            # bug 2: the density derivatives were taken again).
+            # The temperature derivatives, weighted as the density derivatives are (YREC's pull request #76:
+            # the density derivatives were taken again).
             qotc = 10.0 ** condl * (wth1 * condx * qotcx + wthe4 * condy * qotcy + wtox * condz * qotcz)
 
             # The conductive opacity (Fortran lines 86–90).
@@ -155,7 +155,7 @@ def condopacpint(dl: float, tl: float, x: float, z: float, oc: float, ocl: float
             condx = 10.0 ** (-condxl)
             condy = 10.0 ** (-condyl)
             condz = 10.0 ** (-condzl)
-            # CONDL with the sign it has above, log K (YREC's fix of condopacpint.f bug 3: the sign was left out).
+            # CONDL with the sign it has above, log K (YREC's pull request #76: the sign was left out).
             condl = -math.log10(wth1 * condx + wthe4 * condy + wtox * condz)
 
             # The opacity at log rho = -6, extrapolated to dl (Fortran lines 109–114).

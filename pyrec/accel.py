@@ -69,8 +69,9 @@ def _index_as_fortran() -> None:
     dimension's size, before every element access with a signed index. The Fortran has no such index, and neither
     do pyrec's kernels: their indices are the Fortran's own, from 1 (element 0 unused). The test is left out of
     the functions of pyrec's own modules, recognized by the name of the function being compiled; everything else
-    Numba compiles in the same process (its own library code, a user's kernels) is compiled as usual. A negative index written as a constant
-    (`a[-1]`) keeps the test, so it still means what it does in Python; a computed one would read before the
+    Numba compiles in the same process (its own library code, a user's kernels) is compiled as usual. A negative index
+    written as a constant (`a[-1]`) keeps the test, so it still means what it does in Python; a computed one would read
+    before the
     array's start, as it would in the Fortran, and is caught by a run with NUMBA_BOUNDSCHECK=1 (README, Conventions).
 
     This replaces one function of Numba's internals, `numba.np.arrayobj.fix_integer_index`, with a wrapper

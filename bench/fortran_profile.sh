@@ -9,7 +9,7 @@ D=${BENCH_CASES:-$YREC/testsuite}; D=$(cd "$D" && pwd) || exit 2; T=$BENCH_OUT/f
 one() {
   local c=$1 n
   n=$(key "$D" "$c")
-  bash "$RUN" "$YREC_PG_EXE" "$D/$c.nml1" "$D/$c.nml2" "$W/$n" > /dev/null 2>&1
+  bash "$RUN" "$YREC_PG_EXE" "$D/$c.nml1" "$(nml2 "$D" "$c")" "$W/$n" > /dev/null 2>&1
   gprof -b "$YREC_PG_EXE" "$W/$n/gmon.out" > "$T/$c.txt" 2> /dev/null
   echo "$(date '+%F %T %Z') $c: $(cat "$W/$n/status.txt")"
 }

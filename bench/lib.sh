@@ -41,7 +41,7 @@ reference() {
   local r=$BENCH_REF/$(key "$1" "$2")
   if [ ! -f "$r/status.txt" ]; then
     [ -x "$YREC_EXE" ] || { echo "bench: no Fortran build at '$YREC_EXE'; set YREC_EXE" >&2; return 2; }
-    bash "$RUN" "$YREC_EXE" "$1/$2.nml1" "$1/$2.nml2" "$r" > /dev/null 2>&1
+    bash "$RUN" "$YREC_EXE" "$1/$2.nml1" "$(nml2 "$1" "$2")" "$r" > /dev/null 2>&1
     echo "$2" > "$r/case.txt"
   fi
   echo "$r"
@@ -57,5 +57,10 @@ verdict() {
 # throttle: wait until fewer than $BENCH_JOBS of this script's runs are going.
 throttle() { while [ "$(jobs -rp | wc -l)" -ge "${1:-$BENCH_JOBS}" ]; do wait -n; done; }
 
-# cases DIR [CASE ...]: the given cases, or every namelist pair in DIR.
+# nml2 DIR CASE: the case's physics namelist: CASE.nml2, else the one its folder's cases share, named after the
+# folder, as in YREC's examples (examples/run_from_start_to_dbl/run_from_start_to_dbl.nml2).
+nml2() { if [ -f "$1/$2.nml2" ] || [ ! -f "$1/$(basename "$1").nml2" ]; then echo "$1/$2.nml2"
+         else echo "$1/$(basename "$1").nml2"; fi; }
+
+# cases DIR [CASE ...]: the given cases, or every case (.nml1) in DIR.
 cases() { local d=$1; shift; if [ $# -gt 0 ]; then echo "$@"; else (cd "$d" && ls *.nml1 | sed 's/\.nml1$//'); fi; }

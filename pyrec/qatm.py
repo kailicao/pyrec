@@ -315,8 +315,9 @@ def _qatm_k(x0: float, y: np.ndarray, dydx: np.ndarray, fpl: float, gl: float, l
 
 
 def cons_in() -> tuple:
-    """The integrands' settings (Nov 18, 2026), the chain's `cons` (as bsstep.Chain.open read them before): constants_mod's CLN, C4PIL, CGL, CLSUNL, CDELRL, CMIXL2, CMIXL3,
-    CC13, CC23; comp_mod's STOTAL; qenvmix_mod's CMIXLQ; nmlpar_mod's KTTAU; atmos_mod's HRAS."""
+    """The integrands' settings (Nov 18, 2026), the chain's `cons` (as bsstep.Chain.open read them before):
+    constants_mod's CLN, C4PIL, CGL, CLSUNL, CDELRL, CMIXL2, CMIXL3, CC13, CC23; comp_mod's STOTAL; qenvmix_mod's
+    CMIXLQ; nmlpar_mod's KTTAU; atmos_mod's HRAS."""
     c = constants_mod
     return (c.cln, c.c4pil, c.cgl, c.clsunl, c.cdelrl, c.cmixl2, c.cmixl3, c.cc13, c.cc23, float(comp_mod.stotal),
             float(qenvmix_mod.cmixlq), int(nmlpar_mod.kttau), float(atmos_mod.hras))

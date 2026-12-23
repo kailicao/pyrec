@@ -102,6 +102,8 @@ def _e0p(v: float, w: int, d: int) -> str:
         beyond 99, and '*' * w if it still does not fit (checked against
         gfortran 13.3.0 on 48,204 fields, Nov 15, 2026).
     """
+    if not math.isfinite(v):
+        return iounits_mod.not_finite(v, w)
     m, x = f"{v:.{d - 1}E}".split('E')
     sign = '-' if m.startswith('-') else ''
     digits = m.lstrip('-').replace('.', '')
@@ -375,7 +377,7 @@ def envint(b: float, fpl: float, ftl: float, gl: float, hstot: float, ie: int, l
                 with np.errstate(divide="ignore", invalid="ignore"):
                     chrh = float(np.float64(1.0) / np.float64(qdp))
                 cht = -chrh * qdt
-                # c_P (qcp), not its derivative qcpp, as the later points use (YREC's fix of envint.f bug 2).
+                # c_P (qcp), not its derivative qcpp, as the later points use (YREC's pull request #77).
                 cv = qcp - math.exp(c.cln * (pl - dl - tl)) * (cht * cht) / chrh
                 gam1 = chrh * qcp / cv
                 if not nml.lstch:
@@ -813,8 +815,8 @@ def envint(b: float, fpl: float, ftl: float, gl: float, hstot: float, ie: int, l
         elif nml.ipver in (2, 3):
             _pulse_lines(io.iopenv, list(XYZ[1:23]), 6)
 
-    # The summary, written only when the envelope was integrated (Fortran lines 931–941; YREC's fix of envint.f
-    # bug 4: when the envelope is skipped, nok, nbad, sdif and y are from the atmosphere or an earlier call).
+    # The summary, written only when the envelope was integrated (Fortran lines 931–941; YREC's pull request #77:
+    # when the envelope is skipped, nok, nbad, sdif and y are from the atmosphere or an earlier call).
     if comp.senv <= -1.0e-12:
         io.write(io.ishort,
                  f" ENVELOPE INTEGRATION COMPLETE NUMBER OF STEPS ACCEPTED"

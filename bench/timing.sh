@@ -14,8 +14,8 @@ P=${BENCH_PAIRS:-$(( BENCH_JOBS / 2 ))}; [ "$P" -ge 1 ] || P=1
 pair() {
   local c=$1 n fe fs pe ps
   n=$(key "$D" "$c")
-  bash "$RUN" "$YREC_EXE" "$D/$c.nml1" "$D/$c.nml2" "$W/f-$n" > /dev/null 2>&1 &
-  bash "$RUN" "$W/pyrec.sh" "$D/$c.nml1" "$D/$c.nml2" "$W/p-$n" > /dev/null 2>&1 &
+  bash "$RUN" "$YREC_EXE" "$D/$c.nml1" "$(nml2 "$D" "$c")" "$W/f-$n" > /dev/null 2>&1 &
+  bash "$RUN" "$W/pyrec.sh" "$D/$c.nml1" "$(nml2 "$D" "$c")" "$W/p-$n" > /dev/null 2>&1 &
   wait
   read -r _ fe _ fs < "$W/f-$n/status.txt"; read -r _ pe _ ps < "$W/p-$n/status.txt"
   $CMP "$W/f-$n" "$W/p-$n" > "$T/$c.txt"

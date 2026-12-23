@@ -2,6 +2,8 @@
 atmosphere table just read by ALFILEIN and derives the limits ALSURFP
 needs."""
 
+import sys
+
 from pyrec import alatm01_mod
 from pyrec import alatm02_mod
 from pyrec import alatm05_mod
@@ -77,17 +79,17 @@ def altabinit() -> None:
             if a1.pls[i, j] < -998.0:
                 lbadtable = True
                 w(ishort, "ALTABINIT: Bad input Allard Table: TEFF, GL: "
-                          f"{10.0 ** a1.teffls[i]:5.0f}{a1.gls[j]:7.2f}")  # 900
+                          f"{10.0 ** a1.teffls[i]:#5.0f}{a1.gls[j]:7.2f}")  # 900
 
     # (b) At least 4 rows and 4 valid entries per row (Fortran lines
     # 118–135).
     if nteff < 4:
         lbadtable = True
         # Suspected bug (see the page): FORMAT 910, (A,I3), has one A for
-        # two strings; the Fortran stops here with a run-time format error.
-        w(ishort, "ALTABINIT: Bad input Allard Table: ")
-        raise SystemExit("Fortran run-time error: FORMAT 910 expects an "
-                         "integer, got a string")
+        # two strings; the Fortran stops here with a run-time format error, the record not written, status 2.
+        print("Fortran runtime error: ALTABINIT's FORMAT 910 expects an integer, got a string (fewer than 4 rows in "
+              "the Allard table)", file=sys.stderr)
+        raise SystemExit(2)
     for i in range(1, nteff + 1):
         j1 = a2.iglmin[i]
         j2 = a2.iglmax[i]

@@ -71,6 +71,8 @@ def _set_debhu(hcomp: np.ndarray, m: int) -> None:
 
 def _e(x: float, w: int, d: int) -> str:
     """Fortran's 0PEw.d: a mantissa in [0.1, 1)."""
+    if not math.isfinite(x):
+        return iounits_mod.not_finite(x, w)
     # The mantissa rounded once, by Python's correctly rounded E format; the leading 0 dropped where
     # the field is too narrow, the E dropped for an exponent beyond 99, as gfortran does.
     m, ex = f"{x:.{d - 1}E}".split('E')
@@ -220,7 +222,7 @@ def starin(bl: float, cfenv: np.ndarray, dage: float, ddage: float, delts: float
             if cmixl0 > 0.0:
                 lmixl = abs(cmixl - cmixl0) < 2.0e-3
             # A wrong mixing length, or a model whose composition switch differs from the run's, is reported, with
-            # the model's switch LEXCOM0 (YREC's fix of starin.f bug 5: the test was (.NOT.LMIXL .OR. LEXCOM0)
+            # the model's switch LEXCOM0 (YREC's pull request #77: the test was (.NOT.LMIXL .OR. LEXCOM0)
             # .NEQV. LEXCOM, since .NEQV. binds less tightly than .OR., and it printed the unset LEXCP0).
             if (not lmixl) or (lexcom0 != nml.lexcom):
                 text = (" ERROR IN SUBROUTINE STARIN\n USER PARAMETERS"
@@ -357,7 +359,7 @@ def starin(bl: float, cfenv: np.ndarray, dage: float, ddage: float, delts: float
             omega[i + mcore] = omega[i]
         mp1 = mcore + 1
         rhoc = hd[1]
-        # DEL from the first two shifted points, so that it is not 0/0 when MCORE = 1 (YREC's fix of starin.f bug 4:
+        # DEL from the first two shifted points, so that it is not 0/0 when MCORE = 1 (YREC's pull request #76:
         # points 1 and 2 were used).
         dele = (ht[mp1 + 1] - ht[mp1]) / (hp[mp1 + 1] - hp[mp1])
         hlc = hl[1]
